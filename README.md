@@ -40,6 +40,9 @@ desktop GUI (and later a TUI or daemon) can share.
     composer and status bar; Plan declines mutations, Ask prompts, Auto applies
   - **tiered approval** dialog (Write vs Destructive) with "Always allow (Auto)"
   - **interrupt** with `Esc` or Stop; queued messages while the agent runs
+  - **reviewable edits** — a diff-first **Review** window with **Keep / Undo per
+    hunk** (and Keep file / Revert file / Keep all); undo rewrites the file from
+    its pre-turn base, so hunks toggle independently
   - context/model/token **status line**
 - **Agent tools** — `read_file`, `write_file`, `list_dir`, `replace_in_file`
   with path confinement and an interactive **approval gate** for mutations
@@ -62,11 +65,12 @@ desktop GUI (and later a TUI or daemon) can share.
 cargo test --workspace
 ```
 
-37 tests cover account rotation (including a real SSE socket, a mid-stream
+48 tests cover account rotation (including a real SSE socket, a mid-stream
 restart, and a `/models` probe), OpenAI message mapping, the agent tool loop,
 approval gating, MCP over stdio and HTTP, session persistence, Git
 status/stage/commit, rope undo/redo, path confinement, syntax highlighting,
-markdown rendering, and skill parsing.
+markdown rendering, skill parsing, the Myers line diff and hunk apply/revert
+model, and the change ledger that backs per-hunk review.
 
 ## Build & run
 

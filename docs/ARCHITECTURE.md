@@ -33,7 +33,7 @@ without rewriting the model layer.
 
 | Crate | Responsibility | Depends on |
 |---|---|---|
-| `ide-core` | IDs, messages, sessions, projects, config schema. No async, no I/O beyond config files. | serde, uuid |
+| `ide-core` | IDs, messages, sessions, projects, config schema, Myers line diff. No async, no I/O beyond config files. | serde, uuid |
 | `ide-editor` | Rope buffer (`ropey`), cursor/selection, inverse-edit undo/redo. Frontend-agnostic. | ropey |
 | `ide-vcs` | Git status/diff/stage/commit via the `git` CLI. | — |
 | `ide-provider` | Provider trait, OpenAI-compatible + Anthropic clients, account pool, rotation. | reqwest, tokio |
@@ -93,6 +93,21 @@ the frontend and blocks the agent thread until a decision arrives on the
 `SyncSender`; denial returns an error and the tool body never runs. Headless
 contexts (daemon, CI) have no gate and proceed, logging a warning.
 
+## Reviewable edits
+
+The agent writes files directly; *review* is a frontend concern layered on top.
+Mutating tools call `ToolContext::record(path)` before writing, which stashes the
+pre-edit contents in a shared `ChangeLedger` — once per path, so the recorded
+*base* is always the start-of-turn state even if a file is edited repeatedly.
+When a turn ends the GUI diffs each changed file's base against its new contents
+with the dependency-free Myers diff in `ide_core::diff`.
+
+A diff is a list of `Hunk { old_start, old_len, new_lines }`, each anchored to
+the base. That anchoring is the key: `apply(base, hunks, accepted)` rebuilds the
+file from the base plus whichever hunks are accepted, so the UI can toggle any
+hunk (Keep/Undo) in any order and rewrite the file deterministically — no patch
+context tracking, no drift.
+
 ## Editor core
 
 `ide-editor` is UI-free on purpose:
@@ -131,6 +146,7 @@ converged patterns for agent products:
 - **tiered approval** gates: reads are silent, writes prompt with
   "Always allow (Auto)", destructive tools get a distinct dialog shape
 - `Esc` interrupts a run; messages typed while busy are queued
+- **reviewable edits**: a per-hunk Keep/Undo diff window (see *Reviewable edits*)
 - a status line with mode, model and a rough context-token estimate
 
 References consulted: setproduct's "16 AI agent UI design patterns",

@@ -6,6 +6,8 @@ use async_trait::async_trait;
 use ide_provider::ToolSchema;
 use serde_json::{json, Value};
 
+use crate::changes::ChangeLedger;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     #[error("invalid input: {0}")]
@@ -22,6 +24,18 @@ pub type ToolOutput = Result<String, ToolError>;
 pub struct ToolContext {
     pub root: PathBuf,
     pub approvals: Option<Arc<dyn ApprovalGate>>,
+    /// Optional log of pre-edit file contents, filled by mutating tools.
+    pub ledger: Option<ChangeLedger>,
+}
+
+impl ToolContext {
+    /// Stash the current contents of `path` (once) before a mutation.
+    fn record(&self, path: &Path) {
+        if let Some(ledger) = &self.ledger {
+            let before = std::fs::read_to_string(path).ok();
+            ledger.record(path.to_path_buf(), before);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,6 +327,7 @@ impl Tool for WriteFileTool {
     async fn run(&self, ctx: &ToolContext, input: Value) -> ToolOutput {
         let path = safe_path(&ctx.root, &require_str(&input, "path")?)?;
         let content = require_str(&input, "content")?;
+        ctx.record(&path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -413,6 +428,7 @@ impl Tool for ReplaceInFileTool {
                 "substring occurs {count} times; pass `all: true` or be more specific"
             )));
         }
+        ctx.record(&path);
         let updated = if all {
             text.replace(&old, &new)
         } else {
@@ -445,6 +461,7 @@ mod tests {
         let ctx = ToolContext {
             root: root.clone(),
             approvals: None,
+            ledger: None,
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -462,6 +479,52 @@ mod tests {
                 .unwrap();
             assert!(text.contains("hi"));
         });
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mutating_tools_record_the_previous_contents() {
+        let root = std::env::temp_dir().join("rush-tools-ledger-test");
+        std::fs::create_dir_all(&root).unwrap();
+        let ledger = ChangeLedger::new();
+        let ctx = ToolContext {
+            root: root.clone(),
+            approvals: None,
+            ledger: Some(ledger.clone()),
+        };
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // A file that already exists on disk before the agent touches it.
+        std::fs::write(root.join("b.txt"), "orig").unwrap();
+        runtime.block_on(async {
+            // First edit creates the file: recorded base is None.
+            WriteFileTool
+                .run(&ctx, json!({ "path": "a.txt", "content": "one" }))
+                .await
+                .unwrap();
+            // Second edit must not overwrite the recorded base.
+            ReplaceInFileTool
+                .run(&ctx, json!({ "path": "a.txt", "old": "one", "new": "two" }))
+                .await
+                .unwrap();
+            // Recording an existing file captures its real prior contents.
+            WriteFileTool
+                .run(&ctx, json!({ "path": "b.txt", "content": "changed" }))
+                .await
+                .unwrap();
+        });
+
+        let snapshot = ledger.snapshot();
+        assert_eq!(snapshot.len(), 2);
+        let a = snapshot.iter().find(|c| c.path.ends_with("a.txt")).unwrap();
+        let b = snapshot.iter().find(|c| c.path.ends_with("b.txt")).unwrap();
+        assert_eq!(a.before, None);
+        assert_eq!(b.before.as_deref(), Some("orig"));
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "two");
 
         let _ = std::fs::remove_dir_all(&root);
     }

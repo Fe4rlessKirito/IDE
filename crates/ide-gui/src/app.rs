@@ -6,12 +6,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ide_agent::{
-    approval_channel, AgentEvent, ApprovalGate, ApprovalPrompt, ApprovalRequest, Tool,
+    approval_channel, AgentEvent, ApprovalGate, ApprovalPrompt, ApprovalRequest, ChangeLedger, Tool,
 };
 use ide_app::Core;
 use ide_core::config::{
     AccountConfig, Config, McpServerConfig, McpTransportKind, RotationStrategy,
 };
+use ide_core::diff::{apply, diff_hunks, render_hunk, DiffLine, Hunk};
 use ide_core::ids::{ProjectId, SessionId};
 use ide_core::message::{ContentBlock, Message, Role};
 
@@ -43,6 +44,50 @@ struct Activity {
     verb: String,
     target: String,
     done: Option<bool>,
+}
+
+/// One file under review after a turn: its base, its hunks, and which hunks the
+/// user has accepted so far.
+struct ReviewFile {
+    path: PathBuf,
+    display: String,
+    /// Contents before the turn (`None` = the file was created).
+    before: Option<String>,
+    hunks: Vec<Hunk>,
+    accepted: Vec<bool>,
+}
+
+impl ReviewFile {
+    fn base(&self) -> &str {
+        self.before.as_deref().unwrap_or("")
+    }
+
+    /// Current on-disk content given the accepted set.
+    fn current(&self) -> String {
+        apply(self.base(), &self.hunks, &self.accepted)
+    }
+
+    fn added(&self) -> usize {
+        self.hunks
+            .iter()
+            .zip(&self.accepted)
+            .filter(|(_, keep)| **keep)
+            .map(|(hunk, _)| hunk.added())
+            .sum()
+    }
+
+    fn removed(&self) -> usize {
+        self.hunks
+            .iter()
+            .zip(&self.accepted)
+            .filter(|(_, keep)| **keep)
+            .map(|(hunk, _)| hunk.removed())
+            .sum()
+    }
+
+    fn all_accepted(&self) -> bool {
+        self.accepted.iter().all(|keep| *keep)
+    }
 }
 
 /// How much autonomy the agent has this turn (the "autonomy modes" pattern).
@@ -164,6 +209,12 @@ pub struct RushApp {
     git_diff: Option<(String, String)>,
     git_message: String,
 
+    /// Pre-edit contents collected by the agent for this turn.
+    change_ledger: ChangeLedger,
+    /// Reviewable changes from the last turn (empty once reviewed/kept).
+    review: Vec<ReviewFile>,
+    show_review: bool,
+
     rt: tokio::runtime::Runtime,
     probe_tx: Sender<(String, String)>,
     probe_rx: Receiver<(String, String)>,
@@ -269,6 +320,10 @@ impl RushApp {
             git_diff: None,
             git_message: String::new(),
 
+            change_ledger: ChangeLedger::new(),
+            review: Vec::new(),
+            show_review: false,
+
             rt: tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -318,6 +373,9 @@ impl RushApp {
 
         if std::env::var_os("RUSH_DEMO").is_some() {
             app.chat = demo_transcript();
+        }
+        if std::env::var_os("RUSH_DEMO_REVIEW").is_some() {
+            app.seed_demo_review();
         }
 
         app
@@ -469,9 +527,11 @@ impl RushApp {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.approval_rx = None;
         self.pending_approval = None;
+        self.change_ledger.clear();
 
         let agent = agent.with_cancel(self.cancel.clone());
         let agent = agent.with_max_tokens(self.effort.max_tokens());
+        let agent = agent.with_ledger(self.change_ledger.clone());
         let agent = match self.mode {
             AgentMode::Auto => agent,
             AgentMode::Ask => {
@@ -596,6 +656,7 @@ impl RushApp {
                                 }
                             }
                             self.refresh_git();
+                            self.collect_changes();
                             if !stopped {
                                 self.status = "ready".into();
                             }
@@ -828,6 +889,294 @@ impl RushApp {
         }
     }
 
+    /// Turn this turn's change ledger into reviewable hunks.
+    fn collect_changes(&mut self) {
+        let changes = self.change_ledger.snapshot();
+        if changes.is_empty() {
+            return;
+        }
+        let root = self.active_project_path();
+        let mut review = Vec::new();
+        for change in changes {
+            let after = std::fs::read_to_string(&change.path).unwrap_or_default();
+            // Skip files the agent touched but left unchanged.
+            if change.before.as_deref() == Some(after.as_str()) {
+                continue;
+            }
+            let before = change.before.clone().unwrap_or_default();
+            let hunks = diff_hunks(&before, &after);
+            if hunks.is_empty() {
+                continue;
+            }
+            let display = change
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&change.path)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            review.push(ReviewFile {
+                path: change.path.clone(),
+                display,
+                before: change.before.clone(),
+                accepted: vec![true; hunks.len()],
+                hunks,
+            });
+        }
+        if review.is_empty() {
+            return;
+        }
+        self.review = review;
+        self.show_review = true;
+        self.reload_changed();
+        let (added, removed) = self.review_totals();
+        self.status = format!(
+            "{} file(s) changed · +{added} −{removed}",
+            self.review.len()
+        );
+    }
+
+    fn review_totals(&self) -> (usize, usize) {
+        (
+            self.review.iter().map(ReviewFile::added).sum(),
+            self.review.iter().map(ReviewFile::removed).sum(),
+        )
+    }
+
+    /// Refresh any open tab whose file the agent just edited.
+    fn reload_changed(&mut self) {
+        let files = &mut self.files;
+        let review = &self.review;
+        for file in files.iter_mut() {
+            if let Some(entry) = review.iter().find(|entry| entry.path == file.path) {
+                file.text = entry.current();
+                file.dirty = false;
+            }
+        }
+    }
+
+    /// Write a review entry's accepted set back to disk and refresh its tab.
+    fn write_review_file(&mut self, index: usize) {
+        let Some(entry) = self.review.get(index) else {
+            return;
+        };
+        let content = entry.current();
+        let path = entry.path.clone();
+        if let Err(err) = std::fs::write(&path, &content) {
+            self.status = format!("write failed: {err}");
+            return;
+        }
+        for file in &mut self.files {
+            if file.path == path {
+                file.text = content.clone();
+                file.dirty = false;
+            }
+        }
+        self.refresh_git();
+    }
+
+    fn review_toggle_hunk(&mut self, file: usize, hunk: usize) {
+        if let Some(entry) = self.review.get_mut(file) {
+            if let Some(keep) = entry.accepted.get_mut(hunk) {
+                *keep = !*keep;
+            }
+        }
+        self.write_review_file(file);
+        let (added, removed) = self.review_totals();
+        self.status = format!("review · +{added} −{removed}");
+    }
+
+    fn review_keep_file(&mut self, index: usize) {
+        if index < self.review.len() {
+            let entry = self.review.remove(index);
+            self.status = format!("kept {}", entry.display);
+        }
+        if self.review.is_empty() {
+            self.show_review = false;
+        }
+        self.refresh_git();
+    }
+
+    fn review_revert_file(&mut self, index: usize) {
+        if let Some(entry) = self.review.get_mut(index) {
+            for keep in &mut entry.accepted {
+                *keep = false;
+            }
+        }
+        self.write_review_file(index);
+        if let Some(entry) = self.review.get(index) {
+            self.status = format!("reverted {}", entry.display);
+        }
+    }
+
+    fn review_window(&mut self, ctx: &egui::Context) {
+        if !self.show_review || self.review.is_empty() {
+            return;
+        }
+        let mut open = true;
+        let mut keep_all = false;
+        let mut keep_file = None;
+        let mut revert_file = None;
+        let mut toggle = None;
+
+        egui::Window::new("Review changes")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(860.0)
+            .default_height(560.0)
+            .show(ctx, |ui| {
+                let (added, removed) = (
+                    self.review.iter().map(ReviewFile::added).sum::<usize>(),
+                    self.review.iter().map(ReviewFile::removed).sum::<usize>(),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{} file(s)", self.review.len()))
+                            .strong()
+                            .size(13.5),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("+{added}"))
+                            .color(theme::SYN_STRING)
+                            .size(12.0),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("−{removed}"))
+                            .color(theme::DANGER)
+                            .size(12.0),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Keep all").clicked() {
+                            keep_all = true;
+                        }
+                    });
+                });
+                ui.separator();
+
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (file_index, file) in self.review.iter().enumerate() {
+                            theme::card(theme::PANEL_ALT).show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    icons::icon(ui, icons::Icon::File, 14.0, theme::MUTED);
+                                    ui.label(
+                                        egui::RichText::new(&file.display).strong().size(12.5),
+                                    );
+                                    if file.all_accepted() {
+                                        icons::icon(
+                                            ui,
+                                            icons::Icon::Check,
+                                            13.0,
+                                            theme::SYN_STRING,
+                                        );
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "+{} −{}",
+                                            file.added(),
+                                            file.removed()
+                                        ))
+                                        .color(theme::MUTED)
+                                        .size(11.0),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("Revert file").clicked() {
+                                                revert_file = Some(file_index);
+                                            }
+                                            if ui.small_button("Keep file").clicked() {
+                                                keep_file = Some(file_index);
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+
+                                for (hunk_index, hunk) in file.hunks.iter().enumerate() {
+                                    let accepted = file.accepted[hunk_index];
+                                    ui.horizontal(|ui| {
+                                        let label = if accepted { "Undo" } else { "Keep" };
+                                        if ui.small_button(label).clicked() {
+                                            toggle = Some((file_index, hunk_index));
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "@@ −{} +{}",
+                                                hunk.old_len,
+                                                hunk.new_lines.len()
+                                            ))
+                                            .monospace()
+                                            .size(10.5)
+                                            .color(theme::MUTED),
+                                        );
+                                    });
+                                    egui::Frame::NONE
+                                        .fill(theme::PANEL)
+                                        .corner_radius(egui::CornerRadius::same(6))
+                                        .inner_margin(egui::Margin::symmetric(8, 4))
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            for line in render_hunk(file.base(), hunk, 3) {
+                                                let (prefix, color, text) = match line {
+                                                    DiffLine::Add(text) => (
+                                                        '+',
+                                                        if accepted {
+                                                            theme::SYN_STRING
+                                                        } else {
+                                                            theme::MUTED
+                                                        },
+                                                        text,
+                                                    ),
+                                                    DiffLine::Remove(text) => {
+                                                        let color = if accepted {
+                                                            theme::DANGER
+                                                        } else {
+                                                            theme::TEXT
+                                                        };
+                                                        ('-', color, text)
+                                                    }
+                                                    DiffLine::Context(text) => {
+                                                        (' ', theme::MUTED, text)
+                                                    }
+                                                };
+                                                ui.label(
+                                                    egui::RichText::new(format!("{prefix} {text}"))
+                                                        .monospace()
+                                                        .size(11.5)
+                                                        .color(color),
+                                                );
+                                            }
+                                        });
+                                    ui.add_space(6.0);
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                    });
+            });
+
+        if keep_all {
+            self.review.clear();
+            self.show_review = false;
+            self.status = "all changes kept".into();
+        }
+        if let Some(index) = keep_file {
+            self.review_keep_file(index);
+        }
+        if let Some(index) = revert_file {
+            self.review_revert_file(index);
+        }
+        if let Some((file, hunk)) = toggle {
+            self.review_toggle_hunk(file, hunk);
+        }
+        if !open {
+            self.show_review = false;
+        }
+    }
+
     fn git_window(&mut self, ctx: &egui::Context) {
         let Some((path, text)) = self.git_diff.as_ref() else {
             return;
@@ -1028,6 +1377,36 @@ impl RushApp {
         self.status = format!("saved {saved} file(s)");
     }
 
+    /// Seed a synthetic diff so the review surface can be inspected without a
+    /// live agent (`RUSH_DEMO_REVIEW=1`).
+    fn seed_demo_review(&mut self) {
+        let root = self.active_project_path();
+        let base = "use std::collections::HashMap;\n\nfn main() {\n    println!(\"hi\");\n}\n";
+        let after =
+            "use std::collections::HashMap;\nuse std::sync::Arc;\n\nfn main() {\n    let greeting = \"hello\";\n    println!(\"{greeting}\");\n}\n";
+        let hunks = diff_hunks(base, after);
+        self.review.push(ReviewFile {
+            path: root.join("src/demo.rs"),
+            display: "src/demo.rs".into(),
+            before: Some(base.to_string()),
+            accepted: vec![true; hunks.len()],
+            hunks,
+        });
+
+        let base2 = "fn one() {}\nfn two() {}\nfn three() {}\n";
+        let after2 =
+            "fn one() {}\nfn two() {}\nfn three() {}\n\nfn four() {\n    // new helper\n}\n";
+        let hunks2 = diff_hunks(base2, after2);
+        self.review.push(ReviewFile {
+            path: root.join("src/util.rs"),
+            display: "src/util.rs".into(),
+            before: Some(base2.to_string()),
+            accepted: vec![false; hunks2.len()],
+            hunks: hunks2,
+        });
+        self.show_review = true;
+    }
+
     fn command_names(&self) -> Vec<&'static str> {
         vec![
             "Save file",
@@ -1035,6 +1414,7 @@ impl RushApp {
             "Close file",
             "New session",
             "Refresh git",
+            "Review changes",
             "Fetch models",
             "Test provider",
             "Reconnect MCP",
@@ -1060,6 +1440,13 @@ impl RushApp {
                 }
             }
             "Refresh git" => self.refresh_git(),
+            "Review changes" => {
+                if self.review.is_empty() {
+                    self.status = "no changes to review".into();
+                } else {
+                    self.show_review = true;
+                }
+            }
             "Fetch models" => self.fetch_models(),
             "Test provider" => {
                 self.settings_provider = self.provider_id.clone();
@@ -1984,7 +2371,8 @@ impl RushApp {
                             .show(ui);
                         changed = output.response.changed();
                         if let Some(range) = output.cursor_range {
-                            let prefix: String = text.chars().take(range.primary.ccursor.index).collect();
+                            let prefix: String =
+                                text.chars().take(range.primary.ccursor.index).collect();
                             let line = prefix.matches('\n').count() + 1;
                             let column = prefix
                                 .rsplit('\n')
@@ -2031,6 +2419,27 @@ impl RushApp {
                             .color(theme::MUTED)
                             .size(11.0),
                     );
+                    if !self.review.is_empty() {
+                        let (added, removed) = self.review_totals();
+                        let text = format!(
+                            "{} changed  +{added} −{removed}  · Review",
+                            self.review.len()
+                        );
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(text).size(10.5).color(theme::ACCENT),
+                                )
+                                .fill(theme::ACCENT_DIM)
+                                .stroke(egui::Stroke::new(1.0, theme::ACCENT))
+                                .corner_radius(egui::CornerRadius::same(6)),
+                            )
+                            .on_hover_text("Review the agent's edits (Keep / Undo)")
+                            .clicked()
+                        {
+                            self.show_review = true;
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         theme::pill(ui, mode.label(), mode.color(), theme::PANEL_ALT);
                         if !model.is_empty() {
@@ -2343,6 +2752,7 @@ impl eframe::App for RushApp {
         self.settings_window(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);
+        self.review_window(ctx);
         self.palette(ctx);
     }
 }

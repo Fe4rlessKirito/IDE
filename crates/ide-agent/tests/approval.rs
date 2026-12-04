@@ -28,6 +28,7 @@ async fn denied_write_does_not_touch_disk() {
     let ctx = ToolContext {
         root: root.clone(),
         approvals: Some(Arc::new(FixedGate { approve: false })),
+        ledger: None,
     };
 
     let registry = ToolRegistry::with_builtins();
@@ -54,6 +55,7 @@ async fn approved_write_goes_through() {
     let ctx = ToolContext {
         root: root.clone(),
         approvals: Some(Arc::new(FixedGate { approve: true })),
+        ledger: None,
     };
 
     let registry = ToolRegistry::with_builtins();
@@ -89,6 +91,7 @@ async fn channel_gate_relays_the_decision() {
     let ctx = ToolContext {
         root: root.clone(),
         approvals: Some(gate),
+        ledger: None,
     };
 
     ToolRegistry::with_builtins()

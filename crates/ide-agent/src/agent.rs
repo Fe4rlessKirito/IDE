@@ -75,6 +75,7 @@ impl Agent {
             context: ToolContext {
                 root: root.into(),
                 approvals: None,
+                ledger: None,
             },
             cancel: None,
         }
@@ -105,6 +106,12 @@ impl Agent {
     /// Cap the response length (maps to the composer's effort level).
     pub fn with_max_tokens(mut self, max_tokens: u32) -> Self {
         self.max_tokens = Some(max_tokens);
+        self
+    }
+
+    /// Record pre-edit file contents so a frontend can offer per-hunk review.
+    pub fn with_ledger(mut self, ledger: crate::changes::ChangeLedger) -> Self {
+        self.context.ledger = Some(ledger);
         self
     }
 

@@ -32,6 +32,12 @@ First usable release. A native Rust desktop IDE centered on a headless core.
   `Esc` interrupt, queued messages, and a context/model/token status line.
   Design informed by the 2026 agent-UI pattern set (Cursor, Claude Code, Zed,
   Devin, Manus, OpenCode).
+- **Reviewable edits** — every mutating tool records the file's pre-edit
+  contents; after a turn the changes open in a **Review** window with a
+  line-level diff and **Keep / Undo per hunk** (plus Keep file / Revert file /
+  Keep all). Undo rewrites the file from its base deterministically, so hunks can
+  be toggled in any order. Backed by a dependency-free Myers line diff in
+  `ide-core`. A `N changed` button in the status bar reopens the review.
 - **Theme** — warm dark palette (near-black browns, terracotta accent), serif
   display face for headings, hand-drawn vector icon set (no icon font, no
   Unicode glyph fallbacks), rounded cards/pills, and a tuned scroll bar.
@@ -45,10 +51,10 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
-- `cargo test --workspace` — 37 tests.
+- `cargo test --workspace` — 48 tests.
 - `scripts/package.ps1` — release build + zip under `dist/`.
 - `scripts/look-shot.ps1` — `PrintWindow` screenshots of the running app
-  (home, wide conversation, editor+agent) for visual checks.
+  (home, wide conversation, editor+agent, review) for visual checks.
 
 ### Known gaps
 

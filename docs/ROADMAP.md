@@ -9,8 +9,9 @@ Pulled forward from later milestones and verified by tests:
 
 - M1 — real SSE fixture tests, 429 failover, mid-stream restart, model listing
   and a connectivity probe.
-- M3 — agent tool loop (headless), path-confined file tools, interactive
-  approval gate (deny blocks the write).
+- M3 (partial) — agent tool loop (headless), path-confined file tools, interactive
+  approval gate (deny blocks the write), and **reviewable edits**: a change
+  ledger feeds a per-hunk Keep/Undo review surface.
 - M4 — stdio **and** Streamable-HTTP MCP clients; namespaced tools wired into
   the agent/Core; add/remove servers in Settings.
 - M5 — skills discovery + catalog injection.

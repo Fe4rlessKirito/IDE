@@ -6,6 +6,7 @@
 //! TUI and a future daemon.
 
 pub mod config;
+pub mod diff;
 pub mod error;
 pub mod ids;
 pub mod message;
@@ -13,6 +14,7 @@ pub mod project;
 pub mod session;
 
 pub use config::Config;
+pub use diff::{apply, diff_hunks, render_hunk, DiffLine, Hunk};
 pub use error::{CoreError, Result};
 pub use ids::{AccountId, ProjectId, SessionId, ToolCallId};
 pub use message::{ContentBlock, Message, Role};

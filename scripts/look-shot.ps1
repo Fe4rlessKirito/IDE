@@ -86,5 +86,10 @@ Capture-Rush -Arguments @() -Out 'shot-wide.png'
 Capture-Rush -Arguments @($file) -Out 'shot.png'
 Remove-Item Env:RUSH_DEMO
 
+# Per-hunk review window (seeded diff).
+$env:RUSH_DEMO_REVIEW = '1'
+Capture-Rush -Arguments @() -Out 'shot-review.png'
+Remove-Item Env:RUSH_DEMO_REVIEW
+
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured shot-home.png, shot-wide.png and shot.png"
+Write-Host "captured shot-home.png, shot-wide.png, shot.png and shot-review.png"
