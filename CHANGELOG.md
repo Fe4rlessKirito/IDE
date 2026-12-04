@@ -15,9 +15,15 @@
   backdrop instead of draggable windows. Dropdowns (model picker) get a milder
   scrim.
 - **Consistent icons & buttons** — every icon is drawn at one shared size
-  (`icons::GLYPH`); added shared `primary_button` / `ghost_button` styles so
-  buttons match across panels. Removed the last brand marks (the starburst glyph
-  is gone).
+  (`icons::GLYPH`, bumped up); added shared `primary_button` / `ghost_button`
+  styles so buttons match across panels. Removed the last brand marks (the
+  starburst glyph is gone).
+- **Custom title bar** — the window is now borderless (no OS title bar) with a
+  drawn title bar: home at the top-left, classic minimize / maximize / close at
+  the top-right, and drag-anywhere to move it.
+- **Status bar removed** — the bottom footer (cursor position, char/token count,
+  model, mode) is gone; the review dialog auto-opens after a turn and can be
+  reopened from the palette.
 - No accounts anywhere: the product only connects the user's providers, MCP
   servers and skills.
 

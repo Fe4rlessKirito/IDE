@@ -7,7 +7,7 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
-pub const GLYPH: f32 = 16.0;
+pub const GLYPH: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -34,6 +34,9 @@ pub enum Icon {
     Grid,
     Edit,
     Help,
+    Minimize,
+    Maximize,
+    Restore,
 }
 
 /// Paint an icon centred at `center`, sized to a `size` x `size` box.
@@ -215,6 +218,31 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
                 at(0.0, 0.1),
             ]);
             painter.circle_filled(at(0.0, 0.3), width * 0.95, color);
+        }
+        Icon::Minimize => {
+            line(at(-0.42, 0.28), at(0.42, 0.28));
+        }
+        Icon::Maximize => {
+            painter.rect_stroke(
+                Rect::from_min_max(at(-0.36, -0.36), at(0.36, 0.36)),
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        Icon::Restore => {
+            painter.rect_stroke(
+                Rect::from_min_max(at(-0.12, -0.4), at(0.4, 0.12)),
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(at(-0.4, -0.12), at(0.12, 0.4)),
+                CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
         }
     }
 }

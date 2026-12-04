@@ -16,14 +16,15 @@ desktop GUI (and later a TUI or daemon) can share.
 - **`rushd`** — daemon stub; the future long-lived core.
 - **Look & feel** — a warm dark palette, a serif display face, a hand-drawn
   vector icon set drawn at one uniform size (no icon font, no missing-glyph
-  boxes), rounded cards/pills, and a tuned scroll bar. Third-party dialogs are
-  centered, non-movable modals with a dimmed backdrop. The chrome is a single
-  top bar (home + project + settings) over a **tab strip**: center tabs for
-  **Files · Search · Git · Tools**, then your open files, then a terminal
-  toggle. The agent conversation is docked to the **right**; the home screen is
-  a centered welcome with starter chips and a centered composer (attach, a
-  **model · effort** picker where effort maps to real `max_tokens`, and a
-  send/stop circle).
+  boxes), rounded cards/pills, and a tuned scroll bar. The window is
+  **borderless** with a drawn title bar: **home** top-left, classic
+  minimize/maximize/close top-right, drag to move. Below it a **tab strip** —
+  center tabs for **Files · Search · Git · Tools**, then your open files, then a
+  terminal toggle. The agent conversation is docked to the **right**; the home
+  screen is a centered welcome with starter chips and a centered composer
+  (attach, a **model · effort** picker where effort maps to real `max_tokens`,
+  and a send/stop circle). Dialogs are centered, non-movable modals over a
+  dimmed backdrop.
 - **Providers** — OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Ollama,
   LM Studio, …) and Anthropic Messages, both streaming with tool calls.
 - **Provider rotation** — per-provider strategy, automatic failover on

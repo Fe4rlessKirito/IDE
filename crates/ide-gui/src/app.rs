@@ -237,6 +237,8 @@ pub struct RushApp {
     approval_rx: Option<Receiver<ApprovalRequest>>,
     pending_approval: Option<ApprovalRequest>,
 
+    /// Last status message. Kept for future surfacing (the footer is gone).
+    #[allow(dead_code)]
     status: String,
     show_settings: bool,
     settings_provider: String,
@@ -1850,50 +1852,61 @@ impl RushApp {
     // ---------------------------------------------------------------------
 
     fn top_bar(&mut self, ctx: &egui::Context) {
-        let frame = egui::Frame::NONE
-            .fill(theme::PANEL)
-            .inner_margin(egui::Margin::symmetric(12, 4))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER));
+        let frame = egui::Frame::NONE.fill(theme::PANEL);
         egui::TopBottomPanel::top("top")
-            .exact_height(44.0)
+            .exact_height(40.0)
             .frame(frame)
             .show(ctx, |ui| {
+                let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                 ui.horizontal_centered(|ui| {
-                    if icons::icon_button(
-                        ui,
-                        icons::Icon::Home,
-                        30.0,
-                        if self.show_home {
-                            theme::TEXT
-                        } else {
-                            theme::MUTED
-                        },
-                    )
-                    .on_hover_text("Home")
-                    .clicked()
-                    {
-                        self.show_home = !self.show_home;
-                        self.model_menu_open = false;
-                    }
-
-                    if let Some(name) = self
-                        .active_project
-                        .and_then(|id| self.core.config().projects.iter().find(|p| p.id == id))
-                        .map(|p| p.name.clone())
-                    {
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(name).color(theme::MUTED).size(12.5));
-                    }
-
+                    // Right-to-left: window controls hug the right edge.
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::icon_button(ui, icons::Icon::Gear, 30.0, theme::MUTED)
-                            .on_hover_text("Settings")
-                            .clicked()
-                        {
-                            self.settings_provider = self.provider_id.clone();
-                            self.load_provider_edit();
-                            self.show_settings = true;
+                        if window_button(ui, icons::Icon::Close, true).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
+                        let icon = if maximized {
+                            icons::Icon::Restore
+                        } else {
+                            icons::Icon::Maximize
+                        };
+                        if window_button(ui, icon, false).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                        }
+                        if window_button(ui, icons::Icon::Minimize, false).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+
+                        // The rest of the bar is home + a drag handle.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add_space(4.0);
+                            if icons::icon_button(
+                                ui,
+                                icons::Icon::Home,
+                                34.0,
+                                if self.show_home {
+                                    theme::TEXT
+                                } else {
+                                    theme::MUTED
+                                },
+                            )
+                            .on_hover_text("Home")
+                            .clicked()
+                            {
+                                self.show_home = !self.show_home;
+                                self.model_menu_open = false;
+                            }
+
+                            let (_, drag) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width().max(0.0), 40.0),
+                                egui::Sense::click_and_drag(),
+                            );
+                            if drag.drag_started() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                            }
+                            if drag.double_clicked() {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                            }
+                        });
                     });
                 });
             });
@@ -3209,83 +3222,6 @@ impl RushApp {
         });
     }
 
-    fn status_bar(&mut self, ctx: &egui::Context) {
-        let (language, chars) = match self.active_file.and_then(|i| self.files.get(i)) {
-            Some(file) => (
-                format!("{:?}", Language::from_path(&file.path)).to_lowercase(),
-                file.text.chars().count(),
-            ),
-            None => ("—".to_string(), 0),
-        };
-        let tokens = estimate_tokens(&self.chat, &self.input);
-        let mode = self.mode;
-        let model = self.model.clone();
-        let cursor = self.cursor;
-
-        let frame = egui::Frame::NONE
-            .fill(theme::PANEL)
-            .inner_margin(egui::Margin::symmetric(12, 0))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER));
-
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(26.0)
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(&self.status)
-                            .color(theme::MUTED)
-                            .size(11.0),
-                    );
-                    if !self.review.is_empty() {
-                        let (added, removed) = self.review_totals();
-                        let text = format!(
-                            "{} changed  +{added} −{removed}  · Review",
-                            self.review.len()
-                        );
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new(text).size(10.5).color(theme::ACCENT),
-                                )
-                                .fill(theme::ACCENT_DIM)
-                                .stroke(egui::Stroke::new(1.0, theme::ACCENT))
-                                .corner_radius(egui::CornerRadius::same(6)),
-                            )
-                            .on_hover_text("Review the agent's edits (Keep / Undo)")
-                            .clicked()
-                        {
-                            self.show_review = true;
-                        }
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        theme::pill(ui, mode.label(), mode.color(), theme::PANEL_ALT);
-                        if !model.is_empty() {
-                            ui.label(egui::RichText::new(&model).color(theme::MUTED).size(11.0));
-                        }
-                        ui.label(
-                            egui::RichText::new(format!("~{tokens} tok"))
-                                .color(theme::MUTED)
-                                .size(11.0),
-                        );
-                        theme::pill(ui, &language, theme::MUTED, theme::PANEL_ALT);
-                        if self.active_file.is_some() {
-                            ui.label(
-                                egui::RichText::new(format!("Ln {}, Col {}", cursor.0, cursor.1))
-                                    .color(theme::MUTED)
-                                    .size(11.0),
-                            );
-                        }
-                        ui.label(
-                            egui::RichText::new(format!("{chars} chars"))
-                                .color(theme::MUTED)
-                                .size(11.0),
-                        );
-                    });
-                });
-            });
-    }
-
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -3565,7 +3501,6 @@ impl eframe::App for RushApp {
 
         self.top_bar(ctx);
         self.tab_bar(ctx);
-        self.status_bar(ctx);
         self.terminal_panel(ctx);
         self.chat_panel(ctx);
         self.editor_panel(ctx);
@@ -3583,6 +3518,28 @@ impl eframe::App for RushApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
+}
+
+/// A classic window control (minimize / maximize / close) with a hover fill.
+fn window_button(ui: &mut egui::Ui, icon: icons::Icon, is_close: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(42.0, 32.0), egui::Sense::click());
+    if response.hovered() {
+        let bg = if is_close {
+            theme::DANGER
+        } else {
+            theme::PANEL_ALT
+        };
+        ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, bg);
+    }
+    let color = if response.hovered() && is_close {
+        egui::Color32::WHITE
+    } else if response.hovered() {
+        theme::TEXT
+    } else {
+        theme::MUTED
+    };
+    icons::paint(ui.painter(), rect.center(), icons::GLYPH, color, icon);
+    response
 }
 
 fn dot(ui: &mut egui::Ui, color: egui::Color32) {
@@ -4356,21 +4313,6 @@ fn truncate(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(max).collect();
     out.push('…');
     out
-}
-
-/// Rough context size for the status bar (chars / 4).
-fn estimate_tokens(messages: &[Message], input: &str) -> usize {
-    let mut chars = input.chars().count();
-    for message in messages {
-        for block in &message.content {
-            match block {
-                ContentBlock::Text { text } => chars += text.chars().count(),
-                ContentBlock::ToolUse { input, .. } => chars += input.to_string().chars().count(),
-                ContentBlock::ToolResult { content, .. } => chars += content.chars().count(),
-            }
-        }
-    }
-    chars / 4
 }
 
 /// A representative transcript for visual review (`RUSH_DEMO=1`).
