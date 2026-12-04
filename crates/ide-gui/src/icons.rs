@@ -10,7 +10,7 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
-pub const GLYPH: f32 = 24.0;
+pub const GLYPH: f32 = 18.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -41,6 +41,72 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+}
+
+impl Icon {
+    /// Every icon, for the gallery and completeness checks.
+    pub const ALL: [Icon; 27] = [
+        Icon::Chat,
+        Icon::Plus,
+        Icon::ArrowUp,
+        Icon::Stop,
+        Icon::Close,
+        Icon::Refresh,
+        Icon::Folder,
+        Icon::File,
+        Icon::Check,
+        Icon::List,
+        Icon::Sliders,
+        Icon::Play,
+        Icon::Terminal,
+        Icon::Branch,
+        Icon::Dot,
+        Icon::Home,
+        Icon::Search,
+        Icon::ChevronDown,
+        Icon::ChevronRight,
+        Icon::Gear,
+        Icon::Grid,
+        Icon::Edit,
+        Icon::Help,
+        Icon::Alert,
+        Icon::Minimize,
+        Icon::Maximize,
+        Icon::Restore,
+    ];
+
+    /// A short human name, used by the icon gallery.
+    pub fn name(self) -> &'static str {
+        match self {
+            Icon::Chat => "chat",
+            Icon::Plus => "plus",
+            Icon::ArrowUp => "arrow-up",
+            Icon::Stop => "stop",
+            Icon::Close => "close",
+            Icon::Refresh => "refresh",
+            Icon::Folder => "folder",
+            Icon::File => "file",
+            Icon::Check => "check",
+            Icon::List => "list",
+            Icon::Sliders => "sliders",
+            Icon::Play => "play",
+            Icon::Terminal => "terminal",
+            Icon::Branch => "branch",
+            Icon::Dot => "dot",
+            Icon::Home => "home",
+            Icon::Search => "search",
+            Icon::ChevronDown => "chevron-down",
+            Icon::ChevronRight => "chevron-right",
+            Icon::Gear => "gear",
+            Icon::Grid => "grid",
+            Icon::Edit => "edit",
+            Icon::Help => "help",
+            Icon::Alert => "alert",
+            Icon::Minimize => "minimize",
+            Icon::Maximize => "maximize",
+            Icon::Restore => "restore",
+        }
+    }
 }
 
 /// Paint an icon centred at `center`, sized to a `size` x `size` box.
@@ -112,18 +178,18 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
             line(at(18.0, 6.0), at(6.0, 18.0));
         }
         Icon::Refresh => {
-            // Three-quarter circular arrow with a filled head.
-            let r = 7.6;
-            let (a0, a1) = (0.7_f32, 5.15_f32);
+            // Circle with a gap at the top and a filled head at the gap.
+            let r = 7.5;
+            let (a0, a1) = (-0.6_f32, 4.5_f32);
             arc(12.0, 12.0, r, a0, a1);
             let (ex, ey) = (12.0 + r * a1.cos(), 12.0 + r * a1.sin());
             let (tx, ty) = (-a1.sin(), a1.cos());
             let (nx, ny) = (a1.cos(), a1.sin());
             painter.add(Shape::convex_polygon(
                 vec![
-                    at(ex + tx * 3.8, ey + ty * 3.8),
-                    at(ex + nx * 2.4, ey + ny * 2.4),
-                    at(ex - nx * 2.4, ey - ny * 2.4),
+                    at(ex + tx * 4.2, ey + ty * 4.2),
+                    at(ex + nx * 2.6, ey + ny * 2.6),
+                    at(ex - nx * 2.6, ey - ny * 2.6),
                 ],
                 color,
                 Stroke::NONE,
@@ -157,12 +223,11 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
             }
         }
         Icon::Sliders => {
-            line(at(3.0, 8.0), at(11.5, 8.0));
-            line(at(17.5, 8.0), at(21.0, 8.0));
-            painter.circle_stroke(at(14.5, 8.0), 3.0 * s, stroke);
-            line(at(3.0, 16.0), at(6.5, 16.0));
-            line(at(12.5, 16.0), at(21.0, 16.0));
-            painter.circle_stroke(at(9.5, 16.0), 3.0 * s, stroke);
+            // Faders: two tracks, each with a knob.
+            line(at(3.0, 8.0), at(21.0, 8.0));
+            line(at(3.0, 16.0), at(21.0, 16.0));
+            painter.circle_filled(at(15.0, 8.0), 2.9 * s, color);
+            painter.circle_filled(at(9.0, 16.0), 2.9 * s, color);
         }
         Icon::Play => {
             painter.add(Shape::convex_polygon(
@@ -203,13 +268,16 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
         Icon::ChevronDown => poly(&[at(6.0, 9.5), at(12.0, 15.5), at(18.0, 9.5)]),
         Icon::ChevronRight => poly(&[at(9.5, 6.0), at(15.5, 12.0), at(9.5, 18.0)]),
         Icon::Gear => {
-            painter.circle_stroke(center, 3.6 * s, stroke);
+            // A cog: outer ring, hub, and eight teeth.
+            let ring = 5.6;
+            painter.circle_stroke(center, ring * s, stroke);
+            painter.circle_stroke(center, 2.3 * s, stroke);
             for step in 0..8 {
                 let angle = (step as f32) * TAU / 8.0;
                 let (sin, cos) = angle.sin_cos();
                 line(
-                    at(12.0 + cos * 5.4, 12.0 + sin * 5.4),
-                    at(12.0 + cos * 7.6, 12.0 + sin * 7.6),
+                    at(12.0 + cos * (ring - 0.8), 12.0 + sin * (ring - 0.8)),
+                    at(12.0 + cos * (ring + 1.9), 12.0 + sin * (ring + 1.9)),
                 );
             }
         }

@@ -15,11 +15,12 @@
   backdrop instead of draggable windows. Dropdowns (model picker) get a milder
   scrim.
 - **Consistent, larger icons** — every icon is redrawn on a 24x24 grid with a
-  uniform 2px stroke and round caps/joins (the Lucide/Feather convention) and
-  painted at one shared size (`icons::GLYPH`), so nothing looks off-weight or
-  fills in at small sizes; added shared `primary_button` / `ghost_button`
-  styles so buttons match across panels. Removed the last brand marks (the
-  starburst glyph is gone).
+  uniform 2px stroke and round caps/joins (the Lucide/Feather convention),
+  then scaled down to the shared `icons::GLYPH` size (18px) so nothing looks
+  off-weight or fills in at small sizes; added shared `primary_button` /
+  `ghost_button` styles so buttons match across panels. A dev gallery
+  (`RUSH_DEMO_ICONS`, `scripts/icon-shot.ps1`) lays every glyph out at several
+  sizes for review. Removed the last brand marks (the starburst glyph is gone).
 - **Centered tab strip** — the pane tabs (Files · Search · Git · Tools) and open
   files sit centred in the top strip, with the terminal toggle pinned to the
   right edge; the strip and its tabs are taller and easier to hit.

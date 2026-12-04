@@ -126,10 +126,15 @@ $env:RUSH_DEMO_ERROR = '1'
 Capture-Rush -Arguments @() -Out 'shot-error.png'
 Remove-Item Env:RUSH_DEMO_ERROR
 
+# Icon gallery for shape review.
+$env:RUSH_DEMO_ICONS = '1'
+Capture-Rush -Arguments @() -Out 'shot-icons.png'
+Remove-Item Env:RUSH_DEMO_ICONS
+
 # Home dashboard (projects + sessions).
 $env:RUSH_DEMO_HOME = '1'
 Capture-Rush -Arguments @() -Out 'shot-dashboard.png'
 Remove-Item Env:RUSH_DEMO_HOME
 
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured home, wide, editor, review, terminal, search, model, error and dashboard shots"
+Write-Host "captured home, wide, editor, review, terminal, search, model, error, icons and dashboard shots"

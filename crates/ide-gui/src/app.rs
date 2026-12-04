@@ -227,6 +227,8 @@ pub struct RushApp {
     show_home: bool,
     home_query: String,
     show_help: bool,
+    /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
+    show_icons: bool,
     /// Expanded model picker state.
     model_menu_open: bool,
     model_query: String,
@@ -378,6 +380,7 @@ impl RushApp {
             show_home: false,
             home_query: String::new(),
             show_help: false,
+            show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
             model_menu_open: false,
             model_query: String::new(),
             model_button_rect: None,
@@ -3151,6 +3154,55 @@ impl RushApp {
         self.status = "new session".into();
     }
 
+    /// Dev-only gallery: every icon at several sizes so the shapes can be
+    /// reviewed side by side (`RUSH_DEMO_ICONS`).
+    fn icons_gallery(&self, ctx: &egui::Context) {
+        const SIZES: [f32; 5] = [48.0, 32.0, 24.0, 20.0, 16.0];
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(theme::BG))
+            .show(ctx, |ui| {
+                ui.add_space(12.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("Icon set")
+                            .font(theme::serif(22.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.label(
+                        egui::RichText::new("each glyph at 48 · 32 · 24 · 20 · 16 px")
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    );
+                });
+                ui.add_space(10.0);
+                for chunk in icons::Icon::ALL.chunks(2) {
+                    ui.horizontal(|ui| {
+                        for &icon in chunk {
+                            ui.add_space(10.0);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(110.0, 52.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(icon.name())
+                                            .size(11.5)
+                                            .color(theme::MUTED),
+                                    );
+                                },
+                            );
+                            for size in SIZES {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(54.0, 52.0),
+                                    egui::Sense::hover(),
+                                );
+                                icons::paint(ui.painter(), rect.center(), size, theme::TEXT, icon);
+                            }
+                        }
+                    });
+                }
+            });
+    }
+
     /// A dismissible error pill pinned to the bottom-left corner. It fades and
     /// then dismisses itself after [`TOAST_LIFETIME`].
     fn error_pill(&mut self, ctx: &egui::Context) {
@@ -3616,6 +3668,11 @@ impl eframe::App for RushApp {
         self.poll_approval();
         self.poll_probe();
         self.poll_models();
+
+        if self.show_icons {
+            self.icons_gallery(ctx);
+            return;
+        }
 
         if ctx.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.ctrl) {
             self.save_file();
