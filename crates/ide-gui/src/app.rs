@@ -2178,21 +2178,7 @@ impl RushApp {
         let mut chosen: Option<SidebarTab> = None;
         let mut open_file = false;
 
-        ui.add_space(18.0);
-        ui.vertical_centered(|ui| {
-            ui.label(
-                egui::RichText::new("New tab")
-                    .font(theme::serif(24.0))
-                    .color(theme::TEXT),
-            );
-            ui.add_space(2.0);
-            ui.label(
-                egui::RichText::new("Choose what this tab should show")
-                    .color(theme::MUTED)
-                    .size(12.5),
-            );
-        });
-        ui.add_space(16.0);
+        ui.add_space((ui.available_height() * 0.26).clamp(24.0, 220.0));
 
         let width = ui.available_width().min(360.0);
         let side = ((ui.available_width() - width) * 0.5).max(0.0);
@@ -2659,6 +2645,8 @@ impl RushApp {
                         if history.is_empty() && !busy {
                             starter = render_empty_state(ui);
                         }
+                        // The conversation is the one place text is selectable.
+                        ui.style_mut().interaction.selectable_labels = true;
                         render_chat(ui, &history);
                         if busy || !streaming.is_empty() {
                             render_live(ui, &reasoning, &streaming, &activity, elapsed);

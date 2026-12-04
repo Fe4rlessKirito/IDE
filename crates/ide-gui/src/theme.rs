@@ -195,6 +195,9 @@ pub fn apply(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     // Uniform gaps horizontally and vertically so nothing looks randomly spaced.
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    // Text is not selectable by default — clicking/dragging a button must never
+    // start a text selection. The agent conversation re-enables it locally.
+    style.interaction.selectable_labels = false;
     style.spacing.button_padding = egui::vec2(11.0, 6.0);
     style.spacing.window_margin = Margin::same(14);
     style.spacing.menu_margin = Margin::same(7);

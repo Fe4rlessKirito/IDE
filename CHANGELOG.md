@@ -14,6 +14,11 @@
   and the old right-docked conversation; a chat no longer starts on a Files tab.
 - **Even spacing** — the global item spacing is now uniform horizontally and
   vertically, and the tool tab strip uses one consistent gap between controls.
+- **Text is not selectable on controls** — labels inside clickable buttons and
+  tabs no longer start a text selection (globally). The agent conversation is the
+  one exception, where transcript text stays selectable to copy.
+- The blank tab's canvas drops its "New tab" heading and subtitle; it is just the
+  four options.
 - **The tools panel belongs to each chat** — every conversation keeps its own
   open files, active tab, searches and terminal shell, swapped when you switch
   chats. It is hidden on Home, which has no side panel.
