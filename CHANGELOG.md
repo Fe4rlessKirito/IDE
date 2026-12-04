@@ -28,6 +28,9 @@
 - **Status bar removed** — the bottom footer (cursor position, char/token count,
   model, mode) is gone; the review dialog auto-opens after a turn and can be
   reopened from the palette.
+- **Error pill** — failures (open/save, git, provider, MCP, terminal and field
+  validation) now surface as a dismissible pill in the bottom-left corner that
+  fades after a few seconds, instead of vanishing with the removed footer.
 - No accounts anywhere: the product only connects the user's providers, MCP
   servers and skills.
 

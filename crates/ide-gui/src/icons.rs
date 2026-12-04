@@ -34,6 +34,7 @@ pub enum Icon {
     Grid,
     Edit,
     Help,
+    Alert,
     Minimize,
     Maximize,
     Restore,
@@ -225,6 +226,17 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
                 at(0.0, 0.02),
                 at(0.0, 0.1),
             ]);
+            painter.circle_filled(at(0.0, 0.3), width * 0.95, color);
+        }
+        Icon::Alert => {
+            // Triangle with an exclamation mark.
+            poly(&[
+                at(0.0, -0.46),
+                at(0.5, 0.42),
+                at(-0.5, 0.42),
+                at(0.0, -0.46),
+            ]);
+            line(at(0.0, -0.1), at(0.0, 0.16));
             painter.circle_filled(at(0.0, 0.3), width * 0.95, color);
         }
         Icon::Minimize => {

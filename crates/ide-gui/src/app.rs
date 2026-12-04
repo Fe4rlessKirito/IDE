@@ -55,6 +55,18 @@ struct Activity {
     done: Option<bool>,
 }
 
+/// A transient message surfaced in the bottom-left corner. Only errors use it
+/// today, so it borrows the danger colour.
+struct Toast {
+    message: String,
+    born: std::time::Instant,
+    /// Sticky toasts stay put until dismissed (used by the demo shot).
+    sticky: bool,
+}
+
+/// How long a toast lingers before it dismisses itself.
+const TOAST_LIFETIME: f32 = 9.0;
+
 /// One file under review after a turn: its base, its hunks, and which hunks the
 /// user has accepted so far.
 struct ReviewFile {
@@ -240,6 +252,8 @@ pub struct RushApp {
     /// Last status message. Kept for future surfacing (the footer is gone).
     #[allow(dead_code)]
     status: String,
+    /// The bottom-left error pill, if one is showing.
+    toast: Option<Toast>,
     show_settings: bool,
     settings_provider: String,
     new_account_label: String,
@@ -384,6 +398,7 @@ impl RushApp {
             approval_rx: None,
             pending_approval: None,
             status: "ready".into(),
+            toast: None,
             show_settings: false,
             new_account_label: String::new(),
             new_account_env: String::new(),
@@ -472,6 +487,13 @@ impl RushApp {
                 terminal.input(b"Get-ChildItem | Select-Object -First 8\r");
             }
         }
+        if std::env::var_os("RUSH_DEMO_ERROR").is_some() {
+            app.toast = Some(Toast {
+                message: "Couldn’t reach the provider — check the API key for “anthropic”.".into(),
+                born: std::time::Instant::now(),
+                sticky: true,
+            });
+        }
 
         app
     }
@@ -496,7 +518,7 @@ impl RushApp {
         }
         let mut path = PathBuf::from(&raw);
         if !path.is_dir() {
-            self.status = format!("not a directory: {raw}");
+            self.report_error(format!("not a directory: {raw}"));
             return;
         }
 
@@ -560,7 +582,7 @@ impl RushApp {
                 self.active_file = Some(self.files.len() - 1);
                 self.status = format!("opened {}", path.display());
             }
-            Err(err) => self.status = format!("open failed: {err}"),
+            Err(err) => self.report_error(format!("open failed: {err}")),
         }
     }
 
@@ -577,7 +599,7 @@ impl RushApp {
                 file.dirty = false;
                 self.status = format!("saved {}", path.display());
             }
-            Err(err) => self.status = format!("save failed: {err}"),
+            Err(err) => self.report_error(format!("save failed: {err}")),
         }
     }
 
@@ -593,13 +615,24 @@ impl RushApp {
         };
     }
 
+    /// Record an error to surface in the bottom-left pill (and the log).
+    fn report_error(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        tracing::warn!(target: "rush", "{message}");
+        self.toast = Some(Toast {
+            message,
+            born: std::time::Instant::now(),
+            sticky: false,
+        });
+    }
+
     fn send(&mut self) {
         let text = self.input.trim().to_string();
         if text.is_empty() {
             return;
         }
         if self.provider_id.is_empty() {
-            self.status = "no provider configured".into();
+            self.report_error("no provider configured");
             return;
         }
         self.model_menu_open = false;
@@ -616,7 +649,7 @@ impl RushApp {
     fn start_turn(&mut self, text: String) {
         let root = self.active_project_path();
         let Some(agent) = self.core.agent(&self.provider_id, self.model.clone(), root) else {
-            self.status = format!("unknown provider `{}`", self.provider_id);
+            self.report_error(format!("unknown provider `{}`", self.provider_id));
             return;
         };
 
@@ -726,7 +759,7 @@ impl RushApp {
                         self.status = format!("rotating account: {reason}");
                     }
                     AgentEvent::TurnDone => {}
-                    AgentEvent::Error(err) => self.status = format!("agent error: {err}"),
+                    AgentEvent::Error(err) => self.report_error(format!("agent error: {err}")),
                 },
                 UiMsg::Done(result) => {
                     self.busy = false;
@@ -748,7 +781,7 @@ impl RushApp {
                                 if let Err(err) =
                                     self.core.save_messages(project, session, self.chat.clone())
                                 {
-                                    self.status = format!("session save failed: {err}");
+                                    self.report_error(format!("session save failed: {err}"));
                                 }
                             }
                             self.refresh_git();
@@ -758,10 +791,10 @@ impl RushApp {
                             }
                         }
                         Err(err) => {
-                            self.status = if stopped {
-                                "stopped".into()
+                            if stopped {
+                                self.status = "stopped".into();
                             } else {
-                                format!("error: {err}")
+                                self.report_error(format!("error: {err}"));
                             }
                         }
                     }
@@ -796,7 +829,7 @@ impl RushApp {
                 .map(|(server, _)| server.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
-            self.status = format!("mcp partial ({tools} tools); failed: {failed}");
+            self.report_error(format!("mcp partial ({tools} tools); failed: {failed}"));
             for (server, err) in &result.errors {
                 tracing::warn!(server = %server, error = %err, "mcp server failed");
             }
@@ -912,7 +945,7 @@ impl RushApp {
                 Ok(status) => self.git = Some(status),
                 Err(err) => {
                     self.git = None;
-                    self.status = format!("git: {err}");
+                    self.report_error(format!("git: {err}"));
                 }
             }
         } else {
@@ -939,7 +972,7 @@ impl RushApp {
         if let Some(path) = self.git_selected.clone() {
             let root = self.active_project_path();
             if let Err(err) = ide_vcs::stage(&root, &path) {
-                self.status = format!("stage failed: {err}");
+                self.report_error(format!("stage failed: {err}"));
             }
             self.refresh_git();
         }
@@ -949,7 +982,7 @@ impl RushApp {
         if let Some(path) = self.git_selected.clone() {
             let root = self.active_project_path();
             if let Err(err) = ide_vcs::unstage(&root, &path) {
-                self.status = format!("unstage failed: {err}");
+                self.report_error(format!("unstage failed: {err}"));
             }
             self.refresh_git();
         }
@@ -958,7 +991,7 @@ impl RushApp {
     fn commit_git(&mut self) {
         let message = self.git_message.trim().to_string();
         if message.is_empty() {
-            self.status = "commit message required".into();
+            self.report_error("commit message required");
             return;
         }
         let root = self.active_project_path();
@@ -968,7 +1001,7 @@ impl RushApp {
                 self.status = "committed".into();
                 self.refresh_git();
             }
-            Err(err) => self.status = format!("commit failed: {err}"),
+            Err(err) => self.report_error(format!("commit failed: {err}")),
         }
     }
 
@@ -1046,7 +1079,7 @@ impl RushApp {
         let content = entry.current();
         let path = entry.path.clone();
         if let Err(err) = std::fs::write(&path, &content) {
-            self.status = format!("write failed: {err}");
+            self.report_error(format!("write failed: {err}"));
             return;
         }
         for file in &mut self.files {
@@ -1257,7 +1290,7 @@ impl RushApp {
                 self.terminal = Some(terminal);
                 self.status = "terminal started".into();
             }
-            Err(err) => self.status = format!("terminal: {err}"),
+            Err(err) => self.report_error(format!("terminal: {err}")),
         }
     }
 
@@ -1516,11 +1549,11 @@ impl RushApp {
     fn fetch_models(&mut self) {
         let id = self.provider_id.clone();
         let Some(client) = self.core.provider_client(&id) else {
-            self.status = "unknown provider".into();
+            self.report_error("unknown provider");
             return;
         };
         let Some(credentials) = self.core.probe_credentials(&id) else {
-            self.status = "add an account before fetching models".into();
+            self.report_error("add an account before fetching models");
             return;
         };
 
@@ -1546,7 +1579,7 @@ impl RushApp {
                     self.status = format!("{} models", models.len());
                     self.models = models;
                 }
-                Err(err) => self.status = format!("models: {err}"),
+                Err(err) => self.report_error(format!("models: {err}")),
             }
         }
     }
@@ -1581,7 +1614,7 @@ impl RushApp {
     fn add_mcp_server_from_fields(&mut self) {
         let name = self.new_mcp_name.trim().to_string();
         if name.is_empty() {
-            self.status = "mcp server needs a name".into();
+            self.report_error("mcp server needs a name");
             return;
         }
         let transport = if self.new_mcp_http {
@@ -1649,7 +1682,7 @@ impl RushApp {
         let query = self.search_query.trim().to_string();
         if query.chars().count() < 2 {
             self.search_results.clear();
-            self.status = "search needs at least 2 characters".into();
+            self.report_error("search needs at least 2 characters");
             return;
         }
         let root = self.active_project_path();
@@ -1825,7 +1858,7 @@ impl RushApp {
     fn add_account(&mut self) {
         let env = self.new_account_env.trim().to_string();
         if env.is_empty() {
-            self.status = "account needs an env var name".into();
+            self.report_error("account needs an env var name");
             return;
         }
         let label = {
@@ -1843,7 +1876,7 @@ impl RushApp {
             self.new_account_label.clear();
             self.new_account_env.clear();
         } else {
-            self.status = "unknown provider".into();
+            self.report_error("unknown provider");
         }
     }
 
@@ -2448,7 +2481,7 @@ impl RushApp {
                         .on_hover_text("Attach context")
                         .clicked()
                     {
-                        self.status = "attachments are not wired yet".into();
+                        self.report_error("attachments are not wired yet");
                     }
 
                     let mode = self.mode;
@@ -3107,7 +3140,7 @@ impl RushApp {
                 .map(|project| project.id)
         });
         let Some(project) = project else {
-            self.status = "open a project first".into();
+            self.report_error("open a project first");
             return;
         };
         self.active_project = Some(project);
@@ -3116,6 +3149,80 @@ impl RushApp {
         self.chat.clear();
         self.show_home = false;
         self.status = "new session".into();
+    }
+
+    /// A dismissible error pill pinned to the bottom-left corner. It fades and
+    /// then dismisses itself after [`TOAST_LIFETIME`].
+    fn error_pill(&mut self, ctx: &egui::Context) {
+        let (message, age, sticky) = match self.toast.as_ref() {
+            Some(toast) => (
+                toast.message.clone(),
+                toast.born.elapsed().as_secs_f32(),
+                toast.sticky,
+            ),
+            None => return,
+        };
+        if !sticky && age >= TOAST_LIFETIME {
+            self.toast = None;
+            return;
+        }
+
+        // Fade out over the last half second.
+        let alpha = if sticky {
+            1.0
+        } else {
+            ((TOAST_LIFETIME - age) / 0.5).clamp(0.0, 1.0)
+        };
+        // Keep the clock ticking so the fade and self-dismiss actually run.
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+
+        let mut dismiss = false;
+        egui::Area::new(egui::Id::new("error-pill"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(16.0, -16.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL_ALT.gamma_multiply(alpha))
+                    .stroke(egui::Stroke::new(1.0, theme::DANGER.gamma_multiply(alpha)))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .shadow(egui::Shadow {
+                        offset: [0, 10],
+                        blur: 28,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha((150.0 * alpha) as u8),
+                    })
+                    .inner_margin(egui::Margin::symmetric(12, 9))
+                    .show(ui, |ui| {
+                        ui.set_max_width(430.0);
+                        ui.horizontal(|ui| {
+                            icons::icon(
+                                ui,
+                                icons::Icon::Alert,
+                                icons::GLYPH,
+                                theme::DANGER.gamma_multiply(alpha),
+                            );
+                            ui.label(
+                                egui::RichText::new(&message)
+                                    .size(12.5)
+                                    .color(theme::TEXT.gamma_multiply(alpha)),
+                            );
+                            if icons::icon_button(
+                                ui,
+                                icons::Icon::Close,
+                                22.0,
+                                theme::MUTED.gamma_multiply(alpha),
+                            )
+                            .on_hover_text("Dismiss")
+                            .clicked()
+                            {
+                                dismiss = true;
+                            }
+                        });
+                    });
+            });
+        if dismiss {
+            self.toast = None;
+        }
     }
 
     fn help_window(&mut self, ctx: &egui::Context) {
@@ -3551,6 +3658,7 @@ impl eframe::App for RushApp {
         self.help_window(ctx);
         self.palette(ctx);
         self.model_menu(ctx);
+        self.error_pill(ctx);
 
         // Poll the shell while the terminal is visible; egui otherwise sleeps
         // between input events and would never drain the PTY.
