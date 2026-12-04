@@ -1,16 +1,24 @@
-//! Custom vector icons drawn with the painter.
+//! Custom vector icons drawn with a tiny software rasterizer.
 //!
-//! No icon font and no Unicode glyphs: every icon is a handful of lines and
-//! shapes laid out on a 24x24 grid and scaled to the request size, so it always
-//! renders crisply, stays consistent, and never falls back to a box. The grid,
-//! the 2px stroke and the round caps/joins follow the same convention popular
-//! icon sets (Lucide, Feather, Heroicons) use.
+//! Every glyph is authored on a 24x24 grid (as in an SVG viewBox), rasterized
+//! at 4x the requested size with analytic edge coverage, then box-downsampled
+//! to the final size. Supersampling like this keeps thin strokes and small
+//! details smooth instead of relying on the renderer's 1x anti-aliasing.
+//!
+//! The result is uploaded once per (icon, size) as a white texture and drawn
+//! tinted, so a single bitmap serves every colour the UI needs.
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+use egui::{Color32, Painter, Pos2, Rect, Vec2};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
 pub const GLYPH: f32 = 18.0;
+
+/// How many samples per output pixel: render at this scale, then downscale.
+const SUPERSAMPLE: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -75,7 +83,7 @@ impl Icon {
         Icon::Restore,
     ];
 
-    /// A short human name, used by the icon gallery.
+    /// A short human name, used by the icon gallery and texture keys.
     pub fn name(self) -> &'static str {
         match self {
             Icon::Chat => "chat",
@@ -109,236 +117,407 @@ impl Icon {
     }
 }
 
-/// Paint an icon centred at `center`, sized to a `size` x `size` box.
-///
-/// The geometry below is authored in a 24x24 space (as in an SVG viewBox) and
-/// scaled here, so the same numbers stay legible at every size.
-pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: Icon) {
-    let s = size / 24.0;
-    // A 2px stroke on the 24 grid, never so thin it ghosts or so thick it fills.
-    let width = (2.0 * s).clamp(1.2, 3.2);
-    let stroke = Stroke::new(width, color);
-    let at = |x: f32, y: f32| Pos2::new(center.x + (x - 12.0) * s, center.y + (y - 12.0) * s);
-    // Round caps/joins so segments meet without notches.
-    let cap = |p: Pos2| painter.circle_filled(p, width * 0.5, color);
-    let line = |a: Pos2, b: Pos2| {
-        painter.line_segment([a, b], stroke);
-        cap(a);
-        cap(b);
-    };
-    let poly = |points: &[Pos2]| {
-        for pair in points.windows(2) {
-            painter.line_segment([pair[0], pair[1]], stroke);
-        }
-        for point in points {
-            cap(*point);
-        }
-    };
-    let arc = |cx: f32, cy: f32, r: f32, a0: f32, a1: f32| {
-        let steps = 18;
-        let mut previous: Option<Pos2> = None;
-        for step in 0..=steps {
-            let t = step as f32 / steps as f32;
-            let angle = a0 + (a1 - a0) * t;
-            let point = at(cx + r * angle.cos(), cy + r * angle.sin());
-            if let Some(prev) = previous {
-                painter.line_segment([prev, point], stroke);
-            }
-            previous = Some(point);
-        }
-    };
-    let round = (2.5 * s).round().clamp(0.0, 8.0) as u8;
+// ---------------------------------------------------------------------------
+// Geometry, authored on the 24x24 grid
+// ---------------------------------------------------------------------------
 
+/// One drawing primitive in the 24-space. Strokes are always 2 units wide.
+enum Prim {
+    /// A polyline; `true` joins the last point back to the first.
+    Stroke(Vec<(f32, f32)>, bool),
+    /// A circular arc: centre, radius, start angle, end angle.
+    Arc((f32, f32), f32, f32, f32),
+    /// A full circle, stroked.
+    Ring((f32, f32), f32),
+    /// A filled disc.
+    Disc((f32, f32), f32),
+    /// A filled polygon (convex).
+    Fill(Vec<(f32, f32)>),
+}
+
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<(f32, f32)> {
+    vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+}
+
+fn primitives(icon: Icon) -> Vec<Prim> {
+    use Prim::*;
     match icon {
-        Icon::Chat => poly(&[
-            at(4.0, 4.5),
-            at(20.0, 4.5),
-            at(20.0, 15.0),
-            at(8.5, 15.0),
-            at(4.0, 19.5),
-            at(4.0, 4.5),
-        ]),
-        Icon::Plus => {
-            line(at(12.0, 4.5), at(12.0, 19.5));
-            line(at(4.5, 12.0), at(19.5, 12.0));
-        }
-        Icon::ArrowUp => {
-            line(at(12.0, 19.5), at(12.0, 5.0));
-            poly(&[at(5.5, 11.5), at(12.0, 5.0), at(18.5, 11.5)]);
-        }
-        Icon::Stop => {
-            painter.rect_filled(
-                Rect::from_min_max(at(6.0, 6.0), at(18.0, 18.0)),
-                CornerRadius::same(round),
-                color,
-            );
-        }
-        Icon::Close => {
-            line(at(6.0, 6.0), at(18.0, 18.0));
-            line(at(18.0, 6.0), at(6.0, 18.0));
-        }
+        Icon::Chat => vec![Stroke(
+            vec![
+                (4.0, 4.5),
+                (20.0, 4.5),
+                (20.0, 15.0),
+                (8.5, 15.0),
+                (4.0, 19.5),
+                (4.0, 4.5),
+            ],
+            false,
+        )],
+        Icon::Plus => vec![
+            Stroke(vec![(12.0, 4.5), (12.0, 19.5)], false),
+            Stroke(vec![(4.5, 12.0), (19.5, 12.0)], false),
+        ],
+        Icon::ArrowUp => vec![
+            Stroke(vec![(12.0, 19.5), (12.0, 5.0)], false),
+            Stroke(vec![(5.5, 11.5), (12.0, 5.0), (18.5, 11.5)], false),
+        ],
+        Icon::Stop => vec![Fill(rect(6.0, 6.0, 18.0, 18.0))],
+        Icon::Close => vec![
+            Stroke(vec![(6.0, 6.0), (18.0, 18.0)], false),
+            Stroke(vec![(18.0, 6.0), (6.0, 18.0)], false),
+        ],
         Icon::Refresh => {
-            // Circle with a gap at the top and a filled head at the gap.
             let r = 7.5;
-            let (a0, a1) = (-0.6_f32, 4.5_f32);
-            arc(12.0, 12.0, r, a0, a1);
+            let a1 = 4.5_f32;
             let (ex, ey) = (12.0 + r * a1.cos(), 12.0 + r * a1.sin());
             let (tx, ty) = (-a1.sin(), a1.cos());
             let (nx, ny) = (a1.cos(), a1.sin());
-            painter.add(Shape::convex_polygon(
+            vec![
+                Arc((12.0, 12.0), r, -0.6, a1),
+                Fill(vec![
+                    (ex + tx * 4.2, ey + ty * 4.2),
+                    (ex + nx * 2.6, ey + ny * 2.6),
+                    (ex - nx * 2.6, ey - ny * 2.6),
+                ]),
+            ]
+        }
+        Icon::Folder => vec![Stroke(
+            vec![
+                (3.0, 19.0),
+                (3.0, 5.5),
+                (10.0, 5.5),
+                (12.0, 8.0),
+                (21.0, 8.0),
+                (21.0, 19.0),
+                (3.0, 19.0),
+            ],
+            false,
+        )],
+        Icon::File => vec![
+            Stroke(
                 vec![
-                    at(ex + tx * 4.2, ey + ty * 4.2),
-                    at(ex + nx * 2.6, ey + ny * 2.6),
-                    at(ex - nx * 2.6, ey - ny * 2.6),
+                    (6.0, 3.0),
+                    (14.0, 3.0),
+                    (19.0, 8.0),
+                    (19.0, 21.0),
+                    (6.0, 21.0),
+                    (6.0, 3.0),
                 ],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Folder => poly(&[
-            at(3.0, 19.0),
-            at(3.0, 5.5),
-            at(10.0, 5.5),
-            at(12.0, 8.0),
-            at(21.0, 8.0),
-            at(21.0, 19.0),
-            at(3.0, 19.0),
-        ]),
-        Icon::File => {
-            poly(&[
-                at(6.0, 3.0),
-                at(14.0, 3.0),
-                at(19.0, 8.0),
-                at(19.0, 21.0),
-                at(6.0, 21.0),
-                at(6.0, 3.0),
-            ]);
-            poly(&[at(14.0, 3.0), at(14.0, 8.0), at(19.0, 8.0)]);
-        }
-        Icon::Check => poly(&[at(5.0, 12.5), at(10.0, 17.5), at(19.0, 6.5)]),
+                false,
+            ),
+            Stroke(vec![(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)], false),
+        ],
+        Icon::Check => vec![Stroke(vec![(5.0, 12.5), (10.0, 17.5), (19.0, 6.5)], false)],
         Icon::List => {
+            let mut v = Vec::new();
             for y in [6.5, 12.0, 17.5] {
-                line(at(9.5, y), at(20.0, y));
-                painter.circle_filled(at(5.0, y), width * 0.8, color);
+                v.push(Stroke(vec![(9.5, y), (20.0, y)], false));
+                v.push(Disc((5.0, y), 1.0));
             }
+            v
         }
-        Icon::Sliders => {
-            // Faders: two tracks, each with a knob.
-            line(at(3.0, 8.0), at(21.0, 8.0));
-            line(at(3.0, 16.0), at(21.0, 16.0));
-            painter.circle_filled(at(15.0, 8.0), 2.9 * s, color);
-            painter.circle_filled(at(9.0, 16.0), 2.9 * s, color);
-        }
-        Icon::Play => {
-            painter.add(Shape::convex_polygon(
-                vec![at(8.0, 4.5), at(19.0, 12.0), at(8.0, 19.5)],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Terminal => {
-            painter.rect_stroke(
-                Rect::from_min_max(at(3.0, 4.0), at(21.0, 20.0)),
-                CornerRadius::same(round),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            poly(&[at(7.0, 9.0), at(10.0, 12.0), at(7.0, 15.0)]);
-            line(at(12.5, 15.0), at(16.5, 15.0));
-        }
-        Icon::Branch => {
-            painter.circle_stroke(at(6.0, 6.0), 3.0 * s, stroke);
-            painter.circle_stroke(at(6.0, 18.0), 3.0 * s, stroke);
-            painter.circle_stroke(at(18.0, 6.0), 3.0 * s, stroke);
-            line(at(6.0, 9.0), at(6.0, 15.0));
-            arc(9.0, 9.0, 9.0, 0.0, FRAC_PI_2);
-        }
-        Icon::Dot => {
-            painter.circle_filled(center, size * 0.16, color);
-        }
-        Icon::Home => {
-            poly(&[at(3.0, 11.0), at(12.0, 3.5), at(21.0, 11.0)]);
-            poly(&[at(5.5, 9.5), at(5.5, 20.5), at(18.5, 20.5), at(18.5, 9.5)]);
-            poly(&[at(9.5, 20.5), at(9.5, 14.5), at(14.5, 14.5), at(14.5, 20.5)]);
-        }
-        Icon::Search => {
-            painter.circle_stroke(at(10.5, 10.5), 6.2 * s, stroke);
-            line(at(15.0, 15.0), at(20.5, 20.5));
-        }
-        Icon::ChevronDown => poly(&[at(6.0, 9.5), at(12.0, 15.5), at(18.0, 9.5)]),
-        Icon::ChevronRight => poly(&[at(9.5, 6.0), at(15.5, 12.0), at(9.5, 18.0)]),
+        Icon::Sliders => vec![
+            Stroke(vec![(3.0, 8.0), (21.0, 8.0)], false),
+            Stroke(vec![(3.0, 16.0), (21.0, 16.0)], false),
+            Disc((15.0, 8.0), 2.9),
+            Disc((9.0, 16.0), 2.9),
+        ],
+        Icon::Play => vec![Fill(vec![(8.0, 4.5), (19.0, 12.0), (8.0, 19.5)])],
+        Icon::Terminal => vec![
+            Stroke(rect(3.0, 4.0, 21.0, 20.0), true),
+            Stroke(vec![(7.0, 9.0), (10.0, 12.0), (7.0, 15.0)], false),
+            Stroke(vec![(12.5, 15.0), (16.5, 15.0)], false),
+        ],
+        Icon::Branch => vec![
+            Ring((6.0, 6.0), 3.0),
+            Ring((6.0, 18.0), 3.0),
+            Ring((18.0, 6.0), 3.0),
+            Stroke(vec![(6.0, 9.0), (6.0, 15.0)], false),
+            Arc((9.0, 9.0), 9.0, 0.0, FRAC_PI_2),
+        ],
+        Icon::Dot => vec![Disc((12.0, 12.0), 3.8)],
+        Icon::Home => vec![
+            Stroke(vec![(3.0, 11.0), (12.0, 3.5), (21.0, 11.0)], false),
+            Stroke(
+                vec![(5.5, 9.5), (5.5, 20.5), (18.5, 20.5), (18.5, 9.5)],
+                false,
+            ),
+            Stroke(
+                vec![(9.5, 20.5), (9.5, 14.5), (14.5, 14.5), (14.5, 20.5)],
+                false,
+            ),
+        ],
+        Icon::Search => vec![
+            Ring((10.5, 10.5), 6.2),
+            Stroke(vec![(15.0, 15.0), (20.5, 20.5)], false),
+        ],
+        Icon::ChevronDown => vec![Stroke(vec![(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)], false)],
+        Icon::ChevronRight => vec![Stroke(vec![(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)], false)],
         Icon::Gear => {
-            // A cog: outer ring, hub, and eight teeth.
             let ring = 5.6;
-            painter.circle_stroke(center, ring * s, stroke);
-            painter.circle_stroke(center, 2.3 * s, stroke);
+            let mut v = vec![Ring((12.0, 12.0), ring), Ring((12.0, 12.0), 2.3)];
             for step in 0..8 {
                 let angle = (step as f32) * TAU / 8.0;
                 let (sin, cos) = angle.sin_cos();
-                line(
-                    at(12.0 + cos * (ring - 0.8), 12.0 + sin * (ring - 0.8)),
-                    at(12.0 + cos * (ring + 1.9), 12.0 + sin * (ring + 1.9)),
-                );
+                v.push(Stroke(
+                    vec![
+                        (12.0 + cos * (ring - 0.8), 12.0 + sin * (ring - 0.8)),
+                        (12.0 + cos * (ring + 1.9), 12.0 + sin * (ring + 1.9)),
+                    ],
+                    false,
+                ));
             }
+            v
         }
-        Icon::Grid => {
-            for (x, y) in [(5.0, 5.0), (14.0, 5.0), (5.0, 14.0), (14.0, 14.0)] {
-                painter.rect_filled(
-                    Rect::from_min_size(at(x, y), Vec2::splat(5.0 * s)),
-                    CornerRadius::same(round.min(2)),
-                    color,
-                );
+        Icon::Grid => vec![
+            Fill(rect(5.0, 5.0, 10.0, 10.0)),
+            Fill(rect(14.0, 5.0, 19.0, 10.0)),
+            Fill(rect(5.0, 14.0, 10.0, 19.0)),
+            Fill(rect(14.0, 14.0, 19.0, 19.0)),
+        ],
+        Icon::Edit => vec![
+            Stroke(
+                vec![
+                    (4.0, 20.0),
+                    (4.6, 16.0),
+                    (16.0, 4.6),
+                    (19.4, 8.0),
+                    (8.0, 19.4),
+                    (4.0, 20.0),
+                ],
+                false,
+            ),
+            Stroke(vec![(14.6, 6.0), (18.0, 9.4)], false),
+        ],
+        Icon::Help => vec![
+            Ring((12.0, 12.0), 8.5),
+            Stroke(
+                vec![
+                    (9.5, 9.5),
+                    (12.0, 7.0),
+                    (14.5, 9.5),
+                    (12.0, 12.0),
+                    (12.0, 13.0),
+                ],
+                false,
+            ),
+            Disc((12.0, 16.5), 0.85),
+        ],
+        Icon::Alert => vec![
+            Stroke(
+                vec![(12.0, 3.5), (21.0, 20.0), (3.0, 20.0), (12.0, 3.5)],
+                false,
+            ),
+            Stroke(vec![(12.0, 9.5), (12.0, 14.0)], false),
+            Disc((12.0, 17.0), 0.85),
+        ],
+        Icon::Minimize => vec![Stroke(vec![(6.0, 12.0), (18.0, 12.0)], false)],
+        Icon::Maximize => vec![Stroke(rect(4.5, 4.5, 19.5, 19.5), true)],
+        Icon::Restore => vec![
+            Stroke(rect(8.0, 8.0, 21.0, 21.0), true),
+            Stroke(vec![(16.0, 4.0), (4.0, 4.0), (4.0, 16.0)], false),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Software rasterizer
+// ---------------------------------------------------------------------------
+
+/// The primitives above, transformed into the (supersampled) pixel space.
+enum PxPrim {
+    Stroke(Vec<(f32, f32)>, bool),
+    Arc((f32, f32), f32, f32, f32),
+    Ring((f32, f32), f32),
+    Disc((f32, f32), f32),
+    Fill(Vec<(f32, f32)>),
+}
+
+fn distance_to_segment(a: (f32, f32), b: (f32, f32), p: (f32, f32)) -> f32 {
+    let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+    let (wx, wy) = (p.0 - a.0, p.1 - a.1);
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 > 0.0 {
+        ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (dx, dy) = (wx - vx * t, wy - vy * t);
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn distance_to_arc(c: (f32, f32), r: f32, a0: f32, a1: f32, p: (f32, f32)) -> f32 {
+    let (vx, vy) = (p.0 - c.0, p.1 - c.1);
+    let d = (vx * vx + vy * vy).sqrt();
+    let angle = vy.atan2(vx);
+    let span = (a1 - a0).rem_euclid(TAU);
+    let rel = (angle - a0).rem_euclid(TAU);
+    if rel <= span {
+        (d - r).abs()
+    } else {
+        let p0 = (c.0 + r * a0.cos(), c.1 + r * a0.sin());
+        let p1 = (c.0 + r * a1.cos(), c.1 + r * a1.sin());
+        let d0 = (p.0 - p0.0).hypot(p.1 - p0.1);
+        let d1 = (p.0 - p1.0).hypot(p.1 - p1.1);
+        d0.min(d1)
+    }
+}
+
+/// Signed distance to a polygon: negative inside, positive outside.
+fn signed_distance_to_poly(points: &[(f32, f32)], p: (f32, f32)) -> f32 {
+    let mut inside = false;
+    let n = points.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = points[i];
+        let (xj, yj) = points[j];
+        if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    let mut nearest = f32::INFINITY;
+    for i in 0..n {
+        let a = points[i];
+        let b = points[(i + 1) % n];
+        nearest = nearest.min(distance_to_segment(a, b, p));
+    }
+    if inside {
+        -nearest
+    } else {
+        nearest
+    }
+}
+
+/// Coverage (0..=1) of `p` against every primitive, taking the strongest.
+fn coverage(prims: &[PxPrim], p: (f32, f32), stroke_half: f32) -> f32 {
+    let mut cov: f32 = 0.0;
+    for prim in prims {
+        let value = match prim {
+            PxPrim::Stroke(points, closed) => {
+                let mut d = f32::INFINITY;
+                for pair in points.windows(2) {
+                    d = d.min(distance_to_segment(pair[0], pair[1], p));
+                }
+                if *closed && points.len() > 2 {
+                    d = d.min(distance_to_segment(points[points.len() - 1], points[0], p));
+                }
+                if points.len() == 1 {
+                    d = (p.0 - points[0].0).hypot(p.1 - points[0].1);
+                }
+                (stroke_half + 0.5 - d).clamp(0.0, 1.0)
             }
-        }
-        Icon::Edit => {
-            // Pencil.
-            poly(&[
-                at(4.0, 20.0),
-                at(4.6, 16.0),
-                at(16.0, 4.6),
-                at(19.4, 8.0),
-                at(8.0, 19.4),
-                at(4.0, 20.0),
-            ]);
-            line(at(14.6, 6.0), at(18.0, 9.4));
-        }
-        Icon::Help => {
-            painter.circle_stroke(center, 8.5 * s, stroke);
-            poly(&[
-                at(9.5, 9.5),
-                at(12.0, 7.0),
-                at(14.5, 9.5),
-                at(12.0, 12.0),
-                at(12.0, 13.0),
-            ]);
-            painter.circle_filled(at(12.0, 16.5), width * 0.85, color);
-        }
-        Icon::Alert => {
-            poly(&[at(12.0, 3.5), at(21.0, 20.0), at(3.0, 20.0), at(12.0, 3.5)]);
-            line(at(12.0, 9.5), at(12.0, 14.0));
-            painter.circle_filled(at(12.0, 17.0), width * 0.85, color);
-        }
-        Icon::Minimize => {
-            line(at(6.0, 12.0), at(18.0, 12.0));
-        }
-        Icon::Maximize => {
-            painter.rect_stroke(
-                Rect::from_min_max(at(4.5, 4.5), at(19.5, 19.5)),
-                CornerRadius::same(round),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-        }
-        Icon::Restore => {
-            painter.rect_stroke(
-                Rect::from_min_max(at(8.0, 8.0), at(21.0, 21.0)),
-                CornerRadius::same(round),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            poly(&[at(16.0, 4.0), at(4.0, 4.0), at(4.0, 16.0)]);
+            PxPrim::Arc(c, r, a0, a1) => {
+                let d = distance_to_arc(*c, *r, *a0, *a1, p);
+                (stroke_half + 0.5 - d).clamp(0.0, 1.0)
+            }
+            PxPrim::Ring(c, r) => {
+                let d = ((p.0 - c.0).hypot(p.1 - c.1) - r).abs();
+                (stroke_half + 0.5 - d).clamp(0.0, 1.0)
+            }
+            PxPrim::Disc(c, r) => {
+                let d = (p.0 - c.0).hypot(p.1 - c.1) - r;
+                (0.5 - d).clamp(0.0, 1.0)
+            }
+            PxPrim::Fill(points) => {
+                let d = signed_distance_to_poly(points, p);
+                (0.5 - d).clamp(0.0, 1.0)
+            }
+        };
+        if value > cov {
+            cov = value;
         }
     }
+    cov
+}
+
+/// Rasterize `icon` into a `px` by `px` white image with coverage in the alpha.
+fn rasterize(icon: Icon, px: usize) -> egui::ColorImage {
+    let big = px * SUPERSAMPLE;
+    let scale = big as f32 / 24.0;
+    let origin = big as f32 / 2.0;
+    let stroke_half = scale; // a 2-unit stroke is 1 unit either side
+
+    let to_px = |x: f32, y: f32| (origin + (x - 12.0) * scale, origin + (y - 12.0) * scale);
+    let prims: Vec<PxPrim> = primitives(icon)
+        .into_iter()
+        .map(|prim| match prim {
+            Prim::Stroke(points, closed) => PxPrim::Stroke(
+                points.into_iter().map(|(x, y)| to_px(x, y)).collect(),
+                closed,
+            ),
+            Prim::Arc(c, r, a0, a1) => {
+                let c = to_px(c.0, c.1);
+                PxPrim::Arc(c, r * scale, a0, a1)
+            }
+            Prim::Ring(c, r) => {
+                let c = to_px(c.0, c.1);
+                PxPrim::Ring(c, r * scale)
+            }
+            Prim::Disc(c, r) => {
+                let c = to_px(c.0, c.1);
+                PxPrim::Disc(c, r * scale)
+            }
+            Prim::Fill(points) => {
+                PxPrim::Fill(points.into_iter().map(|(x, y)| to_px(x, y)).collect())
+            }
+        })
+        .collect();
+
+    // Sample the supersampled grid, then box-downsample to the final size.
+    let mut samples = vec![0.0_f32; big * big];
+    for j in 0..big {
+        for i in 0..big {
+            let p = (i as f32 + 0.5, j as f32 + 0.5);
+            samples[j * big + i] = coverage(&prims, p, stroke_half);
+        }
+    }
+
+    let mut rgba = vec![0_u8; px * px * 4];
+    let inv = 1.0 / (SUPERSAMPLE * SUPERSAMPLE) as f32;
+    for oy in 0..px {
+        for ox in 0..px {
+            let mut acc = 0.0;
+            for sj in 0..SUPERSAMPLE {
+                for si in 0..SUPERSAMPLE {
+                    acc += samples[(oy * SUPERSAMPLE + sj) * big + (ox * SUPERSAMPLE + si)];
+                }
+            }
+            let alpha = (acc * inv).clamp(0.0, 1.0);
+            let idx = (oy * px + ox) * 4;
+            rgba[idx] = 255;
+            rgba[idx + 1] = 255;
+            rgba[idx + 2] = 255;
+            rgba[idx + 3] = (alpha * 255.0).round() as u8;
+        }
+    }
+    egui::ColorImage::from_rgba_unmultiplied([px, px], &rgba)
+}
+
+/// Get (or build) the cached white glyph texture for `icon` at `px` pixels.
+fn texture_for(ctx: &egui::Context, icon: Icon, px: usize) -> egui::TextureHandle {
+    static CACHE: OnceLock<Mutex<HashMap<(u8, usize), egui::TextureHandle>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().expect("icon texture cache");
+    map.entry((icon as u8, px))
+        .or_insert_with(|| {
+            let image = rasterize(icon, px);
+            ctx.load_texture(
+                format!("icon/{}/{}", icon.name(), px),
+                image,
+                egui::TextureOptions::LINEAR,
+            )
+        })
+        .clone()
+}
+
+/// Paint an icon centred at `center`, sized to a `size` x `size` box.
+pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: Icon) {
+    let px = size.round().clamp(8.0, 512.0) as usize;
+    let texture = texture_for(painter.ctx(), icon, px);
+    let rect = Rect::from_center_size(center, Vec2::splat(size));
+    let uv = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+    painter.image(texture.id(), rect, uv, color);
 }
 
 /// Allocate a square and paint an icon into it, always at [`GLYPH`] size.
@@ -358,7 +537,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> 
     if response.hovered() {
         ui.painter().rect_filled(
             rect,
-            CornerRadius::same(6),
+            egui::CornerRadius::same(6),
             ui.visuals().widgets.hovered.bg_fill,
         );
     }
@@ -368,12 +547,22 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::Icon;
+    use super::{rasterize, Icon};
 
     #[test]
     fn icon_enum_is_copy() {
         let a = Icon::Chat;
         let b = a;
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn rasterizes_every_icon_with_content() {
+        for icon in Icon::ALL {
+            let image = rasterize(icon, 24);
+            assert_eq!(image.size, [24, 24]);
+            let lit = image.pixels.iter().filter(|p| p.a() > 8).count();
+            assert!(lit > 8, "{} rendered (almost) empty", icon.name());
+        }
     }
 }
