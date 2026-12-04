@@ -136,5 +136,10 @@ $env:RUSH_DEMO_HOME = '1'
 Capture-Rush -Arguments @() -Out 'shot-dashboard.png'
 Remove-Item Env:RUSH_DEMO_HOME
 
+# Side-panel tabs + the "+" options menu.
+$env:RUSH_DEMO_TABS = '1'
+Capture-Rush -Arguments @() -Out 'shot-tabs.png'
+Remove-Item Env:RUSH_DEMO_TABS
+
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured home, wide, editor, review, terminal, search, model, error, icons and dashboard shots"
+Write-Host "captured home, wide, editor, review, terminal, search, model, error, icons, dashboard and tabs shots"

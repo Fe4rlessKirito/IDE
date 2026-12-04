@@ -193,7 +193,8 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    // Uniform gaps horizontally and vertically so nothing looks randomly spaced.
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(11.0, 6.0);
     style.spacing.window_margin = Margin::same(14);
     style.spacing.menu_margin = Margin::same(7);

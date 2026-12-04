@@ -265,17 +265,6 @@ impl SidebarTab {
             SidebarTab::Browser => icons::Icon::Globe,
         }
     }
-
-    /// Every kind, in the order the "+" chooser lists them.
-    const ALL: [SidebarTab; 7] = [
-        SidebarTab::Files,
-        SidebarTab::Search,
-        SidebarTab::Git,
-        SidebarTab::Editor,
-        SidebarTab::Terminal,
-        SidebarTab::Browser,
-        SidebarTab::Tools,
-    ];
 }
 
 /// One open tab in the right tools panel: a kind (which picks the content and
@@ -293,6 +282,14 @@ impl ToolTab {
             title: kind.title().to_string(),
         }
     }
+}
+
+/// The choices in the "+" new-tab options menu.
+enum ToolOption {
+    Review,
+    Browser,
+    Terminal,
+    OpenFile,
 }
 
 pub struct RushApp {
@@ -319,6 +316,9 @@ pub struct RushApp {
     /// The open tabs in the right "extras" panel and which one is active.
     extra_tabs: Vec<ToolTab>,
     active_extra: Option<usize>,
+    /// The "+" new-tab options popup.
+    tool_menu_open: bool,
+    tool_menu_anchor: Option<egui::Rect>,
     show_open_project: bool,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
@@ -480,6 +480,8 @@ impl RushApp {
 
             extra_tabs: vec![ToolTab::new(SidebarTab::Files)],
             active_extra: Some(0),
+            tool_menu_open: false,
+            tool_menu_anchor: None,
             show_open_project: false,
 
             show_home: false,
@@ -590,6 +592,14 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_HOME").is_some() {
             app.show_home = true;
+        }
+        if std::env::var_os("RUSH_DEMO_TABS").is_some() {
+            app.open_tool_tab(SidebarTab::Browser);
+            app.open_tool_tab(SidebarTab::Editor);
+            app.open_tool_tab(SidebarTab::Terminal);
+            app.seed_demo_review();
+            app.show_review = false;
+            app.tool_menu_open = true;
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
@@ -1805,6 +1815,10 @@ impl RushApp {
             "Refresh git",
             "Review changes",
             "Toggle terminal",
+            "Open browser",
+            "Search in files",
+            "Source control",
+            "Skills & MCP",
             "Fetch models",
             "Test provider",
             "Reconnect MCP",
@@ -1838,6 +1852,10 @@ impl RushApp {
                 }
             }
             "Toggle terminal" => self.toggle_terminal(),
+            "Open browser" => self.open_tool_tab(SidebarTab::Browser),
+            "Search in files" => self.open_tool_tab(SidebarTab::Search),
+            "Source control" => self.open_tool_tab(SidebarTab::Git),
+            "Skills & MCP" => self.open_tool_tab(SidebarTab::Tools),
             "Fetch models" => self.fetch_models(),
             "Test provider" => {
                 self.settings_provider = self.provider_id.clone();
@@ -2081,6 +2099,8 @@ impl RushApp {
             .show(ctx, |ui| {
                 ui.add_space(5.0);
                 ui.horizontal_wrapped(|ui| {
+                    // One uniform gap between every control in the strip.
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     let mut activate: Option<usize> = None;
                     let mut close: Option<usize> = None;
                     for (index, tab) in self.extra_tabs.iter().enumerate() {
@@ -2094,8 +2114,12 @@ impl RushApp {
                         }
                     }
 
-                    if let Some(kind) = new_tab_menu(ui) {
-                        self.open_tool_tab(kind);
+                    // A bare "+" (no button box) that opens the new-tab options.
+                    let plus = icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
+                        .on_hover_text("New tab");
+                    self.tool_menu_anchor = Some(plus.rect);
+                    if plus.clicked() {
+                        self.tool_menu_open = !self.tool_menu_open;
                     }
 
                     if let Some(index) = activate {
@@ -2126,6 +2150,96 @@ impl RushApp {
                     }
                 }
             });
+        self.tool_menu(ctx);
+    }
+
+    /// The "+" options: Review · Browser · Terminal · Open file, each with its
+    /// shortcut, opened as a small popup under the button.
+    fn tool_menu(&mut self, ctx: &egui::Context) {
+        if !self.tool_menu_open {
+            return;
+        }
+        let Some(anchor) = self.tool_menu_anchor else {
+            self.tool_menu_open = false;
+            return;
+        };
+
+        let review_subtitle = match self.review.len() {
+            0 => "No changes".to_string(),
+            1 => "1 file changed".to_string(),
+            n => format!("{n} files changed"),
+        };
+
+        let mut chosen: Option<ToolOption> = None;
+        let area = egui::Area::new(egui::Id::new("rush-tool-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(anchor.left_bottom() + egui::vec2(0.0, 6.0));
+        let response = area.show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme::ELEVATED)
+                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(6))
+                .shadow(egui::Shadow {
+                    offset: [0, 10],
+                    blur: 28,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(160),
+                })
+                .show(ui, |ui| {
+                    ui.set_min_width(300.0);
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
+                    if menu_option(
+                        ui,
+                        icons::Icon::List,
+                        "Review",
+                        Some(&review_subtitle),
+                        "CTRL ALT R",
+                    ) {
+                        chosen = Some(ToolOption::Review);
+                    }
+                    if menu_option(ui, icons::Icon::Globe, "Browser", None, "CTRL ALT B") {
+                        chosen = Some(ToolOption::Browser);
+                    }
+                    if menu_option(ui, icons::Icon::Terminal, "Terminal", None, "CTRL ALT T") {
+                        chosen = Some(ToolOption::Terminal);
+                    }
+                    if menu_option(ui, icons::Icon::File, "Open file", None, "CTRL ALT P") {
+                        chosen = Some(ToolOption::OpenFile);
+                    }
+                });
+        });
+
+        let interact = ctx.input(|i| i.pointer.interact_pos());
+        let clicked_outside = ctx.input(|i| i.pointer.any_click())
+            && interact
+                .map(|position| {
+                    !response.response.rect.contains(position) && !anchor.contains(position)
+                })
+                .unwrap_or(false);
+        if clicked_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.tool_menu_open = false;
+        }
+
+        if let Some(option) = chosen {
+            match option {
+                ToolOption::Review => {
+                    if self.review.is_empty() {
+                        self.report_error("no changes to review");
+                    } else {
+                        self.show_review = true;
+                    }
+                }
+                ToolOption::Browser => self.open_tool_tab(SidebarTab::Browser),
+                ToolOption::Terminal => self.toggle_terminal(),
+                ToolOption::OpenFile => {
+                    self.palette_open = true;
+                    self.palette_query.clear();
+                    self.palette_index = 0;
+                }
+            }
+            self.tool_menu_open = false;
+        }
     }
 
     /// The Editor tools tab: open-file pills plus the code editor.
@@ -3896,6 +4010,8 @@ impl eframe::App for RushApp {
         self.top_bar(ctx);
         if self.show_extras && !self.show_home {
             self.extra_panel(ctx);
+        } else {
+            self.tool_menu_open = false;
         }
         self.main_panel(ctx);
         self.settings_window(ctx);
@@ -4516,19 +4632,78 @@ fn tool_tab(
     frame.inner
 }
 
-/// The "+" after the tabs: opens a chooser of tool kinds for the new tab.
-fn new_tab_menu(ui: &mut egui::Ui) -> Option<SidebarTab> {
-    let mut chosen = None;
-    let menu = ui.menu_button(egui::RichText::new("+").size(19.0), |ui| {
-        for kind in SidebarTab::ALL {
-            if ui.button(kind.title()).clicked() {
-                chosen = Some(kind);
-                ui.close_menu();
-            }
-        }
+/// One row in the "+" options menu: icon, label, optional subtitle, and a
+/// shortcut badge on the right. Returns true when clicked.
+fn menu_option(
+    ui: &mut egui::Ui,
+    icon: icons::Icon,
+    label: &str,
+    subtitle: Option<&str>,
+    shortcut: &str,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(7), theme::PANEL_ALT);
+    }
+
+    let label_font = egui::FontId::proportional(13.0);
+    let sub_font = egui::FontId::proportional(11.5);
+    let badge_font = egui::FontId::monospace(10.0);
+
+    icons::paint(
+        ui.painter(),
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        15.0,
+        theme::MUTED,
+        icon,
+    );
+    let text_left = rect.left() + 36.0;
+    ui.painter().text(
+        egui::pos2(text_left, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        label_font.clone(),
+        theme::TEXT,
+    );
+    if let Some(subtitle) = subtitle {
+        let width = ui.fonts(|fonts| {
+            fonts
+                .layout_no_wrap(label.to_string(), label_font.clone(), theme::TEXT)
+                .size()
+                .x
+        });
+        ui.painter().text(
+            egui::pos2(text_left + width + 10.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            subtitle,
+            sub_font,
+            theme::MUTED,
+        );
+    }
+
+    let badge_width = ui.fonts(|fonts| {
+        fonts
+            .layout_no_wrap(shortcut.to_string(), badge_font.clone(), theme::MUTED)
+            .size()
+            .x
     });
-    menu.response.on_hover_text("New tab");
-    chosen
+    let badge = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - badge_width - 22.0, rect.center().y - 9.0),
+        egui::vec2(badge_width + 12.0, 18.0),
+    );
+    ui.painter()
+        .rect_filled(badge, egui::CornerRadius::same(4), theme::PANEL);
+    ui.painter().text(
+        badge.center(),
+        egui::Align2::CENTER_CENTER,
+        shortcut,
+        badge_font,
+        theme::MUTED,
+    );
+
+    response.clicked()
 }
 
 /// A full-width icon + label row on the home surface.
