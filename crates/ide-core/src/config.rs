@@ -1,0 +1,281 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{CoreError, Result};
+use crate::ids::AccountId;
+use crate::project::Project;
+
+/// Wire format a provider speaks. Everything else (OpenRouter, Groq, Ollama,
+/// LM Studio, Together, DeepSeek, ...) is OpenAI-compatible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    #[default]
+    OpenAiCompatible,
+    Anthropic,
+}
+
+/// How a provider's account pool picks the next credential.
+///
+/// Configured per provider, because the right answer differs: free/cheap tiers
+/// usually want `RoundRobin` to spread rate limits, while paid tiers with prompt
+/// caching want `Sticky` so the same account sees the same prompt prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RotationStrategy {
+    /// Hold one healthy account for the session; rotate only on failure.
+    Sticky,
+    /// Cycle accounts per request.
+    RoundRobin,
+    /// Prefer the account that has gone longest without being used.
+    LeastRecentlyUsed,
+    /// Weighted random over healthy accounts (weights from each account).
+    #[default]
+    Weighted,
+}
+
+/// One credential set inside a provider's pool.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AccountConfig {
+    pub id: AccountId,
+    pub label: String,
+    /// Inline key. Prefer `api_key_env` so keys never land in the config file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    /// Environment variable to read the key from at runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    /// Per-account base URL override (e.g. different regional endpoints).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Per-account default model override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Higher priority is tried first when healthy.
+    #[serde(default)]
+    pub priority: i32,
+    /// Weight for `Weighted` rotation.
+    #[serde(default = "default_weight")]
+    pub weight: u32,
+}
+
+fn default_weight() -> u32 {
+    1
+}
+
+impl AccountConfig {
+    pub fn new(label: impl Into<String>, api_key_env: impl Into<String>) -> Self {
+        Self {
+            id: AccountId::new(),
+            label: label.into(),
+            api_key: None,
+            api_key_env: Some(api_key_env.into()),
+            base_url: None,
+            model: None,
+            priority: 0,
+            weight: 1,
+        }
+    }
+
+    /// Resolve the actual secret, preferring the env var over an inline value.
+    pub fn resolve_api_key(&self) -> Option<String> {
+        if let Some(env) = &self.api_key_env {
+            if let Ok(v) = std::env::var(env) {
+                if !v.is_empty() {
+                    return Some(v);
+                }
+            }
+        }
+        self.api_key.clone().filter(|k| !k.is_empty())
+    }
+}
+
+/// A provider plus its pool of accounts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderConfig {
+    /// Stable id used in the UI and model refs, e.g. `anthropic`, `openrouter`.
+    pub id: String,
+    #[serde(default)]
+    pub kind: ProviderKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub rotation: RotationStrategy,
+    #[serde(default)]
+    pub accounts: Vec<AccountConfig>,
+}
+
+impl ProviderConfig {
+    pub fn new(id: impl Into<String>, kind: ProviderKind) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            base_url: None,
+            default_model: None,
+            rotation: RotationStrategy::default(),
+            accounts: Vec::new(),
+        }
+    }
+}
+
+/// How to launch or reach an MCP server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum McpTransportKind {
+    #[default]
+    Stdio,
+    /// Streamable HTTP / SSE endpoint.
+    Http,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServerConfig {
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub transport: McpTransportKind,
+    /// For `Stdio`.
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
+    /// For `Http`.
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct Config {
+    #[serde(default)]
+    pub providers: Vec<ProviderConfig>,
+    #[serde(default)]
+    pub projects: Vec<Project>,
+    #[serde(default)]
+    pub skills_dirs: Vec<PathBuf>,
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerConfig>,
+}
+
+impl Config {
+    /// Directory holding the config file and any local state.
+    pub fn dir() -> PathBuf {
+        // Explicit override for tests, portable installs and the daemon.
+        if let Some(dir) = std::env::var_os("RUSH_CONFIG_DIR") {
+            return PathBuf::from(dir);
+        }
+        if let Some(dir) = directories::ProjectDirs::from("dev", "rushide", "rush-ide") {
+            return dir.config_dir().to_path_buf();
+        }
+        // Deterministic fallback, Windows-first.
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("rush-ide");
+        }
+        PathBuf::from(".rush-ide")
+    }
+
+    pub fn path() -> PathBuf {
+        Self::dir().join("config.json")
+    }
+
+    pub fn load() -> Result<Self> {
+        let path = Self::path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let config = Self::with_defaults();
+                match config.save() {
+                    Ok(()) => tracing::info!(path = %path.display(), "wrote default config"),
+                    Err(err) => tracing::warn!(
+                        path = %path.display(),
+                        error = %err,
+                        "could not persist default config"
+                    ),
+                }
+                Ok(config)
+            }
+            Err(e) => Err(CoreError::Io(e)),
+        }
+    }
+
+    pub fn load_or_default() -> Self {
+        Self::load().unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "failed to load config, using defaults");
+            Self::with_defaults()
+        })
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+
+    /// Starter config: provider shells with no secrets, so the app boots and the
+    /// user can add accounts in Settings.
+    pub fn with_defaults() -> Self {
+        let mut anthropic = ProviderConfig::new("anthropic", ProviderKind::Anthropic);
+        anthropic.base_url = Some("https://api.anthropic.com".into());
+        anthropic.default_model = Some("claude-sonnet-4-5".into());
+        anthropic.rotation = RotationStrategy::Sticky;
+
+        let mut openrouter = ProviderConfig::new("openrouter", ProviderKind::OpenAiCompatible);
+        openrouter.base_url = Some("https://openrouter.ai/api/v1".into());
+        openrouter.default_model = Some("anthropic/claude-sonnet-4.5".into());
+        openrouter.rotation = RotationStrategy::RoundRobin;
+
+        let mut ollama = ProviderConfig::new("ollama", ProviderKind::OpenAiCompatible);
+        ollama.base_url = Some("http://localhost:11434/v1".into());
+        ollama.default_model = Some("qwen2.5-coder:14b".into());
+        ollama.rotation = RotationStrategy::Sticky;
+
+        Self {
+            providers: vec![anthropic, openrouter, ollama],
+            projects: Vec::new(),
+            skills_dirs: vec![Self::default_skills_dir()],
+            mcp_servers: Vec::new(),
+        }
+    }
+
+    pub fn default_skills_dir() -> PathBuf {
+        Self::dir().join("skills")
+    }
+
+    pub fn provider(&self, id: &str) -> Option<&ProviderConfig> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+
+    pub fn provider_mut(&mut self, id: &str) -> Option<&mut ProviderConfig> {
+        self.providers.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Remember (or refresh) a project by path without duplicating it.
+    pub fn remember_project(&mut self, path: impl AsRef<Path>) -> crate::ids::ProjectId {
+        let path = path.as_ref();
+        if let Some(existing) = self.projects.iter_mut().find(|p| p.path == path) {
+            existing.touch();
+            return existing.id;
+        }
+        let name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let project = Project::new(name, path.to_path_buf());
+        let id = project.id;
+        self.projects.push(project);
+        id
+    }
+}

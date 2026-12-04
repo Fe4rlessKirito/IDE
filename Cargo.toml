@@ -1,0 +1,67 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ide-core",
+    "crates/ide-provider",
+    "crates/ide-agent",
+    "crates/ide-mcp",
+    "crates/ide-skills",
+    "crates/ide-editor",
+    "crates/ide-vcs",
+    "crates/ide-app",
+    "crates/ide-gui",
+    "crates/ide-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://example.invalid/rush-ide"
+
+[workspace.dependencies]
+# internal
+ide-core = { path = "crates/ide-core" }
+ide-provider = { path = "crates/ide-provider" }
+ide-agent = { path = "crates/ide-agent" }
+ide-mcp = { path = "crates/ide-mcp" }
+ide-skills = { path = "crates/ide-skills" }
+ide-editor = { path = "crates/ide-editor" }
+ide-vcs = { path = "crates/ide-vcs" }
+ide-app = { path = "crates/ide-app" }
+
+# serialization / errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+
+# async / http
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures = "0.3"
+async-trait = "0.1"
+async-stream = "0.3"
+eventsource-stream = "0.2"
+bytes = "1"
+
+# misc
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ropey = "1"
+directories = "5"
+
+# gui
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"] }
+egui = "0.31"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

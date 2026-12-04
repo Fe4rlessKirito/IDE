@@ -1,0 +1,16 @@
+[package]
+name = "ide-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ide-core.workspace = true
+ide-provider.workspace = true
+ide-agent.workspace = true
+ide-mcp.workspace = true
+ide-skills.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

@@ -1,0 +1,2912 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::time::Instant;
+
+use ide_agent::{
+    approval_channel, AgentEvent, ApprovalGate, ApprovalPrompt, ApprovalRequest, Tool,
+};
+use ide_app::Core;
+use ide_core::config::{
+    AccountConfig, Config, McpServerConfig, McpTransportKind, RotationStrategy,
+};
+use ide_core::ids::{ProjectId, SessionId};
+use ide_core::message::{ContentBlock, Message, Role};
+
+use crate::highlight::{self, Language};
+use crate::icons;
+use crate::markdown;
+use crate::theme;
+
+/// Messages from the agent worker thread back to the UI thread.
+enum UiMsg {
+    Event(AgentEvent),
+    Done(Result<Vec<Message>, String>),
+}
+
+struct McpResult {
+    adapters: Vec<Arc<dyn Tool>>,
+    errors: Vec<(String, String)>,
+}
+
+struct OpenFile {
+    path: PathBuf,
+    text: String,
+    dirty: bool,
+}
+
+/// A live tool-call row shown while a turn is running.
+struct Activity {
+    id: String,
+    verb: String,
+    target: String,
+    done: Option<bool>,
+}
+
+/// How much autonomy the agent has this turn (the "autonomy modes" pattern).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentMode {
+    Plan,
+    Ask,
+    Auto,
+}
+
+impl AgentMode {
+    fn label(self) -> &'static str {
+        match self {
+            AgentMode::Plan => "Plan",
+            AgentMode::Ask => "Ask",
+            AgentMode::Auto => "Auto",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            AgentMode::Plan => "Read-only: mutating tools are declined",
+            AgentMode::Ask => "Asks before every edit",
+            AgentMode::Auto => "Applies edits without asking",
+        }
+    }
+
+    fn color(self) -> egui::Color32 {
+        match self {
+            AgentMode::Plan => theme::INFO,
+            AgentMode::Ask => theme::WARN,
+            AgentMode::Auto => theme::ACCENT,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            AgentMode::Plan => AgentMode::Ask,
+            AgentMode::Ask => AgentMode::Auto,
+            AgentMode::Auto => AgentMode::Plan,
+        }
+    }
+}
+
+/// Plan mode declines every mutating tool.
+struct DenyAllGate;
+
+impl ApprovalGate for DenyAllGate {
+    fn approve(&self, _prompt: ApprovalPrompt) -> bool {
+        false
+    }
+}
+
+/// Response-length budget, surfaced as the composer's effort selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Effort {
+    Low,
+    Medium,
+    High,
+}
+
+impl Effort {
+    fn label(self) -> &'static str {
+        match self {
+            Effort::Low => "Low",
+            Effort::Medium => "Medium",
+            Effort::High => "High",
+        }
+    }
+
+    fn max_tokens(self) -> u32 {
+        match self {
+            Effort::Low => 1024,
+            Effort::Medium => 4096,
+            Effort::High => 16000,
+        }
+    }
+}
+
+pub struct RushApp {
+    core: Core,
+
+    provider_id: String,
+    model: String,
+
+    project_path: String,
+    active_project: Option<ProjectId>,
+    session_id: Option<SessionId>,
+
+    files: Vec<OpenFile>,
+    active_file: Option<usize>,
+    /// Cursor position in the active file, 1-based `(line, column)`.
+    cursor: (usize, usize),
+
+    chat: Vec<Message>,
+    input: String,
+    streaming: String,
+    reasoning: String,
+    activity: Vec<Activity>,
+    turn_started: Option<Instant>,
+    mode: AgentMode,
+    effort: Effort,
+    cancel: Arc<AtomicBool>,
+    queued: Vec<String>,
+    busy: bool,
+    rx: Option<Receiver<UiMsg>>,
+    mcp_rx: Option<Receiver<McpResult>>,
+    approval_rx: Option<Receiver<ApprovalRequest>>,
+    pending_approval: Option<ApprovalRequest>,
+
+    status: String,
+    show_settings: bool,
+    settings_provider: String,
+    new_account_label: String,
+    new_account_env: String,
+
+    git: Option<ide_vcs::GitStatus>,
+    git_selected: Option<String>,
+    git_diff: Option<(String, String)>,
+    git_message: String,
+
+    rt: tokio::runtime::Runtime,
+    probe_tx: Sender<(String, String)>,
+    probe_rx: Receiver<(String, String)>,
+    probe_status: Option<(String, String)>,
+
+    models: Vec<String>,
+    models_tx: Sender<(String, Result<Vec<String>, String>)>,
+    models_rx: Receiver<(String, Result<Vec<String>, String>)>,
+
+    edit_base_url: String,
+    edit_default_model: String,
+    edit_rotation: RotationStrategy,
+    new_mcp_name: String,
+    new_mcp_command: String,
+    new_mcp_args: String,
+    new_mcp_url: String,
+    new_mcp_http: bool,
+
+    palette_open: bool,
+    palette_query: String,
+    palette_index: usize,
+}
+
+impl RushApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
+        theme::apply(&cc.egui_ctx);
+
+        let core = Core::boot().unwrap_or_else(|err| {
+            tracing::error!(error = %err, "core boot failed, using defaults");
+            Core::from_config(Config::with_defaults())
+        });
+
+        let provider_id = core.provider_ids().first().cloned().unwrap_or_default();
+        let model = core
+            .provider_config(&provider_id)
+            .and_then(|p| p.default_model.clone())
+            .unwrap_or_default();
+
+        let last_project = core
+            .config()
+            .projects
+            .iter()
+            .max_by_key(|project| project.last_opened_ms)
+            .map(|project| (project.id, project.path.clone()));
+
+        let project_path = match &last_project {
+            Some((_, path)) => path.display().to_string(),
+            None => std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+        };
+
+        let mcp_configs: Vec<_> = core
+            .config()
+            .mcp_servers
+            .iter()
+            .filter(|server| server.enabled)
+            .cloned()
+            .collect();
+        let mcp_rx = if mcp_configs.is_empty() {
+            None
+        } else {
+            Some(spawn_mcp_connect(mcp_configs))
+        };
+
+        let (probe_tx, probe_rx) = std::sync::mpsc::channel::<(String, String)>();
+        let (models_tx, models_rx) =
+            std::sync::mpsc::channel::<(String, Result<Vec<String>, String>)>();
+
+        let mut app = Self {
+            settings_provider: provider_id.clone(),
+            core,
+            provider_id,
+            model,
+            project_path,
+            active_project: last_project.as_ref().map(|(id, _)| *id),
+            session_id: None,
+            files: Vec::new(),
+            active_file: None,
+            cursor: (1, 1),
+            chat: Vec::new(),
+            input: String::new(),
+            streaming: String::new(),
+            reasoning: String::new(),
+            activity: Vec::new(),
+            turn_started: None,
+            mode: AgentMode::Ask,
+            effort: Effort::Medium,
+            cancel: Arc::new(AtomicBool::new(false)),
+            queued: Vec::new(),
+            busy: false,
+            rx: None,
+            mcp_rx,
+            approval_rx: None,
+            pending_approval: None,
+            status: "ready".into(),
+            show_settings: false,
+            new_account_label: String::new(),
+            new_account_env: String::new(),
+
+            git: None,
+            git_selected: None,
+            git_diff: None,
+            git_message: String::new(),
+
+            rt: tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("tokio runtime"),
+            probe_tx: probe_tx.clone(),
+            probe_rx,
+            probe_status: None,
+
+            models: Vec::new(),
+            models_tx,
+            models_rx,
+
+            edit_base_url: String::new(),
+            edit_default_model: String::new(),
+            edit_rotation: RotationStrategy::default(),
+            new_mcp_name: String::new(),
+            new_mcp_command: String::new(),
+            new_mcp_args: String::new(),
+            new_mcp_url: String::new(),
+            new_mcp_http: false,
+
+            palette_open: false,
+            palette_query: String::new(),
+            palette_index: 0,
+        };
+
+        if let Some((project_id, _)) = last_project {
+            app.core.load_sessions(project_id);
+            app.resume_newest_session(project_id);
+            app.refresh_git();
+        }
+
+        app.load_provider_edit();
+
+        if let Some(path) = initial {
+            if path.is_dir() {
+                app.project_path = path.display().to_string();
+                app.open_project();
+            } else if path.is_file() {
+                if let Some(parent) = path.parent() {
+                    app.project_path = parent.display().to_string();
+                    app.open_project();
+                }
+                app.open_file(path);
+            }
+        }
+
+        if std::env::var_os("RUSH_DEMO").is_some() {
+            app.chat = demo_transcript();
+        }
+
+        app
+    }
+
+    fn active_project_path(&self) -> PathBuf {
+        let Some(id) = self.active_project else {
+            return std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        };
+        self.core
+            .config()
+            .projects
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.path.clone())
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
+    fn open_project(&mut self) {
+        let raw = self.project_path.trim().to_string();
+        if raw.is_empty() {
+            return;
+        }
+        let mut path = PathBuf::from(&raw);
+        if !path.is_dir() {
+            self.status = format!("not a directory: {raw}");
+            return;
+        }
+
+        // If a known project contains this folder, reuse it instead of nesting
+        // a second project inside the first (e.g. opening `src/main.rs`).
+        if let Some(existing) = self
+            .core
+            .config()
+            .projects
+            .iter()
+            .filter(|project| path.starts_with(&project.path))
+            .max_by_key(|project| project.path.components().count())
+        {
+            path = existing.path.clone();
+            self.project_path = path.display().to_string();
+        }
+
+        let id = self.core.open_project(path);
+        self.active_project = Some(id);
+        self.resume_newest_session(id);
+        let _ = self.core.save();
+        self.refresh_git();
+        self.status = format!("opened {raw}");
+    }
+
+    fn resume_newest_session(&mut self, project_id: ProjectId) {
+        let newest = self
+            .core
+            .sessions(project_id)
+            .iter()
+            .max_by_key(|session| session.updated_ms)
+            .cloned();
+
+        match newest {
+            Some(session) => {
+                self.session_id = Some(session.id);
+                self.chat = session.messages;
+                self.status = format!("resumed “{}”", session.title);
+            }
+            None => {
+                let session = self.core.create_session(project_id, "New session");
+                self.session_id = Some(session.id);
+                self.chat.clear();
+            }
+        }
+    }
+
+    fn open_file(&mut self, path: PathBuf) {
+        if let Some(index) = self.files.iter().position(|file| file.path == path) {
+            self.active_file = Some(index);
+            self.status = format!("switched to {}", path.display());
+            return;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                self.files.push(OpenFile {
+                    path: path.clone(),
+                    text,
+                    dirty: false,
+                });
+                self.active_file = Some(self.files.len() - 1);
+                self.status = format!("opened {}", path.display());
+            }
+            Err(err) => self.status = format!("open failed: {err}"),
+        }
+    }
+
+    fn save_file(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(file) = self.files.get_mut(index) else {
+            return;
+        };
+        let path = file.path.clone();
+        match std::fs::write(&path, file.text.as_bytes()) {
+            Ok(()) => {
+                file.dirty = false;
+                self.status = format!("saved {}", path.display());
+            }
+            Err(err) => self.status = format!("save failed: {err}"),
+        }
+    }
+
+    fn close_file(&mut self, index: usize) {
+        if index >= self.files.len() {
+            return;
+        }
+        self.files.remove(index);
+        self.active_file = if self.files.is_empty() {
+            None
+        } else {
+            Some(index.min(self.files.len() - 1))
+        };
+    }
+
+    fn send(&mut self) {
+        let text = self.input.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if self.provider_id.is_empty() {
+            self.status = "no provider configured".into();
+            return;
+        }
+        // Busy but listening: queue the message for after the current turn.
+        if self.busy {
+            self.queued.push(text);
+            self.input.clear();
+            self.status = format!("queued · {} waiting", self.queued.len());
+            return;
+        }
+        self.start_turn(text);
+    }
+
+    fn start_turn(&mut self, text: String) {
+        let root = self.active_project_path();
+        let Some(agent) = self.core.agent(&self.provider_id, self.model.clone(), root) else {
+            self.status = format!("unknown provider `{}`", self.provider_id);
+            return;
+        };
+
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.approval_rx = None;
+        self.pending_approval = None;
+
+        let agent = agent.with_cancel(self.cancel.clone());
+        let agent = agent.with_max_tokens(self.effort.max_tokens());
+        let agent = match self.mode {
+            AgentMode::Auto => agent,
+            AgentMode::Ask => {
+                let (gate, rx) = approval_channel();
+                self.approval_rx = Some(rx);
+                agent.with_approvals(gate)
+            }
+            AgentMode::Plan => agent.with_approvals(Arc::new(DenyAllGate)),
+        };
+
+        self.chat.push(Message::user(text));
+        self.input.clear();
+        self.streaming.clear();
+        self.reasoning.clear();
+        self.activity.clear();
+        self.turn_started = Some(Instant::now());
+        self.busy = true;
+        self.status = format!("running · {} mode", self.mode.label());
+
+        let history = self.chat.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
+        let ui_tx: Sender<UiMsg> = tx;
+
+        std::thread::spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(err) => {
+                    let _ = ui_tx.send(UiMsg::Done(Err(err.to_string())));
+                    return;
+                }
+            };
+
+            runtime.block_on(async move {
+                let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel();
+                let forward_tx = ui_tx.clone();
+                let forward = tokio::spawn(async move {
+                    while let Some(event) = event_rx.recv().await {
+                        if forward_tx.send(UiMsg::Event(event)).is_err() {
+                            break;
+                        }
+                    }
+                });
+
+                let result = agent.run(history, Some(event_tx)).await;
+                let _ = forward.await;
+                let _ = ui_tx.send(UiMsg::Done(result.map_err(|e| e.to_string())));
+            });
+        });
+
+        self.rx = Some(rx);
+    }
+
+    fn stop_agent(&mut self) {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.status = "stopping…".into();
+    }
+
+    fn poll_agent(&mut self) {
+        let messages: Vec<UiMsg> = match &self.rx {
+            Some(rx) => {
+                let mut out = Vec::new();
+                while let Ok(msg) = rx.try_recv() {
+                    out.push(msg);
+                }
+                out
+            }
+            None => return,
+        };
+
+        for msg in messages {
+            match msg {
+                UiMsg::Event(event) => match event {
+                    AgentEvent::TextDelta(delta) => self.streaming.push_str(&delta),
+                    AgentEvent::ReasoningDelta(delta) => self.reasoning.push_str(&delta),
+                    AgentEvent::ToolCall { id, name, input } => {
+                        let (verb, target) = describe_tool(&name, &input);
+                        self.activity.push(Activity {
+                            id,
+                            verb,
+                            target,
+                            done: None,
+                        });
+                    }
+                    AgentEvent::ToolResult { id, is_error, .. } => {
+                        if let Some(row) = self.activity.iter_mut().find(|row| row.id == id) {
+                            row.done = Some(!is_error);
+                        }
+                    }
+                    AgentEvent::Restart { reason } => {
+                        self.streaming.clear();
+                        self.reasoning.clear();
+                        self.activity.clear();
+                        self.status = format!("rotating account: {reason}");
+                    }
+                    AgentEvent::TurnDone => {}
+                    AgentEvent::Error(err) => self.status = format!("agent error: {err}"),
+                },
+                UiMsg::Done(result) => {
+                    self.busy = false;
+                    self.rx = None;
+                    self.approval_rx = None;
+                    self.streaming.clear();
+                    self.reasoning.clear();
+                    self.activity.clear();
+                    self.turn_started = None;
+
+                    let stopped = matches!(&result, Err(err) if err.contains("stopped"));
+
+                    match result {
+                        Ok(messages) => {
+                            self.chat = messages;
+                            if let (Some(project), Some(session)) =
+                                (self.active_project, self.session_id)
+                            {
+                                if let Err(err) =
+                                    self.core.save_messages(project, session, self.chat.clone())
+                                {
+                                    self.status = format!("session save failed: {err}");
+                                }
+                            }
+                            self.refresh_git();
+                            if !stopped {
+                                self.status = "ready".into();
+                            }
+                        }
+                        Err(err) => {
+                            self.status = if stopped {
+                                "stopped".into()
+                            } else {
+                                format!("error: {err}")
+                            }
+                        }
+                    }
+
+                    if !self.queued.is_empty() {
+                        let next = self.queued.remove(0);
+                        self.start_turn(next);
+                    }
+                }
+            }
+        }
+    }
+
+    fn poll_mcp(&mut self) {
+        let received = match &self.mcp_rx {
+            Some(rx) => rx.try_recv().ok(),
+            None => None,
+        };
+        let Some(result) = received else {
+            return;
+        };
+
+        self.mcp_rx = None;
+        self.core.install_tools(result.adapters);
+        let tools = self.core.tool_count();
+        if result.errors.is_empty() {
+            self.status = format!("mcp connected — {tools} tools available");
+        } else {
+            let failed = result
+                .errors
+                .iter()
+                .map(|(server, _)| server.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.status = format!("mcp partial ({tools} tools); failed: {failed}");
+            for (server, err) in &result.errors {
+                tracing::warn!(server = %server, error = %err, "mcp server failed");
+            }
+        }
+    }
+
+    fn poll_approval(&mut self) {
+        if self.pending_approval.is_some() {
+            return;
+        }
+        let received = match &self.approval_rx {
+            Some(rx) => rx.try_recv().ok(),
+            None => None,
+        };
+        if let Some(request) = received {
+            self.status = format!("approval needed: {}", request.tool);
+            self.pending_approval = Some(request);
+        }
+    }
+
+    fn approval_window(&mut self, ctx: &egui::Context) {
+        let Some(request) = self.pending_approval.as_ref() else {
+            return;
+        };
+
+        let (tier, tier_color) = approval_tier(&request.tool);
+        let destructive = tier == "Destructive";
+        let mut decision: Option<bool> = None;
+        let mut always = false;
+
+        egui::Window::new("Approval needed")
+            .collapsible(false)
+            .resizable(true)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(if destructive {
+                        egui::Color32::from_rgb(46, 22, 26)
+                    } else {
+                        theme::PANEL_ALT
+                    })
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{tier}"))
+                                    .strong()
+                                    .color(tier_color)
+                                    .size(12.0),
+                            );
+                            ui.label(egui::RichText::new(&request.tool).strong().size(13.0));
+                            if let Some(path) = &request.path {
+                                ui.label(egui::RichText::new(path).color(theme::MUTED).size(11.5));
+                            }
+                        });
+                    });
+
+                ui.add_space(6.0);
+                if destructive {
+                    ui.label(
+                        egui::RichText::new("This action may not be reversible.")
+                            .color(theme::DANGER)
+                            .size(11.5),
+                    );
+                    ui.add_space(4.0);
+                }
+
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(request.preview.as_str())
+                                .monospace()
+                                .size(11.5),
+                        );
+                    });
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Approve").strong().color(theme::BG),
+                            )
+                            .fill(theme::ACCENT)
+                            .stroke(egui::Stroke::NONE),
+                        )
+                        .clicked()
+                    {
+                        decision = Some(true);
+                    }
+                    if ui.button("Deny").clicked() {
+                        decision = Some(false);
+                    }
+                    if ui
+                        .small_button("Always allow (Auto)")
+                        .on_hover_text("Run future edits without asking this session")
+                        .clicked()
+                    {
+                        always = true;
+                        decision = Some(true);
+                    }
+                });
+            });
+
+        if let Some(approved) = decision {
+            if always {
+                self.mode = AgentMode::Auto;
+            }
+            if let Some(request) = self.pending_approval.take() {
+                let _ = request.responder.send(approved);
+            }
+            self.status = match (approved, always) {
+                (true, true) => "approved · Auto mode".into(),
+                (true, false) => "approved".into(),
+                (false, _) => "denied".into(),
+            };
+        }
+    }
+
+    fn refresh_git(&mut self) {
+        let root = self.active_project_path();
+        if ide_vcs::is_repo(&root) {
+            match ide_vcs::status(&root) {
+                Ok(status) => self.git = Some(status),
+                Err(err) => {
+                    self.git = None;
+                    self.status = format!("git: {err}");
+                }
+            }
+        } else {
+            self.git = None;
+        }
+    }
+
+    fn select_git_file(&mut self, path: &str) {
+        let root = self.active_project_path();
+        let mut text = ide_vcs::diff(&root, path).unwrap_or_default();
+        if text.trim().is_empty() {
+            text = ide_vcs::diff_staged(&root, path).unwrap_or_default();
+        }
+        if text.trim().is_empty() {
+            if let Ok(content) = std::fs::read_to_string(root.join(path)) {
+                text = format!("(untracked) {path}\n\n{content}");
+            }
+        }
+        self.git_selected = Some(path.to_string());
+        self.git_diff = Some((path.to_string(), text));
+    }
+
+    fn stage_selected(&mut self) {
+        if let Some(path) = self.git_selected.clone() {
+            let root = self.active_project_path();
+            if let Err(err) = ide_vcs::stage(&root, &path) {
+                self.status = format!("stage failed: {err}");
+            }
+            self.refresh_git();
+        }
+    }
+
+    fn unstage_selected(&mut self) {
+        if let Some(path) = self.git_selected.clone() {
+            let root = self.active_project_path();
+            if let Err(err) = ide_vcs::unstage(&root, &path) {
+                self.status = format!("unstage failed: {err}");
+            }
+            self.refresh_git();
+        }
+    }
+
+    fn commit_git(&mut self) {
+        let message = self.git_message.trim().to_string();
+        if message.is_empty() {
+            self.status = "commit message required".into();
+            return;
+        }
+        let root = self.active_project_path();
+        match ide_vcs::commit(&root, &message) {
+            Ok(_) => {
+                self.git_message.clear();
+                self.status = "committed".into();
+                self.refresh_git();
+            }
+            Err(err) => self.status = format!("commit failed: {err}"),
+        }
+    }
+
+    fn git_window(&mut self, ctx: &egui::Context) {
+        let Some((path, text)) = self.git_diff.as_ref() else {
+            return;
+        };
+
+        let mut close = false;
+        egui::Window::new(format!("Diff — {path}"))
+            .resizable(true)
+            .default_width(720.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::both().max_height(520.0).show(ui, |ui| {
+                    for line in text.lines() {
+                        let color = if line.starts_with('+') && !line.starts_with("+++") {
+                            theme::SYN_STRING
+                        } else if line.starts_with('-') && !line.starts_with("---") {
+                            theme::DANGER
+                        } else if line.starts_with("@@") {
+                            theme::SYN_TYPE
+                        } else {
+                            theme::TEXT
+                        };
+                        ui.label(
+                            egui::RichText::new(line)
+                                .monospace()
+                                .size(11.5)
+                                .color(color),
+                        );
+                    }
+                });
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+
+        if close {
+            self.git_diff = None;
+        }
+    }
+
+    fn poll_probe(&mut self) {
+        while let Ok((provider, result)) = self.probe_rx.try_recv() {
+            self.probe_status = Some((provider, result));
+        }
+    }
+
+    fn start_probe(&mut self) {
+        let id = self.settings_provider.clone();
+        let Some(client) = self.core.provider_client(&id) else {
+            self.probe_status = Some((id, "unknown provider".into()));
+            return;
+        };
+        let Some(credentials) = self.core.probe_credentials(&id) else {
+            self.probe_status = Some((id, "no accounts configured".into()));
+            return;
+        };
+
+        let model = self.model.clone();
+        let tx = self.probe_tx.clone();
+        self.probe_status = Some((id.clone(), "testing…".into()));
+
+        self.rt.spawn(async move {
+            let result = match client.probe(&credentials, &model).await {
+                Ok(message) => message,
+                Err(err) => format!("error: {err}"),
+            };
+            let _ = tx.send((id, result));
+        });
+    }
+
+    fn fetch_models(&mut self) {
+        let id = self.provider_id.clone();
+        let Some(client) = self.core.provider_client(&id) else {
+            self.status = "unknown provider".into();
+            return;
+        };
+        let Some(credentials) = self.core.probe_credentials(&id) else {
+            self.status = "add an account before fetching models".into();
+            return;
+        };
+
+        let tx = self.models_tx.clone();
+        self.status = format!("fetching models for {id}…");
+        self.rt.spawn(async move {
+            let result = client
+                .list_models(&credentials)
+                .await
+                .map_err(|err| err.to_string());
+            let _ = tx.send((id, result));
+        });
+    }
+
+    fn poll_models(&mut self) {
+        while let Ok((provider, result)) = self.models_rx.try_recv() {
+            if provider != self.provider_id {
+                continue;
+            }
+            match result {
+                Ok(mut models) => {
+                    models.dedup();
+                    self.status = format!("{} models", models.len());
+                    self.models = models;
+                }
+                Err(err) => self.status = format!("models: {err}"),
+            }
+        }
+    }
+
+    fn load_provider_edit(&mut self) {
+        if let Some(provider) = self.core.provider_config(&self.settings_provider) {
+            self.edit_base_url = provider.base_url.clone().unwrap_or_default();
+            self.edit_default_model = provider.default_model.clone().unwrap_or_default();
+            self.edit_rotation = provider.rotation;
+        }
+    }
+
+    fn apply_provider_edit(&mut self) {
+        let id = self.settings_provider.clone();
+        let base_url = nonempty(&self.edit_base_url);
+        let default_model = nonempty(&self.edit_default_model);
+        let rotation = self.edit_rotation;
+
+        {
+            let Some(provider) = self.core.config_mut().provider_mut(&id) else {
+                return;
+            };
+            provider.base_url = base_url;
+            provider.default_model = default_model;
+            provider.rotation = rotation;
+        }
+        self.core.reload_providers();
+        let _ = self.core.save();
+        self.status = "provider updated".into();
+    }
+
+    fn add_mcp_server_from_fields(&mut self) {
+        let name = self.new_mcp_name.trim().to_string();
+        if name.is_empty() {
+            self.status = "mcp server needs a name".into();
+            return;
+        }
+        let transport = if self.new_mcp_http {
+            McpTransportKind::Http
+        } else {
+            McpTransportKind::Stdio
+        };
+        let command = if self.new_mcp_http {
+            None
+        } else {
+            nonempty(&self.new_mcp_command)
+        };
+        let url = if self.new_mcp_http {
+            nonempty(&self.new_mcp_url)
+        } else {
+            None
+        };
+        let args = self
+            .new_mcp_args
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+
+        self.core.add_mcp_server(McpServerConfig {
+            name,
+            enabled: true,
+            transport,
+            command,
+            args,
+            env: Vec::new(),
+            url,
+        });
+
+        self.new_mcp_name.clear();
+        self.new_mcp_command.clear();
+        self.new_mcp_args.clear();
+        self.new_mcp_url.clear();
+    }
+
+    fn reconnect_mcp(&mut self) {
+        let configs: Vec<McpServerConfig> = self
+            .core
+            .mcp_servers()
+            .iter()
+            .filter(|server| server.enabled)
+            .cloned()
+            .collect();
+        self.mcp_rx = Some(spawn_mcp_connect(configs));
+        self.status = "connecting mcp…".into();
+    }
+
+    fn save_all(&mut self) {
+        let mut saved = 0;
+        for file in &mut self.files {
+            if file.dirty && std::fs::write(&file.path, file.text.as_bytes()).is_ok() {
+                file.dirty = false;
+                saved += 1;
+            }
+        }
+        self.status = format!("saved {saved} file(s)");
+    }
+
+    fn command_names(&self) -> Vec<&'static str> {
+        vec![
+            "Save file",
+            "Save all files",
+            "Close file",
+            "New session",
+            "Refresh git",
+            "Fetch models",
+            "Test provider",
+            "Reconnect MCP",
+            "Open settings",
+            "Quit",
+        ]
+    }
+
+    fn execute_command(&mut self, ctx: &egui::Context, command: &str) {
+        match command {
+            "Save file" => self.save_file(),
+            "Save all files" => self.save_all(),
+            "Close file" => {
+                if let Some(index) = self.active_file {
+                    self.close_file(index);
+                }
+            }
+            "New session" => {
+                if let Some(project_id) = self.active_project {
+                    let session = self.core.create_session(project_id, "New session");
+                    self.session_id = Some(session.id);
+                    self.chat.clear();
+                }
+            }
+            "Refresh git" => self.refresh_git(),
+            "Fetch models" => self.fetch_models(),
+            "Test provider" => {
+                self.settings_provider = self.provider_id.clone();
+                self.start_probe();
+            }
+            "Reconnect MCP" => self.reconnect_mcp(),
+            "Open settings" => {
+                self.settings_provider = self.provider_id.clone();
+                self.load_provider_edit();
+                self.show_settings = true;
+            }
+            "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            _ => {}
+        }
+    }
+
+    fn palette(&mut self, ctx: &egui::Context) {
+        if !self.palette_open {
+            return;
+        }
+
+        let query = self.palette_query.to_lowercase();
+        let matches: Vec<&'static str> = self
+            .command_names()
+            .into_iter()
+            .filter(|command| query.is_empty() || command.to_lowercase().contains(&query))
+            .collect();
+
+        let mut run: Option<&'static str> = None;
+        let mut close = false;
+
+        egui::Window::new("Command palette")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.palette_query)
+                        .hint_text("type a command…")
+                        .desired_width(f32::INFINITY),
+                );
+                response.request_focus();
+                if response.changed() {
+                    self.palette_index = 0;
+                }
+
+                ui.separator();
+                if matches.is_empty() {
+                    ui.label(
+                        egui::RichText::new("no matches")
+                            .color(theme::MUTED)
+                            .size(12.0),
+                    );
+                }
+                for (index, command) in matches.iter().enumerate() {
+                    let selected = index == self.palette_index;
+                    if ui.selectable_label(selected, *command).clicked() {
+                        run = Some(command);
+                    }
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                    self.palette_index =
+                        (self.palette_index + 1).min(matches.len().saturating_sub(1));
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                    self.palette_index = self.palette_index.saturating_sub(1);
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    if let Some(command) = matches.get(self.palette_index) {
+                        run = Some(command);
+                    }
+                }
+            });
+
+        if let Some(command) = run {
+            self.execute_command(ctx, command);
+            self.palette_open = false;
+            self.palette_query.clear();
+        } else if close {
+            self.palette_open = false;
+            self.palette_query.clear();
+        }
+    }
+
+    fn add_account(&mut self) {
+        let env = self.new_account_env.trim().to_string();
+        if env.is_empty() {
+            self.status = "account needs an env var name".into();
+            return;
+        }
+        let label = {
+            let label = self.new_account_label.trim();
+            if label.is_empty() {
+                env.clone()
+            } else {
+                label.to_string()
+            }
+        };
+        let account = AccountConfig::new(label, env);
+        if self.core.add_account(&self.settings_provider, account) {
+            let _ = self.core.save();
+            self.status = "account added".into();
+            self.new_account_label.clear();
+            self.new_account_env.clear();
+        } else {
+            self.status = "unknown provider".into();
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // UI
+    // ---------------------------------------------------------------------
+
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        let frame = egui::Frame::NONE
+            .fill(theme::PANEL)
+            .inner_margin(egui::Margin::symmetric(14, 6))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER));
+
+        egui::TopBottomPanel::top("top")
+            .exact_height(56.0)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let (mark, _) =
+                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                    ui.painter()
+                        .rect_filled(mark, egui::CornerRadius::same(8), theme::ACCENT);
+                    ui.painter().text(
+                        mark.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "R",
+                        egui::FontId::proportional(15.0),
+                        theme::BG,
+                    );
+                    ui.add_space(3.0);
+                    ui.label(egui::RichText::new("Rush").strong().size(15.0));
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+
+                    let providers = self.core.provider_ids();
+                    let mut selected = self.provider_id.clone();
+                    egui::ComboBox::from_id_salt("provider")
+                        .width(140.0)
+                        .selected_text(if selected.is_empty() {
+                            "no provider".to_string()
+                        } else {
+                            selected.clone()
+                        })
+                        .show_ui(ui, |ui| {
+                            for id in &providers {
+                                ui.selectable_value(&mut selected, id.clone(), id);
+                            }
+                        });
+                    if selected != self.provider_id {
+                        self.provider_id = selected;
+                        if let Some(cfg) = self.core.provider_config(&self.provider_id) {
+                            if let Some(model) = &cfg.default_model {
+                                self.model = model.clone();
+                            }
+                        }
+                        self.settings_provider = self.provider_id.clone();
+                        self.models.clear();
+                        self.load_provider_edit();
+                    }
+
+                    if self.models.is_empty() {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.model)
+                                .desired_width(230.0)
+                                .hint_text("model id"),
+                        );
+                    } else {
+                        let mut selected_model = self.model.clone();
+                        egui::ComboBox::from_id_salt("model")
+                            .width(230.0)
+                            .selected_text(if selected_model.is_empty() {
+                                "model".to_string()
+                            } else {
+                                selected_model.clone()
+                            })
+                            .show_ui(ui, |ui| {
+                                for model in &self.models {
+                                    ui.selectable_value(&mut selected_model, model.clone(), model);
+                                }
+                            });
+                        if selected_model != self.model {
+                            self.model = selected_model;
+                        }
+                    }
+
+                    if ui.small_button("⟳").on_hover_text("fetch models").clicked() {
+                        self.fetch_models();
+                    }
+
+                    if let Some(cfg) = self.core.provider_config(&self.provider_id) {
+                        let accounts = cfg.accounts.len();
+                        let (fg, bg) = if accounts == 0 {
+                            (theme::WARN, egui::Color32::from_rgb(48, 36, 20))
+                        } else {
+                            (theme::MUTED, theme::PANEL_ALT)
+                        };
+                        let label = if accounts == 1 {
+                            "1 account".to_string()
+                        } else {
+                            format!("{accounts} accounts")
+                        };
+                        theme::pill(ui, &label, fg, bg);
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Settings").clicked() {
+                            self.settings_provider = self.provider_id.clone();
+                            self.load_provider_edit();
+                            self.show_settings = true;
+                        }
+                        if ui.button("Save").clicked() {
+                            self.save_file();
+                        }
+                        theme::pill(ui, "Ctrl+P", theme::MUTED, theme::PANEL_ALT);
+                    });
+                });
+            });
+    }
+
+    fn left_panel(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::left("left")
+            .resizable(true)
+            .default_width(250.0)
+            .width_range(200.0..=380.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Project folder")
+                                .color(theme::MUTED)
+                                .size(10.0),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.project_path)
+                                .desired_width(f32::INFINITY)
+                                .cursor_at_end(true)
+                                .hint_text("path to a repository…"),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Open").clicked() {
+                                self.open_project();
+                            }
+                            let project = self
+                                .active_project
+                                .and_then(|id| {
+                                    self.core.config().projects.iter().find(|p| p.id == id)
+                                })
+                                .map(|p| p.name.clone());
+                            if let Some(name) = project {
+                                theme::pill(ui, &name, theme::ACCENT, theme::ACCENT_DIM);
+                            }
+                        });
+
+                        theme::section(ui, "Projects");
+
+                        let projects = self.core.config().projects.clone();
+                        for project in projects {
+                            let selected = self.active_project == Some(project.id);
+                            ui.horizontal(|ui| {
+                                icons::icon(ui, icons::Icon::Folder, 14.0, theme::MUTED);
+                                if ui
+                                    .selectable_label(selected, project.name.clone())
+                                    .clicked()
+                                {
+                                    self.active_project = Some(project.id);
+                                    self.status = format!("project: {}", project.path.display());
+                                }
+                            });
+                        }
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            theme::section_label(ui, "Sessions");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("+").clicked() {
+                                        if let Some(project_id) = self.active_project {
+                                            let session =
+                                                self.core.create_session(project_id, "New session");
+                                            self.session_id = Some(session.id);
+                                            self.chat.clear();
+                                            self.status = "new session".into();
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                        if let Some(project_id) = self.active_project {
+                            let sessions = self.core.sessions(project_id).to_vec();
+                            if sessions.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("no sessions")
+                                        .color(theme::MUTED)
+                                        .size(12.0),
+                                );
+                            }
+                            for session in sessions {
+                                let selected = self.session_id == Some(session.id);
+                                if ui
+                                    .selectable_label(selected, session.title.clone())
+                                    .clicked()
+                                {
+                                    self.session_id = Some(session.id);
+                                    self.chat = session.messages;
+                                    self.status = format!("resumed “{}”", session.title);
+                                }
+                            }
+                        } else {
+                            ui.label(
+                                egui::RichText::new("open a project to start")
+                                    .color(theme::MUTED)
+                                    .size(12.0),
+                            );
+                        }
+
+                        theme::section(ui, "Files");
+
+                        let root = self.active_project_path();
+                        let files = list_files(&root);
+                        if files.is_empty() {
+                            ui.label(
+                                egui::RichText::new("(empty)")
+                                    .color(theme::MUTED)
+                                    .size(12.0),
+                            );
+                        }
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .max_height(220.0)
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            )
+                            .show(ui, |ui| {
+                                for (name, path) in files {
+                                    let is_open = self.files.iter().any(|file| file.path == path);
+                                    ui.horizontal(|ui| {
+                                        icons::icon(ui, icons::Icon::File, 15.0, theme::MUTED);
+                                        if ui.selectable_label(is_open, name).clicked() {
+                                            self.open_file(path);
+                                        }
+                                    });
+                                }
+                            });
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            icons::icon(ui, icons::Icon::Branch, 13.0, theme::MUTED);
+                            theme::section_label(ui, "Git");
+                            if let Some(branch) = self.git.as_ref().and_then(|g| g.branch.clone()) {
+                                theme::pill(ui, &branch, theme::ACCENT, theme::ACCENT_DIM);
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if icons::icon_button(
+                                        ui,
+                                        icons::Icon::Refresh,
+                                        22.0,
+                                        theme::MUTED,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.refresh_git();
+                                    }
+                                },
+                            );
+                        });
+
+                        match self.git.as_ref().map(|g| (g.is_clean(), g.files.clone())) {
+                            None => {
+                                ui.label(
+                                    egui::RichText::new("not a git repository")
+                                        .color(theme::MUTED)
+                                        .size(12.0),
+                                );
+                            }
+                            Some((true, _)) => {
+                                ui.label(
+                                    egui::RichText::new("clean").color(theme::MUTED).size(12.0),
+                                );
+                            }
+                            Some((false, files)) => {
+                                for file in files {
+                                    let code = format!("{}{}", file.index, file.worktree);
+                                    let selected =
+                                        self.git_selected.as_deref() == Some(file.path.as_str());
+                                    if ui
+                                        .selectable_label(
+                                            selected,
+                                            format!("{code}  {}", file.path),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.select_git_file(&file.path);
+                                    }
+                                }
+                            }
+                        }
+
+                        if matches!(self.git.as_ref(), Some(git) if !git.is_clean()) {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Stage").clicked() {
+                                    self.stage_selected();
+                                }
+                                if ui.small_button("Unstage").clicked() {
+                                    self.unstage_selected();
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.git_message)
+                                        .hint_text("message")
+                                        .desired_width(120.0),
+                                );
+                                if ui.small_button("Commit").clicked() {
+                                    self.commit_git();
+                                }
+                            });
+                        }
+
+                        theme::section(ui, "Skills");
+                        if self.core.skills().is_empty() {
+                            ui.label(
+                                egui::RichText::new("none discovered")
+                                    .color(theme::MUTED)
+                                    .size(12.0),
+                            );
+                        } else {
+                            for skill in self.core.skills().skills() {
+                                ui.label(
+                                    egui::RichText::new(format!("✦ {}", skill.name))
+                                        .color(theme::ACCENT)
+                                        .size(12.0),
+                                );
+                            }
+                        }
+
+                        theme::section(ui, "MCP");
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} tools available",
+                                self.core.tool_count()
+                            ))
+                            .color(theme::MUTED)
+                            .size(11.5),
+                        );
+                        let servers = self.core.config().mcp_servers.clone();
+                        if servers.is_empty() {
+                            ui.label(
+                                egui::RichText::new("none configured")
+                                    .color(theme::MUTED)
+                                    .size(12.0),
+                            );
+                        } else {
+                            for server in servers {
+                                let color = if server.enabled {
+                                    theme::ACCENT
+                                } else {
+                                    theme::MUTED
+                                };
+                                ui.horizontal(|ui| {
+                                    icons::icon(ui, icons::Icon::Dot, 10.0, color);
+                                    ui.label(
+                                        egui::RichText::new(server.name)
+                                            .color(theme::MUTED)
+                                            .size(12.0),
+                                    );
+                                });
+                            }
+                        }
+                    });
+            });
+    }
+
+    fn chat_panel(&mut self, ctx: &egui::Context) {
+        // With no file open, the conversation gets the whole window instead of
+        // a narrow dock (see `chat_main`).
+        if self.active_file.is_none() {
+            return;
+        }
+        egui::SidePanel::right("chat")
+            .resizable(true)
+            .default_width(460.0)
+            .width_range(340.0..=680.0)
+            .show(ctx, |ui| {
+                ui.add_space(6.0);
+                self.agent_body(ui);
+            });
+    }
+
+    /// The agent surface: status row, transcript, docked composer.
+    fn agent_body(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            theme::section_label(ui, "Agent");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.busy {
+                    theme::pill(ui, "working", theme::ACCENT, theme::ACCENT_DIM);
+                } else {
+                    theme::pill(ui, "idle", theme::MUTED, theme::PANEL_ALT);
+                }
+            });
+        });
+        ui.add_space(2.0);
+
+        let history = self.chat.clone();
+        let elapsed = self
+            .turn_started
+            .map(|start| start.elapsed().as_secs())
+            .unwrap_or(0);
+        let activity = std::mem::take(&mut self.activity);
+        let streaming = std::mem::take(&mut self.streaming);
+        let reasoning = std::mem::take(&mut self.reasoning);
+        let busy = self.busy;
+        let mut starter: Option<String> = None;
+
+        // Dock the composer to the bottom so it can never be clipped by
+        // the transcript, and let the transcript take the rest.
+        egui::TopBottomPanel::bottom("agent-dock")
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 6,
+                bottom: 2,
+            }))
+            .show_inside(ui, |ui| {
+                let mut remove_queue = None;
+                for (index, queued) in self.queued.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        icons::icon(ui, icons::Icon::List, 13.0, theme::MUTED);
+                        ui.label(egui::RichText::new(queued).color(theme::MUTED).size(11.5));
+                        if icons::icon_button(ui, icons::Icon::Close, 18.0, theme::MUTED).clicked()
+                        {
+                            remove_queue = Some(index);
+                        }
+                    });
+                }
+                if let Some(index) = remove_queue {
+                    self.queued.remove(index);
+                }
+                self.composer(ui, true);
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show_inside(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        if history.is_empty() && !busy {
+                            starter = render_empty_state(ui);
+                        }
+                        render_chat(ui, &history);
+                        if busy || !streaming.is_empty() {
+                            render_live(ui, &reasoning, &streaming, &activity, elapsed);
+                        }
+                    });
+            });
+
+        self.activity = activity;
+        self.streaming = streaming;
+        self.reasoning = reasoning;
+        if let Some(chosen) = starter {
+            self.input = chosen;
+        }
+    }
+
+    /// A conversation with no file open: centred column, Claude-style.
+    fn chat_main(&mut self, ui: &mut egui::Ui) {
+        let width = ui.available_width().min(880.0);
+        let side = ((ui.available_width() - width) * 0.5).max(0.0);
+        let height = (ui.available_height() - 2.0).max(120.0);
+        ui.horizontal(|ui| {
+            ui.add_space(side);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.add_space(10.0);
+                    self.agent_body(ui);
+                },
+            );
+        });
+    }
+
+    fn scope_label(&self) -> String {
+        match self.active_file.and_then(|index| self.files.get(index)) {
+            Some(file) => {
+                let name = file
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.path.display().to_string());
+                format!("{name} + workspace")
+            }
+            None => "workspace".to_string(),
+        }
+    }
+
+    /// Compact scope for the docked composer: just the file name.
+    fn scope_short(&self) -> String {
+        match self.active_file.and_then(|index| self.files.get(index)) {
+            Some(file) => file
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| file.path.display().to_string()),
+            None => "workspace".to_string(),
+        }
+    }
+
+    /// The composer used both in the docked panel and on the home screen.
+    fn composer(&mut self, ui: &mut egui::Ui, compact: bool) {
+        egui::Frame::NONE
+            .fill(theme::PANEL_ALT)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(egui::CornerRadius::same(14))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.input)
+                        .frame(false)
+                        .hint_text("How can I help today?")
+                        .desired_rows(if compact { 2 } else { 3 })
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
+                        .on_hover_text("Attach context")
+                        .clicked()
+                    {
+                        self.status = "attachments are not wired yet".into();
+                    }
+
+                    let mode = self.mode;
+                    icons::icon(ui, mode_icon(mode), 13.0, mode.color());
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(mode.label())
+                                    .size(11.0)
+                                    .color(mode.color()),
+                            )
+                            .fill(theme::PANEL)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(6)),
+                        )
+                        .on_hover_text(format!("{} · Shift+Tab cycles", mode.hint()))
+                        .clicked()
+                    {
+                        self.mode = mode.next();
+                    }
+
+                    let model = short_model(&self.model);
+                    let label = format!("{model} · {}", self.effort.label());
+                    icons::icon(ui, icons::Icon::Sliders, 14.0, theme::MUTED);
+                    ui.menu_button(label, |ui| {
+                        ui.label(egui::RichText::new("EFFORT").color(theme::MUTED).size(10.0));
+                        for option in [Effort::Low, Effort::Medium, Effort::High] {
+                            if ui
+                                .selectable_label(self.effort == option, option.label())
+                                .clicked()
+                            {
+                                self.effort = option;
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
+                        if self.models.is_empty() {
+                            if ui.button("Fetch models").clicked() {
+                                self.fetch_models();
+                                ui.close_menu();
+                            }
+                        } else {
+                            ui.label(egui::RichText::new("MODEL").color(theme::MUTED).size(10.0));
+                            for model in self.models.clone() {
+                                if ui
+                                    .selectable_label(self.model == model, model.clone())
+                                    .clicked()
+                                {
+                                    self.model = model;
+                                    ui.close_menu();
+                                }
+                            }
+                        }
+                    });
+
+                    theme::pill(
+                        ui,
+                        &if compact {
+                            self.scope_short()
+                        } else {
+                            self.scope_label()
+                        },
+                        theme::MUTED,
+                        theme::PANEL,
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.busy {
+                            if icons::icon_button(ui, icons::Icon::Stop, 30.0, theme::DANGER)
+                                .on_hover_text("Stop (Esc)")
+                                .clicked()
+                            {
+                                self.stop_agent();
+                            }
+                        } else {
+                            let enabled = !self.input.trim().is_empty();
+                            let (rect, response) = ui
+                                .allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+                            let bg = if enabled { theme::ACCENT } else { theme::PANEL };
+                            ui.painter().circle_filled(rect.center(), 15.0, bg);
+                            icons::paint(
+                                ui.painter(),
+                                rect.center(),
+                                30.0,
+                                if enabled { theme::BG } else { theme::MUTED },
+                                icons::Icon::ArrowUp,
+                            );
+                            if response.clicked() && enabled {
+                                self.send();
+                            }
+                        }
+                    });
+                });
+            });
+    }
+
+    /// Claude-style welcome shown when nothing is open and there is no history.
+    fn home_panel(&mut self, ui: &mut egui::Ui) {
+        let available = ui.available_size();
+        ui.allocate_ui_with_layout(
+            available,
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.add_space((available.y * 0.13).max(18.0));
+                icons::icon(ui, icons::Icon::Sparkle, 34.0, theme::ACCENT);
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("What are we building?")
+                        .font(theme::serif(30.0))
+                        .color(theme::TEXT),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Describe a task — Rush plans, edits, runs, and reports back.",
+                    )
+                    .color(theme::MUTED)
+                    .size(13.0),
+                );
+                ui.add_space(20.0);
+
+                let width = (available.x - 32.0).clamp(320.0, 720.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        self.composer(ui, false);
+                        ui.add_space(12.0);
+                        let mut chosen = None;
+                        ui.horizontal_wrapped(|ui| {
+                            for (icon, label) in starter_chips() {
+                                if chip_button(ui, icon, label).clicked() {
+                                    chosen = Some(label.to_string());
+                                }
+                            }
+                        });
+                        if let Some(chosen) = chosen {
+                            self.input = chosen;
+                        }
+                    },
+                );
+            },
+        );
+    }
+
+    /// Path of the active file, relative to the project root.
+    fn breadcrumb(&self, ui: &mut egui::Ui, index: usize) {
+        let path = &self.files[index].path;
+        let root = self.active_project_path();
+        let rel = path.strip_prefix(&root).unwrap_or(path);
+        let mut parts: Vec<String> = rel
+            .iter()
+            .map(|part| part.to_string_lossy().into_owned())
+            .collect();
+        if parts.len() > 5 {
+            let keep = parts.len() - 4;
+            parts.drain(..keep);
+            parts.insert(0, "…".to_string());
+        }
+
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::Folder, 12.0, theme::MUTED);
+            for (i, part) in parts.iter().enumerate() {
+                if i > 0 {
+                    ui.label(egui::RichText::new("/").color(theme::BORDER).size(10.5));
+                }
+                let last = i + 1 == parts.len();
+                ui.label(egui::RichText::new(part).size(10.5).color(if last {
+                    theme::TEXT
+                } else {
+                    theme::MUTED
+                }));
+            }
+        });
+    }
+
+    fn editor_panel(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if self.active_file.is_none() {
+                if self.chat.is_empty() && !self.busy {
+                    self.home_panel(ui);
+                } else {
+                    self.chat_main(ui);
+                }
+                return;
+            }
+
+            egui::Frame::NONE
+                .fill(theme::PANEL)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let mut activate = None;
+                        let mut close = None;
+
+                        for (index, file) in self.files.iter().enumerate() {
+                            let name = file
+                                .path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| file.path.display().to_string());
+                            let selected = self.active_file == Some(index);
+
+                            if tab_button(ui, &name, file.dirty, selected).clicked() {
+                                activate = Some(index);
+                            }
+                            if icons::icon_button(ui, icons::Icon::Close, 22.0, theme::MUTED)
+                                .clicked()
+                            {
+                                close = Some(index);
+                            }
+                        }
+
+                        if let Some(index) = activate {
+                            self.active_file = Some(index);
+                        }
+                        if let Some(index) = close {
+                            self.close_file(index);
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Save").clicked() {
+                                self.save_file();
+                            }
+                        });
+                    });
+
+                    if let Some(index) = self.active_file.filter(|i| *i < self.files.len()) {
+                        ui.add_space(2.0);
+                        self.breadcrumb(ui, index);
+                    }
+                });
+            ui.separator();
+
+            let Some(index) = self.active_file.filter(|index| *index < self.files.len()) else {
+                ui.add_space(28.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("No file open")
+                            .color(theme::MUTED)
+                            .size(14.0),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Pick a file from the project tree, or ask the agent to create one.",
+                        )
+                        .color(theme::MUTED)
+                        .size(12.0),
+                    );
+                });
+                return;
+            };
+
+            let language = Language::from_path(&self.files[index].path);
+            let mut changed = false;
+            let mut cursor = self.cursor;
+            {
+                let text = &mut self.files[index].text;
+                let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
+                    let mut job = highlight::highlight(string, language);
+                    job.wrap.max_width = wrap_width;
+                    ui.fonts(|fonts| fonts.layout_job(job))
+                };
+
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let output = egui::TextEdit::multiline(text)
+                            .font(egui::TextStyle::Monospace)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(30)
+                            .layouter(&mut layouter)
+                            .show(ui);
+                        changed = output.response.changed();
+                        if let Some(range) = output.cursor_range {
+                            let prefix: String = text.chars().take(range.primary.ccursor.index).collect();
+                            let line = prefix.matches('\n').count() + 1;
+                            let column = prefix
+                                .rsplit('\n')
+                                .next()
+                                .map(|line| line.chars().count())
+                                .unwrap_or(0)
+                                + 1;
+                            cursor = (line, column);
+                        }
+                    });
+            }
+            self.cursor = cursor;
+            if changed {
+                self.files[index].dirty = true;
+            }
+        });
+    }
+
+    fn status_bar(&mut self, ctx: &egui::Context) {
+        let (language, chars) = match self.active_file.and_then(|i| self.files.get(i)) {
+            Some(file) => (
+                format!("{:?}", Language::from_path(&file.path)).to_lowercase(),
+                file.text.chars().count(),
+            ),
+            None => ("—".to_string(), 0),
+        };
+        let tokens = estimate_tokens(&self.chat, &self.input);
+        let mode = self.mode;
+        let model = self.model.clone();
+        let cursor = self.cursor;
+
+        let frame = egui::Frame::NONE
+            .fill(theme::PANEL)
+            .inner_margin(egui::Margin::symmetric(12, 0))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER));
+
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(26.0)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .color(theme::MUTED)
+                            .size(11.0),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        theme::pill(ui, mode.label(), mode.color(), theme::PANEL_ALT);
+                        if !model.is_empty() {
+                            ui.label(egui::RichText::new(&model).color(theme::MUTED).size(11.0));
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("~{tokens} tok"))
+                                .color(theme::MUTED)
+                                .size(11.0),
+                        );
+                        theme::pill(ui, &language, theme::MUTED, theme::PANEL_ALT);
+                        if self.active_file.is_some() {
+                            ui.label(
+                                egui::RichText::new(format!("Ln {}, Col {}", cursor.0, cursor.1))
+                                    .color(theme::MUTED)
+                                    .size(11.0),
+                            );
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{chars} chars"))
+                                .color(theme::MUTED)
+                                .size(11.0),
+                        );
+                    });
+                });
+            });
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_settings;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(460.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("Providers & accounts")
+                        .strong()
+                        .size(15.0),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Accounts rotate automatically. Store keys in env vars so they never \
+                         touch config.json.",
+                    )
+                    .color(theme::MUTED)
+                    .size(11.5),
+                );
+                ui.add_space(6.0);
+
+                let providers = self.core.config().providers.clone();
+                let mut selected = self.settings_provider.clone();
+                egui::ComboBox::from_id_salt("settings-provider")
+                    .width(180.0)
+                    .selected_text(if selected.is_empty() {
+                        "choose".to_string()
+                    } else {
+                        selected.clone()
+                    })
+                    .show_ui(ui, |ui| {
+                        for provider in &providers {
+                            ui.selectable_value(
+                                &mut selected,
+                                provider.id.clone(),
+                                format!("{} ({:?})", provider.id, provider.kind),
+                            );
+                        }
+                    });
+                if selected != self.settings_provider {
+                    self.settings_provider = selected;
+                    self.load_provider_edit();
+                }
+
+                let mut remove_account: Option<usize> = None;
+                ui.add_space(6.0);
+                if let Some(provider) = providers.iter().find(|p| p.id == self.settings_provider) {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "rotation: {:?} · base: {}",
+                            provider.rotation,
+                            provider.base_url.as_deref().unwrap_or("default")
+                        ))
+                        .color(theme::MUTED)
+                        .size(11.5),
+                    );
+                    ui.separator();
+                    if provider.accounts.is_empty() {
+                        ui.label(
+                            egui::RichText::new("no accounts yet")
+                                .color(theme::WARN)
+                                .size(12.0),
+                        );
+                    }
+                    for (index, account) in provider.accounts.iter().enumerate() {
+                        let key_state = if account.resolve_api_key().is_some() {
+                            "key ok"
+                        } else {
+                            "missing key"
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "• {} — {} ({})",
+                                    account.label,
+                                    account.api_key_env.as_deref().unwrap_or("inline"),
+                                    key_state
+                                ))
+                                .size(12.0),
+                            );
+                            if ui.small_button("×").clicked() {
+                                remove_account = Some(index);
+                            }
+                        });
+                    }
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Test connection").clicked() {
+                            self.start_probe();
+                        }
+                        if let Some((probe_provider, result)) = &self.probe_status {
+                            if probe_provider == &self.settings_provider {
+                                ui.label(
+                                    egui::RichText::new(result).color(theme::MUTED).size(11.5),
+                                );
+                            }
+                        }
+                    });
+                }
+
+                ui.add_space(4.0);
+                egui::Grid::new("provider-edit")
+                    .num_columns(2)
+                    .spacing([8.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.label("base URL");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.edit_base_url)
+                                .desired_width(280.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("default model");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.edit_default_model)
+                                .desired_width(280.0),
+                        );
+                        ui.end_row();
+
+                        ui.label("rotation");
+                        egui::ComboBox::from_id_salt("rotation")
+                            .width(170.0)
+                            .selected_text(format!("{:?}", self.edit_rotation))
+                            .show_ui(ui, |ui| {
+                                for strategy in [
+                                    RotationStrategy::Sticky,
+                                    RotationStrategy::RoundRobin,
+                                    RotationStrategy::LeastRecentlyUsed,
+                                    RotationStrategy::Weighted,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.edit_rotation,
+                                        strategy,
+                                        format!("{strategy:?}"),
+                                    );
+                                }
+                            });
+                        ui.end_row();
+                    });
+                if ui.button("Apply provider changes").clicked() {
+                    self.apply_provider_edit();
+                }
+                if let Some(index) = remove_account {
+                    self.core.remove_account(&self.settings_provider, index);
+                    let _ = self.core.save();
+                    self.status = "account removed".into();
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label(egui::RichText::new("Add account").strong().size(13.0));
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_account_label)
+                            .hint_text("label")
+                            .desired_width(130.0),
+                    );
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_account_env)
+                            .hint_text("API_KEY_ENV")
+                            .desired_width(170.0),
+                    );
+                    if ui.button("Add").clicked() {
+                        self.add_account();
+                    }
+                });
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label(egui::RichText::new("MCP servers").strong().size(13.0));
+                let servers = self.core.mcp_servers().to_vec();
+                let mut remove_mcp = None;
+                for (index, server) in servers.iter().enumerate() {
+                    let label = match server.transport {
+                        McpTransportKind::Http => format!(
+                            "{} (http) {}",
+                            server.name,
+                            server.url.as_deref().unwrap_or("")
+                        ),
+                        McpTransportKind::Stdio => format!(
+                            "{} (stdio) {}",
+                            server.name,
+                            server.command.as_deref().unwrap_or("")
+                        ),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(label).size(12.0));
+                        if ui.small_button("×").clicked() {
+                            remove_mcp = Some(index);
+                        }
+                    });
+                }
+                if let Some(index) = remove_mcp {
+                    self.core.remove_mcp_server(index);
+                    self.reconnect_mcp();
+                }
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_mcp_name)
+                            .hint_text("name")
+                            .desired_width(90.0),
+                    );
+                    ui.checkbox(&mut self.new_mcp_http, "http");
+                    if self.new_mcp_http {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.new_mcp_url)
+                                .hint_text("https://host/mcp")
+                                .desired_width(170.0),
+                        );
+                    } else {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.new_mcp_command)
+                                .hint_text("command")
+                                .desired_width(90.0),
+                        );
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.new_mcp_args)
+                                .hint_text("args")
+                                .desired_width(120.0),
+                        );
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Add server").clicked() {
+                        self.add_mcp_server_from_fields();
+                        self.reconnect_mcp();
+                    }
+                    if ui.button("Reconnect MCP").clicked() {
+                        self.reconnect_mcp();
+                    }
+                    ui.label(
+                        egui::RichText::new(format!("{} tools", self.core.tool_count()))
+                            .color(theme::MUTED)
+                            .size(11.5),
+                    );
+                });
+            });
+        self.show_settings = open;
+    }
+}
+
+impl eframe::App for RushApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_agent();
+        self.poll_mcp();
+        self.poll_approval();
+        self.poll_probe();
+        self.poll_models();
+
+        if ctx.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.ctrl) {
+            self.save_file();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::W) && i.modifiers.ctrl) {
+            if let Some(index) = self.active_file {
+                self.close_file(index);
+            }
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl) {
+            self.send();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::P) && i.modifiers.ctrl) {
+            self.palette_open = !self.palette_open;
+            self.palette_query.clear();
+            self.palette_index = 0;
+        }
+        // Shift+Tab cycles autonomy mode (as in Claude Code / Cursor).
+        if ctx.input(|i| i.key_pressed(egui::Key::Tab) && i.modifiers.shift) {
+            self.mode = self.mode.next();
+        }
+        // Esc interrupts a running turn.
+        if self.busy && !self.palette_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.stop_agent();
+        }
+
+        self.top_bar(ctx);
+        self.status_bar(ctx);
+        self.left_panel(ctx);
+        self.chat_panel(ctx);
+        self.editor_panel(ctx);
+        self.settings_window(ctx);
+        self.approval_window(ctx);
+        self.git_window(ctx);
+        self.palette(ctx);
+    }
+}
+
+fn dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+/// Render the full conversation: user/assistant cards plus one collapsible
+/// tool-call card per tool invocation, paired with its result.
+fn render_chat(ui: &mut egui::Ui, messages: &[Message]) {
+    let mut results: HashMap<String, (String, bool)> = HashMap::new();
+    for message in messages {
+        for block in &message.content {
+            if let ContentBlock::ToolResult {
+                id,
+                content,
+                is_error,
+            } = block
+            {
+                results.insert(id.0.clone(), (content.clone(), *is_error));
+            }
+        }
+    }
+
+    for message in messages {
+        match message.role {
+            Role::User => render_user_card(ui, &message.text_content()),
+            Role::Assistant => {
+                let text = message.text_content();
+                if !text.trim().is_empty() {
+                    theme::card(theme::PANEL).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            dot(ui, theme::ACCENT);
+                            ui.label(
+                                egui::RichText::new("Assistant")
+                                    .strong()
+                                    .color(theme::ACCENT)
+                                    .size(11.5),
+                            );
+                        });
+                        ui.add_space(2.0);
+                        markdown::render(ui, &text);
+                    });
+                    ui.add_space(5.0);
+                }
+
+                for block in &message.content {
+                    if let ContentBlock::ToolUse { id, name, input } = block {
+                        let result = results
+                            .get(&id.0)
+                            .map(|(content, is_error)| (content.as_str(), *is_error));
+                        render_tool_card(ui, name, input, result);
+                    }
+                }
+            }
+            Role::Tool | Role::System => {}
+        }
+    }
+
+    // Diff-first summary: lead with the footprint of the work.
+    let mut changed: Vec<String> = Vec::new();
+    for message in messages {
+        for block in &message.content {
+            if let ContentBlock::ToolUse { name, input, .. } = block {
+                if matches!(name.as_str(), "write_file" | "replace_in_file") {
+                    if let Some(path) = input.get("path").and_then(|v| v.as_str()) {
+                        changed.push(path.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if !changed.is_empty() {
+        changed.sort();
+        changed.dedup();
+
+        theme::card(theme::PANEL_ALT).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(format!("Changed {} file(s)", changed.len()))
+                    .strong()
+                    .size(12.0)
+                    .color(theme::SYN_STRING),
+            );
+            for path in &changed {
+                ui.label(
+                    egui::RichText::new(format!("M  {path}"))
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::MUTED),
+                );
+            }
+            ui.label(
+                egui::RichText::new("Review the diff in the Git panel.")
+                    .color(theme::MUTED)
+                    .size(10.5),
+            );
+        });
+        ui.add_space(5.0);
+    }
+}
+
+fn render_user_card(ui: &mut egui::Ui, text: &str) {
+    theme::card(theme::PANEL_ALT).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            dot(ui, theme::INFO);
+            ui.label(
+                egui::RichText::new("You")
+                    .strong()
+                    .color(theme::INFO)
+                    .size(11.5),
+            );
+        });
+        ui.add_space(2.0);
+        ui.label(egui::RichText::new(text).size(13.0).color(theme::TEXT));
+    });
+    ui.add_space(5.0);
+}
+
+fn render_tool_card(
+    ui: &mut egui::Ui,
+    name: &str,
+    input: &serde_json::Value,
+    result: Option<(&str, bool)>,
+) {
+    let (verb, target) = describe_tool(name, input);
+    let (status, color) = match result {
+        Some((_, true)) => (icons::Icon::Close, theme::DANGER),
+        Some((_, false)) => (icons::Icon::Check, theme::SYN_STRING),
+        None => (icons::Icon::Dot, theme::WARN),
+    };
+
+    let id = egui::Id::new(("tool-card", name, input.to_string()));
+    ui.horizontal(|ui| {
+        icons::icon(ui, status, 12.0, color);
+        egui::CollapsingHeader::new(
+            egui::RichText::new(format!("{verb}  {target}"))
+                .size(12.0)
+                .color(theme::TEXT),
+        )
+        .id_salt(id)
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new("input").color(theme::MUTED).size(10.0));
+            ui.label(
+                egui::RichText::new(truncate(&input.to_string(), 800))
+                    .monospace()
+                    .size(11.0)
+                    .color(theme::MUTED),
+            );
+            if let Some((output, is_error)) = result {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new("output").color(theme::MUTED).size(10.0));
+                let color = if is_error { theme::DANGER } else { theme::TEXT };
+                ui.label(
+                    egui::RichText::new(truncate(output, 1500))
+                        .monospace()
+                        .size(11.0)
+                        .color(color),
+                );
+            }
+        });
+    });
+}
+
+fn render_live(
+    ui: &mut egui::Ui,
+    reasoning: &str,
+    streaming: &str,
+    activity: &[Activity],
+    elapsed: u64,
+) {
+    theme::card(theme::PANEL).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            dot(ui, theme::ACCENT);
+            ui.label(
+                egui::RichText::new("Assistant")
+                    .strong()
+                    .color(theme::ACCENT)
+                    .size(11.5),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{elapsed}s · esc to interrupt"))
+                        .color(theme::MUTED)
+                        .size(10.5),
+                );
+            });
+        });
+
+        if !reasoning.trim().is_empty() {
+            egui::CollapsingHeader::new(
+                egui::RichText::new(format!("Thought for {elapsed}s"))
+                    .color(theme::MUTED)
+                    .size(11.0),
+            )
+            .id_salt("live-reasoning")
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(truncate(reasoning, 2000))
+                        .italics()
+                        .size(11.5)
+                        .color(theme::MUTED),
+                );
+            });
+        }
+
+        for row in activity {
+            let (status, color) = match row.done {
+                Some(true) => (icons::Icon::Check, theme::SYN_STRING),
+                Some(false) => (icons::Icon::Close, theme::DANGER),
+                None => (icons::Icon::Dot, theme::WARN),
+            };
+            ui.horizontal(|ui| {
+                icons::icon(ui, status, 12.0, color);
+                ui.label(
+                    egui::RichText::new(format!("{}  {}", row.verb, row.target))
+                        .size(11.5)
+                        .color(theme::TEXT),
+                );
+            });
+        }
+
+        ui.add_space(2.0);
+        if streaming.trim().is_empty() {
+            ui.label(
+                egui::RichText::new("thinking…")
+                    .color(theme::MUTED)
+                    .italics()
+                    .size(12.5),
+            );
+        } else {
+            ui.label(egui::RichText::new(streaming).monospace().size(12.5));
+        }
+    });
+    ui.add_space(5.0);
+}
+
+/// Empty chat state with prompt starters (the "hardest screen in AI products").
+fn render_empty_state(ui: &mut egui::Ui) -> Option<String> {
+    let mut chosen = None;
+
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.label(
+            egui::RichText::new("What should the agent do?")
+                .strong()
+                .size(15.0),
+        );
+        ui.label(
+            egui::RichText::new("Delegate a task; it plans, edits, and reports back.")
+                .color(theme::MUTED)
+                .size(12.0),
+        );
+    });
+    ui.add_space(10.0);
+
+    let starters = [
+        "Explain how this codebase is structured",
+        "Fix the failing tests",
+        "Review my uncommitted changes",
+        "Add tests for the active file",
+        "Find and remove dead code",
+    ];
+    for starter in starters {
+        if ui
+            .add_sized(
+                [ui.available_width(), 26.0],
+                egui::Button::new(egui::RichText::new(starter).size(12.5)),
+            )
+            .clicked()
+        {
+            chosen = Some(starter.to_string());
+        }
+    }
+
+    chosen
+}
+
+/// Classify a tool call for the approval dialog (tiered permission gates).
+fn approval_tier(tool: &str) -> (&'static str, egui::Color32) {
+    let destructive = ["delete", "remove", "shell", "exec", "command"]
+        .iter()
+        .any(|needle| tool.contains(needle));
+    if destructive {
+        ("Destructive", theme::DANGER)
+    } else {
+        ("Write", theme::INFO)
+    }
+}
+
+/// Turn a tool name + input into a human sentence fragment ("Read src/main.rs").
+fn describe_tool(name: &str, input: &serde_json::Value) -> (String, String) {
+    let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
+    match name {
+        "read_file" => ("Read".into(), path.into()),
+        "write_file" => ("Wrote".into(), path.into()),
+        "list_dir" => (
+            "Listed".into(),
+            if path.is_empty() {
+                ".".into()
+            } else {
+                path.into()
+            },
+        ),
+        "replace_in_file" => ("Edited".into(), path.into()),
+        _ => match name.split_once("__") {
+            Some((server, tool)) => (server.to_string(), tool.to_string()),
+            None => (name.to_string(), path.to_string()),
+        },
+    }
+}
+
+/// Short display name for a model id (`anthropic/claude-sonnet-4.5` → `claude-sonnet-4.5`).
+fn short_model(model: &str) -> String {
+    if model.is_empty() {
+        return "model".to_string();
+    }
+    model.rsplit('/').next().unwrap_or(model).to_string()
+}
+
+/// Icon shown next to the autonomy mode.
+fn mode_icon(mode: AgentMode) -> icons::Icon {
+    match mode {
+        AgentMode::Plan => icons::Icon::List,
+        AgentMode::Ask => icons::Icon::Sparkle,
+        AgentMode::Auto => icons::Icon::Play,
+    }
+}
+
+/// Prompt starters shown under the welcome composer.
+fn starter_chips() -> [(icons::Icon, &'static str); 4] {
+    [
+        (icons::Icon::List, "Review changes"),
+        (icons::Icon::File, "Explain file"),
+        (icons::Icon::Terminal, "Fix the build"),
+        (icons::Icon::Check, "Add tests"),
+    ]
+}
+
+/// A rounded pill button with a leading icon.
+fn chip_button(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> egui::Response {
+    let inner = egui::Frame::NONE
+        .fill(theme::PANEL_ALT)
+        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(16))
+        .inner_margin(egui::Margin::symmetric(12, 6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                icons::icon(ui, icon, 14.0, theme::ACCENT);
+                ui.label(egui::RichText::new(label).size(12.5).color(theme::TEXT));
+            });
+        });
+
+    let id = ui.id().with(("chip", label));
+    ui.interact(inner.response.rect, id, egui::Sense::click())
+}
+
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
+/// Rough context size for the status bar (chars / 4).
+fn estimate_tokens(messages: &[Message], input: &str) -> usize {
+    let mut chars = input.chars().count();
+    for message in messages {
+        for block in &message.content {
+            match block {
+                ContentBlock::Text { text } => chars += text.chars().count(),
+                ContentBlock::ToolUse { input, .. } => chars += input.to_string().chars().count(),
+                ContentBlock::ToolResult { content, .. } => chars += content.chars().count(),
+            }
+        }
+    }
+    chars / 4
+}
+
+/// A representative transcript for visual review (`RUSH_DEMO=1`).
+fn demo_transcript() -> Vec<Message> {
+    use ide_core::ToolCallId;
+
+    let call = |name: &str, path: &str| ContentBlock::ToolUse {
+        id: ToolCallId(format!("call_{name}")),
+        name: name.to_string(),
+        input: serde_json::json!({ "path": path }),
+    };
+    let result = |name: &str, body: &str| Message {
+        role: Role::Tool,
+        content: vec![ContentBlock::ToolResult {
+            id: ToolCallId(format!("call_{name}")),
+            content: body.to_string(),
+            is_error: false,
+        }],
+    };
+
+    vec![
+        Message::user("Give the header a brand mark, restyle the tabs, and show tool calls as cards."),
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Text {
+                    text: "## Plan\n\n- add a brand mark and mode chip\n- restyle tabs as raised pills\n- render tool calls as collapsible cards\n\n```rust\nlet fill = theme::ELEVATED;\n```".into(),
+                },
+                call("read_file", "crates/ide-gui/src/theme.rs"),
+            ],
+        },
+        result("read_file", "pub const ACCENT: Color32 = Color32::from_rgb(94, 234, 212);"),
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentBlock::Text {
+                    text: "Applied the palette and radii.".into(),
+                },
+                call("replace_in_file", "crates/ide-gui/src/theme.rs"),
+            ],
+        },
+        result("replace_in_file", "replaced 3 occurrence(s) in crates/ide-gui/src/theme.rs"),
+        Message::text(
+            Role::Assistant,
+            "Done. Restyled the theme, tabs, status bar, and the agent panel; approval and mode controls are wired.",
+        ),
+    ]
+}
+
+/// A single editor tab: raised background and accent underline when active.
+fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egui::Response {
+    let title = if dirty {
+        format!("{name} ●")
+    } else {
+        name.to_string()
+    };
+    let text = egui::RichText::new(title).size(12.5).color(if selected {
+        theme::TEXT
+    } else {
+        theme::MUTED
+    });
+    let fill = if selected {
+        theme::ELEVATED
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let stroke = if selected {
+        egui::Stroke::new(1.0, theme::BORDER)
+    } else {
+        egui::Stroke::NONE
+    };
+
+    let response = ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(egui::CornerRadius::same(7))
+            .min_size(egui::vec2(0.0, 26.0)),
+    );
+
+    if selected {
+        let rect = response.rect;
+        ui.painter().rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 7.0, rect.bottom() - 2.0),
+                egui::pos2(rect.right() - 7.0, rect.bottom()),
+            ),
+            egui::CornerRadius::same(1),
+            theme::ACCENT,
+        );
+    }
+
+    response
+}
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".idea",
+    ".vscode",
+    "__pycache__",
+    ".venv",
+    "venv",
+];
+
+fn list_files(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    walk(root, root, 0, &mut out);
+    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out.truncate(500);
+    out
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+    if depth > 6 || out.len() >= 800 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+
+        if file_type.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if IGNORED_DIRS.iter().any(|ignored| name == *ignored) {
+                continue;
+            }
+            walk(root, &path, depth + 1, out);
+        } else if file_type.is_file() {
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            let display = relative.to_string_lossy().replace('\\', "/");
+            out.push((display, path));
+        }
+
+        if out.len() >= 800 {
+            return;
+        }
+    }
+}
+
+fn nonempty(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Spawn a background thread that connects all configured MCP servers and
+/// reports the resulting tool adapters back to the UI.
+fn spawn_mcp_connect(configs: Vec<McpServerConfig>) -> Receiver<McpResult> {
+    let (tx, rx) = std::sync::mpsc::channel::<McpResult>();
+    std::thread::spawn(move || {
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map(|runtime| runtime.block_on(ide_agent::connect_servers(&configs)))
+            .map_err(|err| err.to_string());
+
+        let message = match result {
+            Ok((adapters, errors)) => McpResult { adapters, errors },
+            Err(err) => McpResult {
+                adapters: Vec::new(),
+                errors: vec![("<runtime>".to_string(), err)],
+            },
+        };
+        let _ = tx.send(message);
+    });
+    rx
+}

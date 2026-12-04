@@ -1,0 +1,90 @@
+$ErrorActionPreference = 'Stop'
+
+$repo = Split-Path -Parent $PSScriptRoot
+$file = Join-Path $repo 'crates\ide-gui\src\app.rs'
+# Prefer the shipped (console-free) binary when it exists.
+$release = Join-Path $repo 'target\release\rush.exe'
+$exe = if (Test-Path $release) { $release } else { Join-Path $repo 'target\debug\rush.exe' }
+
+$dir = Join-Path $env:TEMP 'rush-look'
+Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory $dir | Out-Null
+$env:RUSH_CONFIG_DIR = $dir
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WinCap {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+
+function Capture-Rush {
+    param([string[]]$Arguments, [string]$Out)
+
+    if ($Arguments -and $Arguments.Count -gt 0) {
+        $p = Start-Process $exe -ArgumentList $Arguments -PassThru
+    }
+    else {
+        $p = Start-Process $exe -PassThru
+    }
+    Start-Sleep -Seconds 6
+
+    $hwnd = [IntPtr]::Zero
+    for ($i = 0; $i -lt 20; $i++) {
+        $p.Refresh()
+        if ($p.MainWindowHandle -ne [IntPtr]::Zero) { $hwnd = $p.MainWindowHandle; break }
+        Start-Sleep -Milliseconds 300
+    }
+    [WinCap]::ShowWindow($hwnd, 5) | Out-Null
+    # Force the window above everything else: the foreground lock often rejects
+    # SetForegroundWindow from a script.
+    [WinCap]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x0003) | Out-Null
+    [WinCap]::SetForegroundWindow($hwnd) | Out-Null
+    Start-Sleep -Milliseconds 900
+
+    $window = New-Object WinCap+RECT
+    [WinCap]::GetWindowRect($hwnd, [ref]$window) | Out-Null
+    $width = $window.Right - $window.Left
+    $height = $window.Bottom - $window.Top
+
+    # PrintWindow asks the window to paint itself, so the capture is exact and
+    # independent of z-order, shadow, or the invisible resize border.
+    $bmp = New-Object System.Drawing.Bitmap $width, $height
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $g.GetHdc()
+    [WinCap]::PrintWindow($hwnd, $hdc, 2) | Out-Null
+    $g.ReleaseHdc($hdc)
+    $g.Dispose()
+    $bmp.Save((Join-Path $repo $Out), [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Dispose()
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+}
+
+# First launch creates the project entry so the second run reopens it.
+$p = Start-Process $exe -ArgumentList $repo -PassThru
+Start-Sleep -Seconds 5
+Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+
+# Home screen (no file open, no history).
+Capture-Rush -Arguments @() -Out 'shot-home.png'
+
+# Wide conversation (no file open, seeded transcript).
+$env:RUSH_DEMO = '1'
+Capture-Rush -Arguments @() -Out 'shot-wide.png'
+
+# Chat surface docked next to an open file.
+Capture-Rush -Arguments @($file) -Out 'shot.png'
+Remove-Item Env:RUSH_DEMO
+
+Remove-Item Env:RUSH_CONFIG_DIR
+Write-Host "captured shot-home.png, shot-wide.png and shot.png"

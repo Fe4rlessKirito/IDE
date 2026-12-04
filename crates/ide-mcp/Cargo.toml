@@ -1,0 +1,20 @@
+[package]
+name = "ide-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ide-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+futures.workspace = true
+eventsource-stream.workspace = true
+
+[[bin]]
+name = "mcp-test-server"
+path = "src/bin/mcp_test_server.rs"

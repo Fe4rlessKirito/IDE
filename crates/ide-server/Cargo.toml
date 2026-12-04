@@ -1,0 +1,16 @@
+[package]
+name = "ide-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rushd"
+path = "src/main.rs"
+
+[dependencies]
+ide-app.workspace = true
+ide-core.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

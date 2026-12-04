@@ -1,0 +1,9 @@
+[package]
+name = "ide-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ropey.workspace = true
+thiserror.workspace = true

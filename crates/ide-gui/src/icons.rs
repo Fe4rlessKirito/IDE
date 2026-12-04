@@ -1,0 +1,184 @@
+//! Custom vector icons drawn with the painter.
+//!
+//! No icon font and no Unicode glyphs: every icon is a handful of lines and
+//! shapes scaled to the request size, so it always renders crisply and never
+//! falls back to a box.
+
+use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Icon {
+    Sparkle,
+    Plus,
+    ArrowUp,
+    Stop,
+    Close,
+    Refresh,
+    Folder,
+    File,
+    Check,
+    List,
+    Sliders,
+    Play,
+    Terminal,
+    Branch,
+    Dot,
+}
+
+/// Paint an icon centred at `center`, sized to a `size` x `size` box.
+pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: Icon) {
+    let h = size / 2.0;
+    let width = (size * 0.1).clamp(1.2, 2.4);
+    let stroke = Stroke::new(width, color);
+    let at = |x: f32, y: f32| Pos2::new(center.x + x * h, center.y + y * h);
+    let line = |a: Pos2, b: Pos2| {
+        painter.line_segment([a, b], stroke);
+    };
+    let poly = |points: &[Pos2]| {
+        for pair in points.windows(2) {
+            painter.line_segment([pair[0], pair[1]], stroke);
+        }
+    };
+
+    match icon {
+        Icon::Sparkle => {
+            // Eight tapered rays, Claude-style starburst.
+            for step in 0..8 {
+                let angle = (step as f32) * std::f32::consts::TAU / 8.0;
+                let (sin, cos) = angle.sin_cos();
+                line(at(cos * 0.18, sin * 0.18), at(cos * 0.92, sin * 0.92));
+            }
+        }
+        Icon::Plus => {
+            line(at(-0.45, 0.0), at(0.45, 0.0));
+            line(at(0.0, -0.45), at(0.0, 0.45));
+        }
+        Icon::ArrowUp => {
+            line(at(0.0, 0.46), at(0.0, -0.34));
+            poly(&[at(-0.38, 0.02), at(0.0, -0.42), at(0.38, 0.02)]);
+        }
+        Icon::Stop => {
+            painter.rect_filled(
+                Rect::from_center_size(center, Vec2::splat(size * 0.5)),
+                CornerRadius::same(2),
+                color,
+            );
+        }
+        Icon::Close => {
+            line(at(-0.36, -0.36), at(0.36, 0.36));
+            line(at(0.36, -0.36), at(-0.36, 0.36));
+        }
+        Icon::Refresh => {
+            // Three-quarter arc plus an arrow head.
+            let mut previous = None;
+            for step in 0..=12 {
+                let t = step as f32 / 12.0;
+                let angle = -1.2 + t * std::f32::consts::TAU * 0.8;
+                let (sin, cos) = angle.sin_cos();
+                let point = at(cos * 0.42, sin * 0.42);
+                if let Some(prev) = previous {
+                    painter.line_segment([prev, point], stroke);
+                }
+                previous = Some(point);
+            }
+            poly(&[at(0.02, -0.62), at(0.34, -0.4), at(0.02, -0.18)]);
+        }
+        Icon::Folder => poly(&[
+            at(-0.5, 0.34),
+            at(-0.5, -0.2),
+            at(-0.18, -0.2),
+            at(-0.02, -0.38),
+            at(0.5, -0.38),
+            at(0.5, 0.34),
+            at(-0.5, 0.34),
+        ]),
+        Icon::File => {
+            poly(&[
+                at(-0.36, -0.5),
+                at(0.12, -0.5),
+                at(0.42, -0.2),
+                at(0.42, 0.5),
+                at(-0.36, 0.5),
+                at(-0.36, -0.5),
+            ]);
+            poly(&[at(0.12, -0.5), at(0.12, -0.2), at(0.42, -0.2)]);
+        }
+        Icon::Check => poly(&[at(-0.42, 0.02), at(-0.12, 0.32), at(0.46, -0.34)]),
+        Icon::List => {
+            for y in [-0.34, 0.0, 0.34] {
+                line(at(-0.34, y), at(0.46, y));
+                painter.circle_filled(at(-0.44, y), width * 0.9, color);
+            }
+        }
+        Icon::Sliders => {
+            line(at(-0.5, -0.24), at(0.5, -0.24));
+            line(at(-0.5, 0.24), at(0.5, 0.24));
+            painter.circle_filled(at(-0.08, -0.24), width * 1.7, color);
+            painter.circle_filled(at(0.16, 0.24), width * 1.7, color);
+        }
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(
+                vec![at(-0.28, -0.5), at(0.5, 0.0), at(-0.28, 0.5)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Terminal => {
+            painter.rect_stroke(
+                Rect::from_min_max(at(-0.5, -0.4), at(0.5, 0.4)),
+                CornerRadius::same(3),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            poly(&[at(-0.26, -0.16), at(-0.06, 0.02), at(-0.26, 0.2)]);
+            line(at(0.06, 0.2), at(0.28, 0.2));
+        }
+        Icon::Branch => {
+            painter.circle_stroke(at(-0.34, 0.42), h * 0.16, stroke);
+            painter.circle_stroke(at(0.34, -0.42), h * 0.16, stroke);
+            painter.circle_stroke(at(-0.34, -0.42), h * 0.16, stroke);
+            line(at(-0.34, 0.26), at(-0.34, -0.26));
+            poly(&[at(-0.3, -0.16), at(0.34, -0.26)]);
+        }
+        Icon::Dot => {
+            painter.circle_filled(center, size * 0.22, color);
+        }
+    }
+}
+
+/// Allocate a square and paint an icon into it.
+pub fn icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    paint(ui.painter(), rect.center(), size, color, icon);
+}
+
+/// A clickable icon with a hover background.
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let color = if response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        color
+    };
+    if response.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(5),
+            ui.visuals().widgets.hovered.bg_fill,
+        );
+    }
+    paint(ui.painter(), rect.center(), size * 0.62, color, icon);
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Icon;
+
+    #[test]
+    fn icon_enum_is_copy() {
+        let a = Icon::Sparkle;
+        let b = a;
+        assert_eq!(a, b);
+    }
+}

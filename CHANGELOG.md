@@ -1,0 +1,61 @@
+# Changelog
+
+## 0.1.0
+
+First usable release. A native Rust desktop IDE centered on a headless core.
+
+### Added
+
+- **Providers** — OpenAI-compatible and Anthropic clients with streaming tool
+  calls; per-provider account pools with `sticky`, `round_robin`,
+  `least_recently_used` and `weighted` rotation, cooldowns, and automatic
+  failover on 429/5xx/timeout including mid-stream.
+- **Agent** — think → tool → observe loop with `read_file`, `write_file`,
+  `list_dir`, `replace_in_file`; path confinement; interactive approval gate.
+- **MCP** — JSON-RPC clients over stdio and Streamable HTTP; tools namespaced as
+  `server__tool` and merged into the agent's tool set.
+- **Skills** — `SKILL.md` discovery with YAML frontmatter; catalog injected into
+  the agent's system prompt.
+- **Editor** — multi-file tabs, dirty markers, syntax highlighting (Rust, JSON,
+  TOML, Markdown), rope buffer core with inverse-edit undo/redo.
+- **Git** — branch, changed files, per-file diff, stage/unstage, commit.
+- **Sessions** — per-project persistence, resumed on launch; recent project is
+  reopened automatically.
+- **Settings** — edit provider base URL / default model / rotation, test a
+  provider's connectivity, add/remove accounts (env-var keys), add/remove MCP
+  servers.
+- **Command palette** (`Ctrl+P`).
+- Markdown-rendered assistant messages.
+- Agent-first chat surface: collapsible tool-call rows with human verbs,
+  "Thought for Ns" reasoning disclosure, diff-first result summary, autonomy
+  modes (Plan / Ask / Auto, `Shift+Tab`), tiered approval with "Always allow",
+  `Esc` interrupt, queued messages, and a context/model/token status line.
+  Design informed by the 2026 agent-UI pattern set (Cursor, Claude Code, Zed,
+  Devin, Manus, OpenCode).
+- **Theme** — warm dark palette (near-black browns, terracotta accent), serif
+  display face for headings, hand-drawn vector icon set (no icon font, no
+  Unicode glyph fallbacks), rounded cards/pills, and a tuned scroll bar.
+- **Home / conversation surface** — centered welcome with a serif "What are we
+  building?", starter chips, and a Claude-style composer (attach, model · effort
+  picker, send/stop). With no file open the conversation fills the window; a
+  file open docks it beside the editor.
+- **Editor chrome** — breadcrumb path, dirty tab markers, and a live
+  `Ln, Col` / language / char / token status bar.
+- `rushd` headless daemon stub.
+
+### Tooling
+
+- `cargo test --workspace` — 37 tests.
+- `scripts/package.ps1` — release build + zip under `dist/`.
+- `scripts/look-shot.ps1` — `PrintWindow` screenshots of the running app
+  (home, wide conversation, editor+agent) for visual checks.
+
+### Known gaps
+
+- Editor is egui's multiline widget with a highlighting layouter; the rope core
+  is not yet rendered by a custom widget (no multi-cursor, no inline
+  diagnostics).
+- No LSP integration (diagnostics, completion, go-to-definition).
+- No integrated terminal.
+- `rushd` has no socket transport yet; the GUI runs the core in-process.
+- No installer/signing; packaging is a zip.

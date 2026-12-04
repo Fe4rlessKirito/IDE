@@ -1,0 +1,139 @@
+# Rush IDE — Roadmap
+
+Ordered by dependency, not by excitement. Each milestone should end in a
+runnable binary and a green `cargo check --workspace`.
+
+## Status snapshot
+
+Pulled forward from later milestones and verified by tests:
+
+- M1 — real SSE fixture tests, 429 failover, mid-stream restart, model listing
+  and a connectivity probe.
+- M3 — agent tool loop (headless), path-confined file tools, interactive
+  approval gate (deny blocks the write).
+- M4 — stdio **and** Streamable-HTTP MCP clients; namespaced tools wired into
+  the agent/Core; add/remove servers in Settings.
+- M5 — skills discovery + catalog injection.
+- M6 — per-project session persistence and resume.
+- M7 (partial) — multi-file tabs, syntax highlighting, Markdown chat, command
+  palette, Git status/diff/stage/commit, provider/MCP settings, and a full
+  sensory pass: warm dark theme, hand-drawn icon set, Claude-style home +
+  composer, breadcrumb, and status line.
+- M8 (partial) — release profile, `scripts/package.ps1`, license, changelog.
+
+Still open: custom rope editor widget, LSP, integrated terminal, daemon socket,
+installer/signing.
+
+## M0 — Skeleton ✅ (this commit)
+
+- Workspace of 9 crates, core/frontend boundary enforced.
+- `rush` window: provider picker, model field, project open, file list, basic
+  editor, agent chat, account settings.
+- Provider trait + OpenAI-compatible and Anthropic streaming clients.
+- `AccountPool` with four rotation strategies and cooldowns.
+- Agent loop with `read_file` / `write_file` / `list_dir` / `replace_in_file`.
+- Rope buffer with inverse-edit undo/redo.
+- Skill discovery, MCP stdio client.
+- `rushd` daemon stub.
+
+**Exit:** window opens, you can open a folder, ask the agent a question, and see
+streamed output (given an account with a valid key).
+
+## M1 — Providers you can trust
+
+- Unit + recorded-fixture tests for SSE parsing (both wires), tool-call assembly,
+  usage accounting, and error classification.
+- Model catalog per provider; model picker instead of a free-text id.
+- Config validation UI: missing key, bad base URL, unreachable endpoint.
+- Live account status in the UI (healthy / cooling down `n`s / failures).
+- Token + cost display per turn.
+- Prompt caching: mark system + tool blocks as cacheable for Anthropic;
+  keep sticky affinity effective.
+- Request cancellation (stop button) and timeout policy.
+
+**Exit:** a 429 mid-stream visibly rotates accounts and completes; no leaked
+partial output.
+
+## M2 — An editor that feels real
+
+- Custom rope-backed editor widget: viewport-culled rendering, cursor blink,
+  selection, multi-cursor, smooth scroll.
+- Tree-sitter highlighting (incremental parse) with a fallback lexer.
+- File tree with lazy expansion; tabs; dirty markers; hot-exit recovery.
+- LSP client: diagnostics, hover, go-to-definition, completion, format-on-save.
+- Search: project-wide ripgrep, buffer search/replace.
+- Keymap layer (Windows defaults + optional vim mode), command palette.
+
+**Exit:** open a mid-size repo, navigate by symbol, get diagnostics, edit with
+undo/redo, without touching the mouse.
+
+## M3 — Agent that edits safely
+
+- Approval modal for mutating tools with an inline diff preview (`+`/`-` hunks).
+- Checkpoints: snapshot before each agent turn, one-click revert.
+- Token budget: count context, compact/summarize old turns, pin files.
+- Structured plans (todo list) and progress events.
+- Subagents with isolated context and a shared tool policy.
+- `apply_patch` plus edit-with-context tools.
+- Ignore rules (`.gitignore`, `.rushignore`) for tools and search.
+
+**Exit:** agent makes a multi-file change; you review a diff, accept/reject,
+revert if needed.
+
+## M4 — MCP ecosystem
+
+- Full stdio lifecycle: spawn, initialize, health, restart, shutdown.
+- Streamable HTTP transport (and legacy SSE).
+- Namespaced tools (`server__tool`), per-server enable/disable and permissions.
+- Resources and prompts surfaces.
+- Settings UI to add/edit servers with a connection test.
+
+**Exit:** install a third-party MCP server from config and call its tools from
+chat without restarting the app.
+
+## M5 — Skills
+
+- Multiple discovery roots: global, project `.rush/skills`, configured dirs.
+- Progressive disclosure: catalog in system prompt, full text on invocation.
+- `/skill` invocation from chat; per-skill allowed tools.
+- Validation + authoring help; reload on file change.
+
+**Exit:** drop a `SKILL.md` into a project, invoke it, see its instructions
+applied.
+
+## M6 — Daemon + persistence
+
+- Socket transport (named pipe / UDS), request IDs, streaming events,
+  reconnect with resume.
+- Sessions persisted to disk (messages, checkpoints, workspace state).
+- `rushd` owns projects; multiple GUI/TUI clients attach.
+- Auth token on the socket; single-instance per user.
+
+**Exit:** close and reopen the GUI mid-run; the agent keeps going and reattaches.
+
+## M7 — IDE polish
+
+- Git: status, staging, commit, branch switch, diff view.
+- Integrated terminal (portable-pty) with agent-visible output.
+- Themes, font settings, ligatures, zoom.
+- Notifications + task/agent activity center.
+- Markdown rendering for assistant messages; image attachments.
+
+## M8 — Performance & packaging
+
+- Startup budget (< 200 ms to first frame on Windows), incremental config load.
+- Memory budget and profiling; allocator choice.
+- Installers (MSI/NSIS), auto-update, code signing.
+- Crash reporting and structured logs.
+
+---
+
+## Next (v0.2)
+
+1. Generic LSP client: spawn servers, sync documents, diagnostics panel,
+   go-to-definition, completion.
+2. Integrated terminal via `portable-pty` with ANSI rendering.
+3. Custom rope editor widget: multi-cursor, inline diagnostics, minimap.
+4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
+   and reattach.
+5. Installer (MSI/NSIS) + code signing; side-by-side diff view.

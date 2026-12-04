@@ -1,0 +1,44 @@
+{
+  "providers": [
+    {
+      "id": "anthropic",
+      "kind": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "default_model": "claude-sonnet-4-5",
+      "rotation": "sticky",
+      "accounts": [
+        { "label": "personal", "api_key_env": "ANTHROPIC_API_KEY", "priority": 10 }
+      ]
+    },
+    {
+      "id": "openrouter",
+      "kind": "open_ai_compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "default_model": "anthropic/claude-sonnet-4.5",
+      "rotation": "round_robin",
+      "accounts": [
+        { "label": "key-a", "api_key_env": "OPENROUTER_KEY_A", "weight": 1 },
+        { "label": "key-b", "api_key_env": "OPENROUTER_KEY_B", "weight": 1 }
+      ]
+    },
+    {
+      "id": "ollama",
+      "kind": "open_ai_compatible",
+      "base_url": "http://localhost:11434/v1",
+      "default_model": "qwen2.5-coder:14b",
+      "rotation": "sticky",
+      "accounts": [{ "label": "local" }]
+    }
+  ],
+  "projects": [],
+  "skills_dirs": [],
+  "mcp_servers": [
+    {
+      "name": "filesystem",
+      "enabled": false,
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  ]
+}

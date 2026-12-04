@@ -1,0 +1,42 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod highlight;
+mod icons;
+mod markdown;
+mod theme;
+
+use app::RushApp;
+
+fn main() -> eframe::Result<()> {
+    if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
+        println!("rush {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([960.0, 600.0])
+            .with_title("Rush IDE"),
+        ..Default::default()
+    };
+
+    let initial: Option<std::path::PathBuf> = std::env::args()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-'))
+        .map(std::path::PathBuf::from);
+
+    eframe::run_native(
+        "Rush IDE",
+        options,
+        Box::new(move |cc| Ok(Box::new(RushApp::new(cc, initial.clone())))),
+    )
+}

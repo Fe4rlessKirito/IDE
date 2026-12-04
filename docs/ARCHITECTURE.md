@@ -1,0 +1,169 @@
+# Rush IDE — Architecture
+
+Rush is a Rust coding IDE built around one idea: **a headless, frontend-agnostic
+core** that can drive a GPU desktop app today and a terminal or daemon later,
+without rewriting the model layer.
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│ frontends                                                           │
+│   ide-gui   (eframe/egui + wgpu)      ide-server (daemon, stub)     │
+└───────────────┬───────────────────────────────┬─────────────────────┘
+                │            Core API            │
+        ┌───────▼───────────────────────────────▼───────┐
+        │                   ide-app                     │
+        │  Core facade: config, providers, pools,       │
+        │  projects, sessions, skills, agent factory    │
+        └──┬──────────┬──────────┬──────────┬───────────┘
+           │          │          │          │
+     ┌─────▼────┐ ┌───▼─────┐ ┌──▼──────┐ ┌─▼─────────┐
+     │provider  │ │ agent   │ │  mcp    │ │  skills   │
+     │clients + │ │ loop +  │ │ JSON-RPC│ │ discovery │
+     │rotation  │ │ tools   │ │ stdio   │ │           │
+     └─────┬────┘ └───┬─────┘ └─────────┘ └───────────┘
+           │          │
+        ┌──▼──────────▼──┐        ┌──────────────────┐
+        │    ide-core     │        │   ide-editor     │
+        │ domain types    │        │ rope + cursor +  │
+        │ config, messages│        │ undo history     │
+        └─────────────────┘        └──────────────────┘
+```
+
+## Crates
+
+| Crate | Responsibility | Depends on |
+|---|---|---|
+| `ide-core` | IDs, messages, sessions, projects, config schema. No async, no I/O beyond config files. | serde, uuid |
+| `ide-editor` | Rope buffer (`ropey`), cursor/selection, inverse-edit undo/redo. Frontend-agnostic. | ropey |
+| `ide-vcs` | Git status/diff/stage/commit via the `git` CLI. | — |
+| `ide-provider` | Provider trait, OpenAI-compatible + Anthropic clients, account pool, rotation. | reqwest, tokio |
+| `ide-agent` | Think → tool → observe loop, built-in file tools, permission policy. | ide-provider |
+| `ide-mcp` | MCP client over stdio and Streamable HTTP (JSON-RPC 2.0). | tokio, reqwest |
+| `ide-skills` | `SKILL.md` discovery + frontmatter parsing. | — |
+| `ide-vcs` | Git via the `git` CLI: status, diff, stage, commit, log. | — |
+| `ide-app` | `Core` facade wiring everything; the only surface a frontend needs. | all of the above |
+| `ide-gui` | `rush` binary: eframe/egui desktop app. | ide-app, ide-editor |
+| `ide-server` | `rushd` binary: future daemon transport. | ide-app |
+
+The dependency graph is a DAG with `ide-core` at the bottom. Nothing below
+`ide-app` imports a UI toolkit; nothing above `ide-app` touches provider HTTP
+directly.
+
+## Streaming data flow
+
+```
+Core.agent(provider, model, root)
+  └─ Agent::run(history, event_tx)
+       ├─ RotatingProvider::stream_chat(ChatRequest)
+       │    ├─ AccountPool::acquire()        → choose credential
+       │    ├─ Provider::stream_chat()       → SSE → ChatEvent
+       │    └─ on retryable error            → report_failure, Restart, next account
+       ├─ accumulate text + tool calls
+       ├─ ToolRegistry::call(read/write/...) → ToolResult
+       └─ loop until no tool calls, emit AgentEvent
+```
+
+`ChatEvent` and `AgentEvent` are deliberately vendor/UI neutral. The GUI maps
+them to widgets; a TUI would map them to lines; the daemon would serialize them.
+
+## Multi-account rotation
+
+Each provider owns an `AccountPool`: a list of credentials plus health state
+(`consecutive_failures`, `cooldown_until`, `last_used`).
+
+- **Strategies are per provider** (`sticky`, `round_robin`, `least_recently_used`,
+  `weighted`) — set in `config.json`.
+- **Failure handling**: `429`, `408`, `5xx`, timeouts and stream breaks are
+  *retryable*. The failing account gets exponential cooldown (10s → 300s) and
+  the request is re-issued on the next healthy account.
+- **Mid-stream rotation**: if a stream dies after tokens were emitted, the
+  wrapper emits `ChatEvent::Restart` so the consumer drops partial output, then
+  regenerates on another account.
+- **Affinity**: `Sticky` keeps the same account so prompt caching stays warm;
+  `RoundRobin` spreads rate limits on free/cheap tiers.
+
+Keys are resolved from environment variables (`api_key_env`) first, inline
+`api_key` second, so secrets normally never land in `config.json`.
+
+## Approval gate
+
+Mutating tools (`write_file`, `replace_in_file`) are marked `Ask`. When an
+`ApprovalGate` is attached, `ToolRegistry::call` sends an `ApprovalRequest` to
+the frontend and blocks the agent thread until a decision arrives on the
+`SyncSender`; denial returns an error and the tool body never runs. Headless
+contexts (daemon, CI) have no gate and proceed, logging a warning.
+
+## Editor core
+
+`ide-editor` is UI-free on purpose:
+
+- `TextBuffer` wraps a `ropey::Rope`; indices are Unicode scalar values.
+- Edits are stored as `Edit { start, removed, inserted }`; undo/redo is inverse
+  application, so memory tracks the change size, not the file size.
+- `Cursor`/`Selection` are pure data; movement methods take `&TextBuffer`.
+
+The GUI uses egui's multiline widget with a custom **syntax-highlighting
+layouter** and per-file tabs. A future custom widget renders the rope directly
+with a cached galley + viewport culling; because the buffer API is UI-free, that
+swap does not touch `ide-editor`.
+
+## GUI choice
+
+`eframe`/`egui` on the **wgpu** backend, custom dark theme.
+
+Why: fastest route to a polished, GPU-rendered Windows app with immediate-mode
+panels that suit a chat-heavy IDE. The tradeoff (immediate-mode text editing) is
+acceptable because the editor is a custom widget either way. Because the core is
+frontend-agnostic, moving to GPUI or a hand-rolled `winit` renderer later is a
+frontend-only change.
+
+## Agent-first UI
+
+The chat panel is a **task surface**, not a chat log. It implements the 2026
+converged patterns for agent products:
+
+- user/assistant cards; tool calls become collapsible rows with human verbs
+  ("Read src/x.rs") rather than `Called tool: file_read`
+- reasoning behind a "Thought for Ns" disclosure, never dumped inline
+- a diff-first result summary ("Changed N file(s)") instead of a narration
+- **autonomy modes** Plan / Ask / Auto on `Shift+Tab`, always visible in the
+  composer and status bar (Plan declines mutations, Ask prompts, Auto applies)
+- **tiered approval** gates: reads are silent, writes prompt with
+  "Always allow (Auto)", destructive tools get a distinct dialog shape
+- `Esc` interrupts a run; messages typed while busy are queued
+- a status line with mode, model and a rough context-token estimate
+
+References consulted: setproduct's "16 AI agent UI design patterns",
+aidesign.guide's "Agentic UX Patterns" (39 patterns), agentpatterns.ai's
+"Editor and Manager Surface Separation", and Cursor's "Best practices for
+coding with agents".
+
+## Daemon path
+
+`ide-server` is a runnable stub. The split is intentionally mechanical:
+
+1. Add a socket listener (named pipe on Windows, UDS on Unix).
+2. Serialize `Core` calls (`serde` request/response + event stream).
+3. Point `ide-gui` at `CoreClient` instead of constructing `Core`.
+
+This buys UI/model isolation, reattach-after-restart, multiple frontends, and
+remote operation. `Core` already touches no UI types, which is what makes it a
+transport swap rather than a rewrite.
+
+## Configuration
+
+`Config::dir()` uses `directories::ProjectDirs` and falls back to
+`%APPDATA%\rush-ide` on Windows. Layout:
+
+```
+config.json        providers, accounts, projects, skills dirs, MCP servers
+skills/<name>/SKILL.md
+```
+
+See `README.md` for a full example.
+
+## Non-goals (for now)
+
+- Rendering markdown richly (plain text with monospace is enough initially).
+- A plugin ABI (skills + MCP are the extension points).
+- Bundled LSP binaries (integrate, don't ship engines).
