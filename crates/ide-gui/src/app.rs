@@ -68,11 +68,11 @@ struct ChatWorkspace {
 }
 
 impl ChatWorkspace {
-    /// A brand-new chat starts with a single Files tab.
+    /// A brand-new chat starts with one blank "New tab".
     fn fresh() -> Self {
         Self {
             show_extras: true,
-            extra_tabs: vec![ToolTab::new(SidebarTab::Files)],
+            extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
             files: Vec::new(),
             active_file: None,
@@ -231,19 +231,24 @@ impl Effort {
 /// surface; these are the tools the user (and the agent) drive alongside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SidebarTab {
+    /// A blank tab: its content is the options page.
+    New,
+    Review,
     Files,
     Search,
     Git,
-    Tools,
     Editor,
     Terminal,
     Browser,
+    Tools,
 }
 
 impl SidebarTab {
-    /// The chooser label and the default tab title.
+    /// The default tab title.
     fn title(self) -> &'static str {
         match self {
+            SidebarTab::New => "New tab",
+            SidebarTab::Review => "Review",
             SidebarTab::Files => "Files",
             SidebarTab::Search => "Search",
             SidebarTab::Git => "Git",
@@ -256,6 +261,8 @@ impl SidebarTab {
 
     fn icon(self) -> icons::Icon {
         match self {
+            SidebarTab::New => icons::Icon::Grid,
+            SidebarTab::Review => icons::Icon::List,
             SidebarTab::Files => icons::Icon::File,
             SidebarTab::Search => icons::Icon::Search,
             SidebarTab::Git => icons::Icon::Branch,
@@ -284,14 +291,6 @@ impl ToolTab {
     }
 }
 
-/// The choices in the "+" new-tab options menu.
-enum ToolOption {
-    Review,
-    Browser,
-    Terminal,
-    OpenFile,
-}
-
 pub struct RushApp {
     core: Core,
 
@@ -316,9 +315,6 @@ pub struct RushApp {
     /// The open tabs in the right "extras" panel and which one is active.
     extra_tabs: Vec<ToolTab>,
     active_extra: Option<usize>,
-    /// The "+" new-tab options popup.
-    tool_menu_open: bool,
-    tool_menu_anchor: Option<egui::Rect>,
     show_open_project: bool,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
@@ -478,10 +474,8 @@ impl RushApp {
             search_case: false,
             search_results: Vec::new(),
 
-            extra_tabs: vec![ToolTab::new(SidebarTab::Files)],
+            extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
-            tool_menu_open: false,
-            tool_menu_anchor: None,
             show_open_project: false,
 
             show_home: false,
@@ -597,9 +591,8 @@ impl RushApp {
             app.open_tool_tab(SidebarTab::Browser);
             app.open_tool_tab(SidebarTab::Editor);
             app.open_tool_tab(SidebarTab::Terminal);
-            app.seed_demo_review();
-            app.show_review = false;
-            app.tool_menu_open = true;
+            // Leave the blank "New tab" in front so its options page is shown.
+            app.active_extra = Some(0);
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
@@ -1252,137 +1245,152 @@ impl RushApp {
         if !self.show_review || self.review.is_empty() {
             return;
         }
+        let close = modal(ctx, "review", "Review changes", 900.0, |ui| {
+            self.review_body(ui);
+        });
+        if close {
+            self.show_review = false;
+        }
+    }
+
+    /// The review content, shared by the modal and the Review tab.
+    fn review_body(&mut self, ui: &mut egui::Ui) {
+        if self.review.is_empty() {
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("No changes to review yet.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        }
         let mut keep_all = false;
         let mut keep_file = None;
         let mut revert_file = None;
         let mut toggle = None;
 
-        let close = modal(ctx, "review", "Review changes", 900.0, |ui| {
-            let (added, removed) = (
-                self.review.iter().map(ReviewFile::added).sum::<usize>(),
-                self.review.iter().map(ReviewFile::removed).sum::<usize>(),
+        let (added, removed) = (
+            self.review.iter().map(ReviewFile::added).sum::<usize>(),
+            self.review.iter().map(ReviewFile::removed).sum::<usize>(),
+        );
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{} file(s)", self.review.len()))
+                    .strong()
+                    .size(13.5),
             );
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(format!("{} file(s)", self.review.len()))
-                        .strong()
-                        .size(13.5),
-                );
-                ui.label(
-                    egui::RichText::new(format!("+{added}"))
-                        .color(theme::SYN_STRING)
-                        .size(12.0),
-                );
-                ui.label(
-                    egui::RichText::new(format!("−{removed}"))
-                        .color(theme::DANGER)
-                        .size(12.0),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Keep all").clicked() {
-                        keep_all = true;
-                    }
-                });
+            ui.label(
+                egui::RichText::new(format!("+{added}"))
+                    .color(theme::SYN_STRING)
+                    .size(12.0),
+            );
+            ui.label(
+                egui::RichText::new(format!("−{removed}"))
+                    .color(theme::DANGER)
+                    .size(12.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Keep all").clicked() {
+                    keep_all = true;
+                }
             });
-            ui.separator();
+        });
+        ui.separator();
 
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for (file_index, file) in self.review.iter().enumerate() {
-                        theme::card(theme::PANEL_ALT).show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (file_index, file) in self.review.iter().enumerate() {
+                    theme::card(theme::PANEL_ALT).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            icons::icon(ui, icons::Icon::File, 14.0, theme::MUTED);
+                            ui.label(egui::RichText::new(&file.display).strong().size(12.5));
+                            if file.all_accepted() {
+                                icons::icon(ui, icons::Icon::Check, 13.0, theme::SYN_STRING);
+                            }
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "+{} −{}",
+                                    file.added(),
+                                    file.removed()
+                                ))
+                                .color(theme::MUTED)
+                                .size(11.0),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("Revert file").clicked() {
+                                        revert_file = Some(file_index);
+                                    }
+                                    if ui.small_button("Keep file").clicked() {
+                                        keep_file = Some(file_index);
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+
+                        for (hunk_index, hunk) in file.hunks.iter().enumerate() {
+                            let accepted = file.accepted[hunk_index];
                             ui.horizontal(|ui| {
-                                icons::icon(ui, icons::Icon::File, 14.0, theme::MUTED);
-                                ui.label(egui::RichText::new(&file.display).strong().size(12.5));
-                                if file.all_accepted() {
-                                    icons::icon(ui, icons::Icon::Check, 13.0, theme::SYN_STRING);
+                                let label = if accepted { "Undo" } else { "Keep" };
+                                if ui.small_button(label).clicked() {
+                                    toggle = Some((file_index, hunk_index));
                                 }
                                 ui.label(
                                     egui::RichText::new(format!(
-                                        "+{} −{}",
-                                        file.added(),
-                                        file.removed()
+                                        "@@ −{} +{}",
+                                        hunk.old_len,
+                                        hunk.new_lines.len()
                                     ))
-                                    .color(theme::MUTED)
-                                    .size(11.0),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("Revert file").clicked() {
-                                            revert_file = Some(file_index);
-                                        }
-                                        if ui.small_button("Keep file").clicked() {
-                                            keep_file = Some(file_index);
-                                        }
-                                    },
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(theme::MUTED),
                                 );
                             });
-                            ui.add_space(4.0);
-
-                            for (hunk_index, hunk) in file.hunks.iter().enumerate() {
-                                let accepted = file.accepted[hunk_index];
-                                ui.horizontal(|ui| {
-                                    let label = if accepted { "Undo" } else { "Keep" };
-                                    if ui.small_button(label).clicked() {
-                                        toggle = Some((file_index, hunk_index));
+                            egui::Frame::NONE
+                                .fill(theme::PANEL)
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(ui.available_width());
+                                    for line in render_hunk(file.base(), hunk, 3) {
+                                        let (prefix, color, text) = match line {
+                                            DiffLine::Add(text) => (
+                                                '+',
+                                                if accepted {
+                                                    theme::SYN_STRING
+                                                } else {
+                                                    theme::MUTED
+                                                },
+                                                text,
+                                            ),
+                                            DiffLine::Remove(text) => {
+                                                let color = if accepted {
+                                                    theme::DANGER
+                                                } else {
+                                                    theme::TEXT
+                                                };
+                                                ('-', color, text)
+                                            }
+                                            DiffLine::Context(text) => (' ', theme::MUTED, text),
+                                        };
+                                        ui.label(
+                                            egui::RichText::new(format!("{prefix} {text}"))
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(color),
+                                        );
                                     }
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "@@ −{} +{}",
-                                            hunk.old_len,
-                                            hunk.new_lines.len()
-                                        ))
-                                        .monospace()
-                                        .size(10.5)
-                                        .color(theme::MUTED),
-                                    );
                                 });
-                                egui::Frame::NONE
-                                    .fill(theme::PANEL)
-                                    .corner_radius(egui::CornerRadius::same(6))
-                                    .inner_margin(egui::Margin::symmetric(8, 4))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        for line in render_hunk(file.base(), hunk, 3) {
-                                            let (prefix, color, text) = match line {
-                                                DiffLine::Add(text) => (
-                                                    '+',
-                                                    if accepted {
-                                                        theme::SYN_STRING
-                                                    } else {
-                                                        theme::MUTED
-                                                    },
-                                                    text,
-                                                ),
-                                                DiffLine::Remove(text) => {
-                                                    let color = if accepted {
-                                                        theme::DANGER
-                                                    } else {
-                                                        theme::TEXT
-                                                    };
-                                                    ('-', color, text)
-                                                }
-                                                DiffLine::Context(text) => {
-                                                    (' ', theme::MUTED, text)
-                                                }
-                                            };
-                                            ui.label(
-                                                egui::RichText::new(format!("{prefix} {text}"))
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(color),
-                                            );
-                                        }
-                                    });
-                                ui.add_space(6.0);
-                            }
-                        });
-                        ui.add_space(6.0);
-                    }
-                });
-        });
+                            ui.add_space(6.0);
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+            });
 
         if keep_all {
             self.review.clear();
@@ -1397,9 +1405,6 @@ impl RushApp {
         }
         if let Some((file, hunk)) = toggle {
             self.review_toggle_hunk(file, hunk);
-        }
-        if close {
-            self.show_review = false;
         }
     }
 
@@ -1816,6 +1821,7 @@ impl RushApp {
             "Review changes",
             "Toggle terminal",
             "Open browser",
+            "Project files",
             "Search in files",
             "Source control",
             "Skills & MCP",
@@ -1853,6 +1859,7 @@ impl RushApp {
             }
             "Toggle terminal" => self.toggle_terminal(),
             "Open browser" => self.open_tool_tab(SidebarTab::Browser),
+            "Project files" => self.open_tool_tab(SidebarTab::Files),
             "Search in files" => self.open_tool_tab(SidebarTab::Search),
             "Source control" => self.open_tool_tab(SidebarTab::Git),
             "Skills & MCP" => self.open_tool_tab(SidebarTab::Tools),
@@ -2114,12 +2121,13 @@ impl RushApp {
                         }
                     }
 
-                    // A bare "+" (no button box) that opens the new-tab options.
-                    let plus = icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
-                        .on_hover_text("New tab");
-                    self.tool_menu_anchor = Some(plus.rect);
-                    if plus.clicked() {
-                        self.tool_menu_open = !self.tool_menu_open;
+                    // A bare "+": it just opens a new blank tab.
+                    if icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
+                        .on_hover_text("New tab")
+                        .clicked()
+                    {
+                        self.extra_tabs.push(ToolTab::new(SidebarTab::New));
+                        self.active_extra = Some(self.extra_tabs.len() - 1);
                     }
 
                     if let Some(index) = activate {
@@ -2133,6 +2141,8 @@ impl RushApp {
                 ui.separator();
                 ui.add_space(4.0);
                 match self.active_tool_tab() {
+                    Some(SidebarTab::New) => self.new_tab_page(ui),
+                    Some(SidebarTab::Review) => self.review_body(ui),
                     Some(SidebarTab::Files) => self.files_pane(ui),
                     Some(SidebarTab::Search) => self.search_pane(ui),
                     Some(SidebarTab::Git) => self.git_pane(ui),
@@ -2150,95 +2160,75 @@ impl RushApp {
                     }
                 }
             });
-        self.tool_menu(ctx);
     }
 
-    /// The "+" options: Review · Browser · Terminal · Open file, each with its
-    /// shortcut, opened as a small popup under the button.
-    fn tool_menu(&mut self, ctx: &egui::Context) {
-        if !self.tool_menu_open {
-            return;
+    /// Turn the active tab into `kind` — the blank tab becomes the chosen tool.
+    fn set_active_tool_tab(&mut self, kind: SidebarTab) {
+        match self.active_extra {
+            Some(index) if index < self.extra_tabs.len() => {
+                self.extra_tabs[index].kind = kind;
+                self.extra_tabs[index].title = kind.title().to_string();
+            }
+            _ => self.open_tool_tab(kind),
         }
-        let Some(anchor) = self.tool_menu_anchor else {
-            self.tool_menu_open = false;
-            return;
-        };
+    }
 
-        let review_subtitle = match self.review.len() {
-            0 => "No changes".to_string(),
-            1 => "1 file changed".to_string(),
-            n => format!("{n} files changed"),
-        };
+    /// The blank tab's canvas: the options for what this tab should show.
+    fn new_tab_page(&mut self, ui: &mut egui::Ui) {
+        let mut chosen: Option<SidebarTab> = None;
+        let mut open_file = false;
 
-        let mut chosen: Option<ToolOption> = None;
-        let area = egui::Area::new(egui::Id::new("rush-tool-menu"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(anchor.left_bottom() + egui::vec2(0.0, 6.0));
-        let response = area.show(ctx, |ui| {
-            egui::Frame::NONE
-                .fill(theme::ELEVATED)
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::same(6))
-                .shadow(egui::Shadow {
-                    offset: [0, 10],
-                    blur: 28,
-                    spread: 0,
-                    color: egui::Color32::from_black_alpha(160),
-                })
-                .show(ui, |ui| {
-                    ui.set_min_width(300.0);
-                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
-                    if menu_option(
-                        ui,
-                        icons::Icon::List,
-                        "Review",
-                        Some(&review_subtitle),
-                        "CTRL ALT R",
-                    ) {
-                        chosen = Some(ToolOption::Review);
+        ui.add_space(18.0);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new("New tab")
+                    .font(theme::serif(24.0))
+                    .color(theme::TEXT),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new("Choose what this tab should show")
+                    .color(theme::MUTED)
+                    .size(12.5),
+            );
+        });
+        ui.add_space(16.0);
+
+        let width = ui.available_width().min(360.0);
+        let side = ((ui.available_width() - width) * 0.5).max(0.0);
+        ui.horizontal(|ui| {
+            ui.add_space(side);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if option_row(ui, icons::Icon::List, "Review", "CTRL ALT R") {
+                        chosen = Some(SidebarTab::Review);
                     }
-                    if menu_option(ui, icons::Icon::Globe, "Browser", None, "CTRL ALT B") {
-                        chosen = Some(ToolOption::Browser);
+                    if option_row(ui, icons::Icon::Globe, "Browser", "CTRL ALT B") {
+                        chosen = Some(SidebarTab::Browser);
                     }
-                    if menu_option(ui, icons::Icon::Terminal, "Terminal", None, "CTRL ALT T") {
-                        chosen = Some(ToolOption::Terminal);
+                    if option_row(ui, icons::Icon::Terminal, "Terminal", "CTRL ALT T") {
+                        chosen = Some(SidebarTab::Terminal);
                     }
-                    if menu_option(ui, icons::Icon::File, "Open file", None, "CTRL ALT P") {
-                        chosen = Some(ToolOption::OpenFile);
+                    if option_row(ui, icons::Icon::File, "Open file", "CTRL ALT P") {
+                        open_file = true;
                     }
-                });
+                },
+            );
         });
 
-        let interact = ctx.input(|i| i.pointer.interact_pos());
-        let clicked_outside = ctx.input(|i| i.pointer.any_click())
-            && interact
-                .map(|position| {
-                    !response.response.rect.contains(position) && !anchor.contains(position)
-                })
-                .unwrap_or(false);
-        if clicked_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.tool_menu_open = false;
-        }
-
-        if let Some(option) = chosen {
-            match option {
-                ToolOption::Review => {
-                    if self.review.is_empty() {
-                        self.report_error("no changes to review");
-                    } else {
-                        self.show_review = true;
-                    }
-                }
-                ToolOption::Browser => self.open_tool_tab(SidebarTab::Browser),
-                ToolOption::Terminal => self.toggle_terminal(),
-                ToolOption::OpenFile => {
-                    self.palette_open = true;
-                    self.palette_query.clear();
-                    self.palette_index = 0;
-                }
+        if let Some(kind) = chosen {
+            self.set_active_tool_tab(kind);
+            if kind == SidebarTab::Terminal {
+                self.ensure_terminal();
             }
-            self.tool_menu_open = false;
+        }
+        if open_file {
+            self.set_active_tool_tab(SidebarTab::Editor);
+            self.palette_open = true;
+            self.palette_query.clear();
+            self.palette_index = 0;
         }
     }
 
@@ -3450,11 +3440,17 @@ impl RushApp {
             .map(|tab| tab.kind)
     }
 
-    /// Bring a tool forward: focus the tab of that kind, or open a new one.
+    /// Bring a tool forward: focus an existing tab of that kind, reuse the blank
+    /// tab you are looking at, or open a new one.
     fn open_tool_tab(&mut self, kind: SidebarTab) {
         self.show_extras = true;
         if let Some(index) = self.extra_tabs.iter().position(|tab| tab.kind == kind) {
             self.active_extra = Some(index);
+        } else if let Some(index) = self.active_extra.filter(|index| {
+            self.extra_tabs.get(*index).map(|tab| tab.kind) == Some(SidebarTab::New)
+        }) {
+            self.extra_tabs[index].kind = kind;
+            self.extra_tabs[index].title = kind.title().to_string();
         } else {
             self.extra_tabs.push(ToolTab::new(kind));
             self.active_extra = Some(self.extra_tabs.len() - 1);
@@ -4010,8 +4006,6 @@ impl eframe::App for RushApp {
         self.top_bar(ctx);
         if self.show_extras && !self.show_home {
             self.extra_panel(ctx);
-        } else {
-            self.tool_menu_open = false;
         }
         self.main_panel(ctx);
         self.settings_window(ctx);
@@ -4632,57 +4626,46 @@ fn tool_tab(
     frame.inner
 }
 
-/// One row in the "+" options menu: icon, label, optional subtitle, and a
-/// shortcut badge on the right. Returns true when clicked.
-fn menu_option(
-    ui: &mut egui::Ui,
-    icon: icons::Icon,
-    label: &str,
-    subtitle: Option<&str>,
-    shortcut: &str,
-) -> bool {
+/// A big option row on the blank tab's canvas: icon, label and a shortcut.
+/// Returns true when clicked.
+fn option_row(ui: &mut egui::Ui, icon: icons::Icon, label: &str, shortcut: &str) -> bool {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), egui::Sense::click());
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(7), theme::PANEL_ALT);
-    }
-
-    let label_font = egui::FontId::proportional(13.0);
-    let sub_font = egui::FontId::proportional(11.5);
-    let badge_font = egui::FontId::monospace(10.0);
-
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+    let hovered = response.hovered();
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(10),
+        if hovered {
+            theme::ELEVATED
+        } else {
+            theme::PANEL
+        },
+        egui::Stroke::new(
+            1.0,
+            if hovered {
+                theme::ACCENT
+            } else {
+                theme::BORDER
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
     icons::paint(
         ui.painter(),
-        egui::pos2(rect.left() + 16.0, rect.center().y),
-        15.0,
-        theme::MUTED,
+        egui::pos2(rect.left() + 18.0, rect.center().y),
+        17.0,
+        if hovered { theme::ACCENT } else { theme::MUTED },
         icon,
     );
-    let text_left = rect.left() + 36.0;
     ui.painter().text(
-        egui::pos2(text_left, rect.center().y),
+        egui::pos2(rect.left() + 42.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        label_font.clone(),
+        egui::FontId::proportional(14.0),
         theme::TEXT,
     );
-    if let Some(subtitle) = subtitle {
-        let width = ui.fonts(|fonts| {
-            fonts
-                .layout_no_wrap(label.to_string(), label_font.clone(), theme::TEXT)
-                .size()
-                .x
-        });
-        ui.painter().text(
-            egui::pos2(text_left + width + 10.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            subtitle,
-            sub_font,
-            theme::MUTED,
-        );
-    }
 
+    let badge_font = egui::FontId::monospace(10.0);
     let badge_width = ui.fonts(|fonts| {
         fonts
             .layout_no_wrap(shortcut.to_string(), badge_font.clone(), theme::MUTED)
@@ -4690,11 +4673,11 @@ fn menu_option(
             .x
     });
     let badge = egui::Rect::from_min_size(
-        egui::pos2(rect.right() - badge_width - 22.0, rect.center().y - 9.0),
+        egui::pos2(rect.right() - badge_width - 26.0, rect.center().y - 9.0),
         egui::vec2(badge_width + 12.0, 18.0),
     );
     ui.painter()
-        .rect_filled(badge, egui::CornerRadius::same(4), theme::PANEL);
+        .rect_filled(badge, egui::CornerRadius::same(4), theme::PANEL_ALT);
     ui.painter().text(
         badge.center(),
         egui::Align2::CENTER_CENTER,
