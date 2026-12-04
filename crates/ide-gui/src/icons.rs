@@ -1,13 +1,16 @@
 //! Custom vector icons drawn with the painter.
 //!
 //! No icon font and no Unicode glyphs: every icon is a handful of lines and
-//! shapes scaled to the request size, so it always renders crisply and never
-//! falls back to a box.
+//! shapes laid out on a 24x24 grid and scaled to the request size, so it always
+//! renders crisply, stays consistent, and never falls back to a box. The grid,
+//! the 2px stroke and the round caps/joins follow the same convention popular
+//! icon sets (Lucide, Feather, Heroicons) use.
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
-pub const GLYPH: f32 = 22.0;
+pub const GLYPH: f32 = 24.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -41,228 +44,231 @@ pub enum Icon {
 }
 
 /// Paint an icon centred at `center`, sized to a `size` x `size` box.
+///
+/// The geometry below is authored in a 24x24 space (as in an SVG viewBox) and
+/// scaled here, so the same numbers stay legible at every size.
 pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: Icon) {
-    let h = size / 2.0;
-    let width = (size * 0.095).clamp(1.4, 2.6);
+    let s = size / 24.0;
+    // A 2px stroke on the 24 grid, never so thin it ghosts or so thick it fills.
+    let width = (2.0 * s).clamp(1.2, 3.2);
     let stroke = Stroke::new(width, color);
-    let at = |x: f32, y: f32| Pos2::new(center.x + x * h, center.y + y * h);
+    let at = |x: f32, y: f32| Pos2::new(center.x + (x - 12.0) * s, center.y + (y - 12.0) * s);
+    // Round caps/joins so segments meet without notches.
+    let cap = |p: Pos2| painter.circle_filled(p, width * 0.5, color);
     let line = |a: Pos2, b: Pos2| {
         painter.line_segment([a, b], stroke);
-        // Round caps so segments meet without notches.
-        painter.circle_filled(a, width * 0.5, color);
-        painter.circle_filled(b, width * 0.5, color);
+        cap(a);
+        cap(b);
     };
     let poly = |points: &[Pos2]| {
         for pair in points.windows(2) {
             painter.line_segment([pair[0], pair[1]], stroke);
         }
-        // Round joins at every vertex for a softer, more finished look.
         for point in points {
-            painter.circle_filled(*point, width * 0.5, color);
+            cap(*point);
         }
     };
+    let arc = |cx: f32, cy: f32, r: f32, a0: f32, a1: f32| {
+        let steps = 18;
+        let mut previous: Option<Pos2> = None;
+        for step in 0..=steps {
+            let t = step as f32 / steps as f32;
+            let angle = a0 + (a1 - a0) * t;
+            let point = at(cx + r * angle.cos(), cy + r * angle.sin());
+            if let Some(prev) = previous {
+                painter.line_segment([prev, point], stroke);
+            }
+            previous = Some(point);
+        }
+    };
+    let round = (2.5 * s).round().clamp(0.0, 8.0) as u8;
 
     match icon {
-        Icon::Chat => {
-            painter.rect_stroke(
-                Rect::from_min_max(at(-0.46, -0.42), at(0.46, 0.22)),
-                CornerRadius::same(4),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            poly(&[at(-0.2, 0.22), at(-0.2, 0.46), at(0.06, 0.22)]);
-        }
+        Icon::Chat => poly(&[
+            at(4.0, 4.5),
+            at(20.0, 4.5),
+            at(20.0, 15.0),
+            at(8.5, 15.0),
+            at(4.0, 19.5),
+            at(4.0, 4.5),
+        ]),
         Icon::Plus => {
-            line(at(-0.45, 0.0), at(0.45, 0.0));
-            line(at(0.0, -0.45), at(0.0, 0.45));
+            line(at(12.0, 4.5), at(12.0, 19.5));
+            line(at(4.5, 12.0), at(19.5, 12.0));
         }
         Icon::ArrowUp => {
-            line(at(0.0, 0.46), at(0.0, -0.34));
-            poly(&[at(-0.38, 0.02), at(0.0, -0.42), at(0.38, 0.02)]);
+            line(at(12.0, 19.5), at(12.0, 5.0));
+            poly(&[at(5.5, 11.5), at(12.0, 5.0), at(18.5, 11.5)]);
         }
         Icon::Stop => {
             painter.rect_filled(
-                Rect::from_center_size(center, Vec2::splat(size * 0.5)),
-                CornerRadius::same(2),
+                Rect::from_min_max(at(6.0, 6.0), at(18.0, 18.0)),
+                CornerRadius::same(round),
                 color,
             );
         }
         Icon::Close => {
-            line(at(-0.36, -0.36), at(0.36, 0.36));
-            line(at(0.36, -0.36), at(-0.36, 0.36));
+            line(at(6.0, 6.0), at(18.0, 18.0));
+            line(at(18.0, 6.0), at(6.0, 18.0));
         }
         Icon::Refresh => {
-            // Three-quarter arc plus an arrow head.
-            let mut previous = None;
-            for step in 0..=12 {
-                let t = step as f32 / 12.0;
-                let angle = -1.2 + t * std::f32::consts::TAU * 0.8;
-                let (sin, cos) = angle.sin_cos();
-                let point = at(cos * 0.42, sin * 0.42);
-                if let Some(prev) = previous {
-                    painter.line_segment([prev, point], stroke);
-                }
-                previous = Some(point);
-            }
-            poly(&[at(0.02, -0.62), at(0.34, -0.4), at(0.02, -0.18)]);
+            // Three-quarter circular arrow with a filled head.
+            let r = 7.6;
+            let (a0, a1) = (0.7_f32, 5.15_f32);
+            arc(12.0, 12.0, r, a0, a1);
+            let (ex, ey) = (12.0 + r * a1.cos(), 12.0 + r * a1.sin());
+            let (tx, ty) = (-a1.sin(), a1.cos());
+            let (nx, ny) = (a1.cos(), a1.sin());
+            painter.add(Shape::convex_polygon(
+                vec![
+                    at(ex + tx * 3.8, ey + ty * 3.8),
+                    at(ex + nx * 2.4, ey + ny * 2.4),
+                    at(ex - nx * 2.4, ey - ny * 2.4),
+                ],
+                color,
+                Stroke::NONE,
+            ));
         }
         Icon::Folder => poly(&[
-            at(-0.5, 0.34),
-            at(-0.5, -0.2),
-            at(-0.18, -0.2),
-            at(-0.02, -0.38),
-            at(0.5, -0.38),
-            at(0.5, 0.34),
-            at(-0.5, 0.34),
+            at(3.0, 19.0),
+            at(3.0, 5.5),
+            at(10.0, 5.5),
+            at(12.0, 8.0),
+            at(21.0, 8.0),
+            at(21.0, 19.0),
+            at(3.0, 19.0),
         ]),
         Icon::File => {
             poly(&[
-                at(-0.36, -0.5),
-                at(0.12, -0.5),
-                at(0.42, -0.2),
-                at(0.42, 0.5),
-                at(-0.36, 0.5),
-                at(-0.36, -0.5),
+                at(6.0, 3.0),
+                at(14.0, 3.0),
+                at(19.0, 8.0),
+                at(19.0, 21.0),
+                at(6.0, 21.0),
+                at(6.0, 3.0),
             ]);
-            poly(&[at(0.12, -0.5), at(0.12, -0.2), at(0.42, -0.2)]);
+            poly(&[at(14.0, 3.0), at(14.0, 8.0), at(19.0, 8.0)]);
         }
-        Icon::Check => poly(&[at(-0.42, 0.02), at(-0.12, 0.32), at(0.46, -0.34)]),
+        Icon::Check => poly(&[at(5.0, 12.5), at(10.0, 17.5), at(19.0, 6.5)]),
         Icon::List => {
-            for y in [-0.34, 0.0, 0.34] {
-                line(at(-0.34, y), at(0.46, y));
-                painter.circle_filled(at(-0.44, y), width * 0.9, color);
+            for y in [6.5, 12.0, 17.5] {
+                line(at(9.5, y), at(20.0, y));
+                painter.circle_filled(at(5.0, y), width * 0.8, color);
             }
         }
         Icon::Sliders => {
-            line(at(-0.5, -0.24), at(0.5, -0.24));
-            line(at(-0.5, 0.24), at(0.5, 0.24));
-            painter.circle_filled(at(-0.08, -0.24), width * 1.7, color);
-            painter.circle_filled(at(0.16, 0.24), width * 1.7, color);
+            line(at(3.0, 8.0), at(11.5, 8.0));
+            line(at(17.5, 8.0), at(21.0, 8.0));
+            painter.circle_stroke(at(14.5, 8.0), 3.0 * s, stroke);
+            line(at(3.0, 16.0), at(6.5, 16.0));
+            line(at(12.5, 16.0), at(21.0, 16.0));
+            painter.circle_stroke(at(9.5, 16.0), 3.0 * s, stroke);
         }
         Icon::Play => {
             painter.add(Shape::convex_polygon(
-                vec![at(-0.28, -0.5), at(0.5, 0.0), at(-0.28, 0.5)],
+                vec![at(8.0, 4.5), at(19.0, 12.0), at(8.0, 19.5)],
                 color,
                 Stroke::NONE,
             ));
         }
         Icon::Terminal => {
             painter.rect_stroke(
-                Rect::from_min_max(at(-0.5, -0.4), at(0.5, 0.4)),
-                CornerRadius::same(3),
+                Rect::from_min_max(at(3.0, 4.0), at(21.0, 20.0)),
+                CornerRadius::same(round),
                 stroke,
                 egui::StrokeKind::Inside,
             );
-            poly(&[at(-0.26, -0.16), at(-0.06, 0.02), at(-0.26, 0.2)]);
-            line(at(0.06, 0.2), at(0.28, 0.2));
+            poly(&[at(7.0, 9.0), at(10.0, 12.0), at(7.0, 15.0)]);
+            line(at(12.5, 15.0), at(16.5, 15.0));
         }
         Icon::Branch => {
-            let r = h * 0.2;
-            painter.circle_stroke(at(-0.34, 0.4), r, stroke);
-            painter.circle_stroke(at(-0.34, -0.4), r, stroke);
-            painter.circle_stroke(at(0.38, -0.4), r, stroke);
-            line(at(-0.34, 0.2), at(-0.34, -0.2));
-            poly(&[at(-0.2, -0.4), at(0.38, -0.4)]);
+            painter.circle_stroke(at(6.0, 6.0), 3.0 * s, stroke);
+            painter.circle_stroke(at(6.0, 18.0), 3.0 * s, stroke);
+            painter.circle_stroke(at(18.0, 6.0), 3.0 * s, stroke);
+            line(at(6.0, 9.0), at(6.0, 15.0));
+            arc(9.0, 9.0, 9.0, 0.0, FRAC_PI_2);
         }
         Icon::Dot => {
-            painter.circle_filled(center, size * 0.22, color);
+            painter.circle_filled(center, size * 0.16, color);
         }
         Icon::Home => {
-            poly(&[at(-0.5, 0.02), at(0.0, -0.44), at(0.5, 0.02)]);
-            poly(&[
-                at(-0.36, -0.04),
-                at(-0.36, 0.46),
-                at(0.36, 0.46),
-                at(0.36, -0.04),
-            ]);
-            poly(&[
-                at(-0.12, 0.46),
-                at(-0.12, 0.16),
-                at(0.12, 0.16),
-                at(0.12, 0.46),
-            ]);
+            poly(&[at(3.0, 11.0), at(12.0, 3.5), at(21.0, 11.0)]);
+            poly(&[at(5.5, 9.5), at(5.5, 20.5), at(18.5, 20.5), at(18.5, 9.5)]);
+            poly(&[at(9.5, 20.5), at(9.5, 14.5), at(14.5, 14.5), at(14.5, 20.5)]);
         }
         Icon::Search => {
-            painter.circle_stroke(at(-0.1, -0.1), h * 0.34, stroke);
-            line(at(0.14, 0.14), at(0.44, 0.44));
+            painter.circle_stroke(at(10.5, 10.5), 6.2 * s, stroke);
+            line(at(15.0, 15.0), at(20.5, 20.5));
         }
-        Icon::ChevronDown => poly(&[at(-0.34, -0.14), at(0.0, 0.18), at(0.34, -0.14)]),
-        Icon::ChevronRight => poly(&[at(-0.14, -0.34), at(0.18, 0.0), at(-0.14, 0.34)]),
+        Icon::ChevronDown => poly(&[at(6.0, 9.5), at(12.0, 15.5), at(18.0, 9.5)]),
+        Icon::ChevronRight => poly(&[at(9.5, 6.0), at(15.5, 12.0), at(9.5, 18.0)]),
         Icon::Gear => {
-            painter.circle_stroke(center, h * 0.28, stroke);
+            painter.circle_stroke(center, 3.6 * s, stroke);
             for step in 0..8 {
-                let angle = (step as f32) * std::f32::consts::TAU / 8.0;
+                let angle = (step as f32) * TAU / 8.0;
                 let (sin, cos) = angle.sin_cos();
-                line(at(cos * 0.42, sin * 0.42), at(cos * 0.58, sin * 0.58));
+                line(
+                    at(12.0 + cos * 5.4, 12.0 + sin * 5.4),
+                    at(12.0 + cos * 7.6, 12.0 + sin * 7.6),
+                );
             }
         }
         Icon::Grid => {
-            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let center = at(x * 0.24, y * 0.24);
+            for (x, y) in [(5.0, 5.0), (14.0, 5.0), (5.0, 14.0), (14.0, 14.0)] {
                 painter.rect_filled(
-                    Rect::from_center_size(center, Vec2::splat(h * 0.34)),
-                    CornerRadius::same(1),
+                    Rect::from_min_size(at(x, y), Vec2::splat(5.0 * s)),
+                    CornerRadius::same(round.min(2)),
                     color,
                 );
             }
         }
         Icon::Edit => {
+            // Pencil.
             poly(&[
-                at(-0.44, -0.44),
-                at(0.02, -0.44),
-                at(0.02, 0.44),
-                at(-0.44, 0.44),
-                at(-0.44, -0.44),
+                at(4.0, 20.0),
+                at(4.6, 16.0),
+                at(16.0, 4.6),
+                at(19.4, 8.0),
+                at(8.0, 19.4),
+                at(4.0, 20.0),
             ]);
-            line(at(0.16, 0.24), at(0.44, -0.04));
-            poly(&[at(0.1, 0.3), at(0.22, 0.12), at(0.28, 0.34)]);
+            line(at(14.6, 6.0), at(18.0, 9.4));
         }
         Icon::Help => {
-            painter.circle_stroke(center, h * 0.46, stroke);
+            painter.circle_stroke(center, 8.5 * s, stroke);
             poly(&[
-                at(-0.14, -0.14),
-                at(0.0, -0.28),
-                at(0.15, -0.14),
-                at(0.0, 0.02),
-                at(0.0, 0.1),
+                at(9.5, 9.5),
+                at(12.0, 7.0),
+                at(14.5, 9.5),
+                at(12.0, 12.0),
+                at(12.0, 13.0),
             ]);
-            painter.circle_filled(at(0.0, 0.3), width * 0.95, color);
+            painter.circle_filled(at(12.0, 16.5), width * 0.85, color);
         }
         Icon::Alert => {
-            // Triangle with an exclamation mark.
-            poly(&[
-                at(0.0, -0.46),
-                at(0.5, 0.42),
-                at(-0.5, 0.42),
-                at(0.0, -0.46),
-            ]);
-            line(at(0.0, -0.1), at(0.0, 0.16));
-            painter.circle_filled(at(0.0, 0.3), width * 0.95, color);
+            poly(&[at(12.0, 3.5), at(21.0, 20.0), at(3.0, 20.0), at(12.0, 3.5)]);
+            line(at(12.0, 9.5), at(12.0, 14.0));
+            painter.circle_filled(at(12.0, 17.0), width * 0.85, color);
         }
         Icon::Minimize => {
-            line(at(-0.42, 0.28), at(0.42, 0.28));
+            line(at(6.0, 12.0), at(18.0, 12.0));
         }
         Icon::Maximize => {
             painter.rect_stroke(
-                Rect::from_min_max(at(-0.36, -0.36), at(0.36, 0.36)),
-                CornerRadius::same(1),
+                Rect::from_min_max(at(4.5, 4.5), at(19.5, 19.5)),
+                CornerRadius::same(round),
                 stroke,
                 egui::StrokeKind::Inside,
             );
         }
         Icon::Restore => {
             painter.rect_stroke(
-                Rect::from_min_max(at(-0.12, -0.4), at(0.4, 0.12)),
-                CornerRadius::same(1),
+                Rect::from_min_max(at(8.0, 8.0), at(21.0, 21.0)),
+                CornerRadius::same(round),
                 stroke,
                 egui::StrokeKind::Inside,
             );
-            painter.rect_stroke(
-                Rect::from_min_max(at(-0.4, -0.12), at(0.12, 0.4)),
-                CornerRadius::same(1),
-                stroke,
-                egui::StrokeKind::Inside,
-            );
+            poly(&[at(16.0, 4.0), at(4.0, 4.0), at(4.0, 16.0)]);
         }
     }
 }
