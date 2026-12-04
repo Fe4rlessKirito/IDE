@@ -55,6 +55,10 @@ desktop GUI (and later a TUI or daemon) can share.
 - **MCP** — JSON-RPC over **stdio and Streamable HTTP**: initialize, list tools,
   call tool. Connected servers are namespaced (`server__tool`).
 - **Git** — branch, changed files, per-file diff, stage/unstage, commit.
+- **Terminal** — a real PTY shell (PowerShell/cmd on Windows) rendered by a
+  hand-written VT screen with ANSI colour, cursor movement, erase, scrollback,
+  and ConPTY query replies. Toggle with `Ctrl+\`` or the toolbar icon, click to
+  focus and type.
 - **Sessions** — persisted per project under the config dir; reopened on launch.
 - **Projects** — remembered with last-opened timestamp; recursive file tree that
   skips `.git`, `target`, `node_modules`, and other heavy dirs.
@@ -65,12 +69,13 @@ desktop GUI (and later a TUI or daemon) can share.
 cargo test --workspace
 ```
 
-48 tests cover account rotation (including a real SSE socket, a mid-stream
+58 tests cover account rotation (including a real SSE socket, a mid-stream
 restart, and a `/models` probe), OpenAI message mapping, the agent tool loop,
 approval gating, MCP over stdio and HTTP, session persistence, Git
 status/stage/commit, rope undo/redo, path confinement, syntax highlighting,
 markdown rendering, skill parsing, the Myers line diff and hunk apply/revert
-model, and the change ledger that backs per-hunk review.
+model, the change ledger that backs per-hunk review, the VT screen, and a live
+PTY round-trip.
 
 ## Build & run
 
@@ -175,6 +180,7 @@ crates/
   ide-mcp/       MCP client (stdio + Streamable HTTP)
   ide-skills/    SKILL.md discovery
   ide-vcs/       git CLI integration
+  ide-terminal/  PTY + VT screen
   ide-app/       Core facade
   ide-gui/       rush — desktop app
   ide-server/    rushd — daemon stub
@@ -198,7 +204,6 @@ sample skill.
 This is a solid v0.1, not a finished IDE. Missing:
 
 - **LSP** — no diagnostics, completion or go-to-definition yet.
-- **Integrated terminal** — not implemented.
 - **Custom editor widget** — tabs and highlighting work, but the editor is
   egui's multiline widget over the rope core, so no multi-cursor or inline
   diagnostics yet.

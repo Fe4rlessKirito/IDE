@@ -36,6 +36,7 @@ without rewriting the model layer.
 | `ide-core` | IDs, messages, sessions, projects, config schema, Myers line diff. No async, no I/O beyond config files. | serde, uuid |
 | `ide-editor` | Rope buffer (`ropey`), cursor/selection, inverse-edit undo/redo. Frontend-agnostic. | ropey |
 | `ide-vcs` | Git status/diff/stage/commit via the `git` CLI. | — |
+| `ide-terminal` | PTY shell + VT screen (colours, cursor, erase, scrollback). | portable-pty |
 | `ide-provider` | Provider trait, OpenAI-compatible + Anthropic clients, account pool, rotation. | reqwest, tokio |
 | `ide-agent` | Think → tool → observe loop, built-in file tools, permission policy. | ide-provider |
 | `ide-mcp` | MCP client over stdio and Streamable HTTP (JSON-RPC 2.0). | tokio, reqwest |
@@ -107,6 +108,23 @@ the base. That anchoring is the key: `apply(base, hunks, accepted)` rebuilds the
 file from the base plus whichever hunks are accepted, so the UI can toggle any
 hunk (Keep/Undo) in any order and rewrite the file deterministically — no patch
 context tracking, no drift.
+
+## Terminal
+
+`ide-terminal` has two halves:
+
+- **`pty`** spawns a shell on a real pseudo-terminal (`portable-pty`), copies
+  output to the UI over an `mpsc` channel, and writes keystrokes back. `drain()`
+  never blocks; the GUI polls it from a repaint timer while the panel is open.
+- **`vt`** is a small VT emulator: a grid of styled cells plus scrollback. It
+  parses CR/LF/BS/TAB, SGR (16/256/true-color), CUP/CUU/CUD/CUF/CUB, ED/EL, and
+  scroll. It also answers terminal queries — Windows ConPTY sends `ESC[6n` and
+  waits for a cursor-position report before it will paint, so the screen queues
+  replies and the PTY layer writes them back.
+
+The GUI renders each row as runs of equal style (one background rect + one text
+call per run), a beam cursor, and maps egui key events to shell bytes (Ctrl
+combinations, arrows, Home/End, PageUp/Down, Delete/Insert, paste).
 
 ## Editor core
 

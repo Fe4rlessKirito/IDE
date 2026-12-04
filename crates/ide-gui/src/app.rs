@@ -21,6 +21,8 @@ use crate::icons;
 use crate::markdown;
 use crate::theme;
 
+use ide_terminal::Terminal;
+
 /// Messages from the agent worker thread back to the UI thread.
 enum UiMsg {
     Event(AgentEvent),
@@ -215,6 +217,10 @@ pub struct RushApp {
     review: Vec<ReviewFile>,
     show_review: bool,
 
+    terminal: Option<Terminal>,
+    show_terminal: bool,
+    terminal_scroll: usize,
+
     rt: tokio::runtime::Runtime,
     probe_tx: Sender<(String, String)>,
     probe_rx: Receiver<(String, String)>,
@@ -324,6 +330,10 @@ impl RushApp {
             review: Vec::new(),
             show_review: false,
 
+            terminal: None,
+            show_terminal: false,
+            terminal_scroll: 0,
+
             rt: tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -376,6 +386,13 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_REVIEW").is_some() {
             app.seed_demo_review();
+        }
+        if std::env::var_os("RUSH_DEMO_TERM").is_some() {
+            app.show_terminal = true;
+            app.ensure_terminal();
+            if let Some(terminal) = app.terminal.as_mut() {
+                terminal.input(b"Get-ChildItem | Select-Object -First 8\r");
+            }
         }
 
         app
@@ -1177,6 +1194,210 @@ impl RushApp {
         }
     }
 
+    fn ensure_terminal(&mut self) {
+        if self.terminal.is_some() {
+            return;
+        }
+        let cwd = self.active_project_path();
+        match Terminal::spawn(&cwd, 100, 24) {
+            Ok(terminal) => {
+                self.terminal = Some(terminal);
+                self.status = "terminal started".into();
+            }
+            Err(err) => self.status = format!("terminal: {err}"),
+        }
+    }
+
+    fn toggle_terminal(&mut self) {
+        self.show_terminal = !self.show_terminal;
+        if self.show_terminal {
+            self.ensure_terminal();
+            self.terminal_scroll = 0;
+        }
+    }
+
+    fn terminal_panel(&mut self, ctx: &egui::Context) {
+        if !self.show_terminal {
+            return;
+        }
+        self.ensure_terminal();
+
+        let mut close = false;
+        egui::TopBottomPanel::bottom("terminal")
+            .resizable(true)
+            .default_height(240.0)
+            .height_range(110.0..=620.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    icons::icon(ui, icons::Icon::Terminal, 13.0, theme::MUTED);
+                    theme::section_label(ui, "Terminal");
+                    if let Some(term) = self.terminal.as_ref() {
+                        ui.label(
+                            egui::RichText::new(short_path(&term.cwd().display().to_string()))
+                                .color(theme::MUTED)
+                                .size(10.5),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icons::icon_button(ui, icons::Icon::Close, 20.0, theme::MUTED)
+                            .on_hover_text("Close terminal (Ctrl+`)")
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.separator();
+                self.render_terminal(ui);
+            });
+        if close {
+            self.show_terminal = false;
+        }
+    }
+
+    fn render_terminal(&mut self, ui: &mut egui::Ui) {
+        let mut scroll = self.terminal_scroll;
+        // Wheel scrolls back through the screen buffer.
+        let wheel = ui.input(|i| i.raw_scroll_delta.y);
+        let Some(term) = self.terminal.as_mut() else {
+            return;
+        };
+        if term.drain() {
+            ui.ctx().request_repaint();
+        }
+
+        let font = egui::FontId::monospace(12.5);
+        let (char_w, line_h) = ui.fonts(|f| {
+            (
+                f.glyph_width(&font, 'M').max(1.0),
+                f.row_height(&font).max(1.0),
+            )
+        });
+        let available = ui.available_size();
+        let cols = ((available.x / char_w).floor() as u16).max(2);
+        let rows = ((available.y / line_h).floor() as u16).max(2);
+        if (cols, rows) != (term.cols(), term.rows()) {
+            term.resize(cols, rows);
+        }
+
+        let scrollback = term.screen().scrollback_len();
+        if wheel != 0.0 {
+            let step = ((wheel.abs() / 24.0).ceil() as usize).max(1);
+            if wheel > 0.0 {
+                scroll = (scroll + step).min(scrollback);
+            } else {
+                scroll = scroll.saturating_sub(step);
+            }
+        }
+        scroll = scroll.min(scrollback);
+        let start = scrollback - scroll;
+
+        let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0.0, theme::BG);
+
+        let rows_n = term.screen().rows();
+        for row in 0..rows_n {
+            let cells = term.screen().row_cells(start + row);
+            let y = rect.top() + row as f32 * line_h;
+            let mut begin = 0;
+            while begin < cells.len() {
+                let style = cells[begin].style;
+                let mut end = begin + 1;
+                while end < cells.len() && cells[end].style == style {
+                    end += 1;
+                }
+                let text: String = cells[begin..end].iter().map(|cell| cell.ch).collect();
+                let (fg, bg) = resolve_terminal_style(style);
+                let x = rect.left() + begin as f32 * char_w;
+                let width = (end - begin) as f32 * char_w;
+                if bg != theme::BG {
+                    painter.rect_filled(
+                        egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, line_h)),
+                        0.0,
+                        bg,
+                    );
+                }
+                if !text.trim().is_empty() {
+                    painter.text(
+                        egui::pos2(x, y),
+                        egui::Align2::LEFT_TOP,
+                        text,
+                        font.clone(),
+                        fg,
+                    );
+                }
+                if style.underline {
+                    painter.line_segment(
+                        [
+                            egui::pos2(x, y + line_h - 1.0),
+                            egui::pos2(x + width, y + line_h - 1.0),
+                        ],
+                        egui::Stroke::new(1.0, fg),
+                    );
+                }
+                begin = end;
+            }
+        }
+
+        if term.screen().cursor_visible() && scroll == 0 {
+            let (row, col) = term.screen().cursor();
+            let x = rect.left() + col as f32 * char_w;
+            let y = rect.top() + row as f32 * line_h;
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(2.0, line_h)),
+                0.0,
+                theme::TEXT.gamma_multiply(0.85),
+            );
+        }
+
+        // Keyboard input when focused.
+        let input_id = ui.id().with("terminal-input");
+        if response.clicked() {
+            ui.memory_mut(|memory| memory.request_focus(input_id));
+        }
+        if response.double_clicked() {
+            ui.memory_mut(|memory| memory.request_focus(input_id));
+        }
+        let focused = ui.memory(|memory| memory.has_focus(input_id));
+        if focused {
+            let events = ui.input(|i| i.events.clone());
+            let mut bytes = Vec::new();
+            for event in events {
+                match event {
+                    egui::Event::Text(text) => bytes.extend_from_slice(text.as_bytes()),
+                    egui::Event::Paste(text) => bytes.extend_from_slice(text.as_bytes()),
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } => {
+                        if let Some(sequence) = key_sequence(key, modifiers) {
+                            bytes.extend_from_slice(&sequence);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if !bytes.is_empty() {
+                term.input(&bytes);
+                scroll = 0;
+            }
+        }
+
+        if wheel != 0.0 {
+            ui.ctx().request_repaint();
+        }
+        self.terminal_scroll = scroll;
+    }
+
     fn git_window(&mut self, ctx: &egui::Context) {
         let Some((path, text)) = self.git_diff.as_ref() else {
             return;
@@ -1415,6 +1636,7 @@ impl RushApp {
             "New session",
             "Refresh git",
             "Review changes",
+            "Toggle terminal",
             "Fetch models",
             "Test provider",
             "Reconnect MCP",
@@ -1447,6 +1669,7 @@ impl RushApp {
                     self.show_review = true;
                 }
             }
+            "Toggle terminal" => self.toggle_terminal(),
             "Fetch models" => self.fetch_models(),
             "Test provider" => {
                 self.settings_provider = self.provider_id.clone();
@@ -1673,6 +1896,17 @@ impl RushApp {
                             self.save_file();
                         }
                         theme::pill(ui, "Ctrl+P", theme::MUTED, theme::PANEL_ALT);
+                        let tint = if self.show_terminal {
+                            theme::ACCENT
+                        } else {
+                            theme::MUTED
+                        };
+                        if icons::icon_button(ui, icons::Icon::Terminal, 26.0, tint)
+                            .on_hover_text("Terminal (Ctrl+`)")
+                            .clicked()
+                        {
+                            self.toggle_terminal();
+                        }
                     });
                 });
             });
@@ -2743,9 +2977,14 @@ impl eframe::App for RushApp {
         if self.busy && !self.palette_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.stop_agent();
         }
+        // Ctrl+` toggles the integrated terminal.
+        if ctx.input(|i| i.key_pressed(egui::Key::Backtick) && i.modifiers.ctrl) {
+            self.toggle_terminal();
+        }
 
         self.top_bar(ctx);
         self.status_bar(ctx);
+        self.terminal_panel(ctx);
         self.left_panel(ctx);
         self.chat_panel(ctx);
         self.editor_panel(ctx);
@@ -2754,6 +2993,12 @@ impl eframe::App for RushApp {
         self.git_window(ctx);
         self.review_window(ctx);
         self.palette(ctx);
+
+        // Poll the shell while the terminal is visible; egui otherwise sleeps
+        // between input events and would never drain the PTY.
+        if self.show_terminal {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        }
     }
 }
 
@@ -3075,6 +3320,144 @@ fn short_model(model: &str) -> String {
         return "model".to_string();
     }
     model.rsplit('/').next().unwrap_or(model).to_string()
+}
+
+/// Compact path for the terminal header (keep the last two components).
+fn short_path(path: &str) -> String {
+    let parts: Vec<&str> = path
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() <= 2 {
+        return path.to_string();
+    }
+    format!("…/{}/{}", parts[parts.len() - 2], parts[parts.len() - 1])
+}
+
+/// The ANSI 16-colour palette, tuned for a dark background.
+const ANSI_PALETTE: [(u8, u8, u8); 16] = [
+    (0, 0, 0),
+    (205, 49, 49),
+    (13, 188, 121),
+    (229, 229, 16),
+    (36, 114, 200),
+    (188, 63, 188),
+    (17, 168, 205),
+    (229, 229, 229),
+    (102, 102, 102),
+    (241, 76, 76),
+    (35, 209, 139),
+    (245, 245, 67),
+    (59, 142, 234),
+    (214, 112, 214),
+    (41, 184, 219),
+    (255, 255, 255),
+];
+
+fn indexed_color(index: u8) -> egui::Color32 {
+    if (index as usize) < ANSI_PALETTE.len() {
+        let (r, g, b) = ANSI_PALETTE[index as usize];
+        return egui::Color32::from_rgb(r, g, b);
+    }
+    if index < 232 {
+        let n = index - 16;
+        let scale = |value: u8| -> u8 {
+            if value == 0 {
+                0
+            } else {
+                55 + value * 40
+            }
+        };
+        return egui::Color32::from_rgb(scale(n / 36), scale((n % 36) / 6), scale(n % 6));
+    }
+    let grey = 8 + (index - 232) * 10;
+    egui::Color32::from_rgb(grey, grey, grey)
+}
+
+fn terminal_color(color: ide_terminal::Color, fallback: egui::Color32) -> egui::Color32 {
+    match color {
+        ide_terminal::Color::Default => fallback,
+        ide_terminal::Color::Rgb(r, g, b) => egui::Color32::from_rgb(r, g, b),
+        ide_terminal::Color::Indexed(index) => indexed_color(index),
+    }
+}
+
+fn resolve_terminal_style(style: ide_terminal::Style) -> (egui::Color32, egui::Color32) {
+    let mut fg = terminal_color(style.fg, theme::TEXT);
+    let bg = terminal_color(style.bg, theme::BG);
+    if style.bold {
+        if let ide_terminal::Color::Indexed(index) = style.fg {
+            if index < 8 {
+                fg = indexed_color(index + 8);
+            }
+        }
+    }
+    if style.inverse {
+        let f = if fg == theme::TEXT { theme::BG } else { fg };
+        let b = if bg == theme::BG { theme::TEXT } else { bg };
+        return (b, f);
+    }
+    (fg, bg)
+}
+
+/// Map an egui key press to the bytes a shell expects.
+fn key_sequence(key: egui::Key, modifiers: egui::Modifiers) -> Option<Vec<u8>> {
+    use egui::Key;
+
+    if modifiers.ctrl && !modifiers.alt {
+        // Ctrl+V/Ctrl+Shift+V are handled by `Event::Paste`; leave them alone.
+        if matches!(key, Key::V | Key::X) {
+            return None;
+        }
+        let control = match key {
+            Key::A => 0x01,
+            Key::B => 0x02,
+            Key::C => 0x03,
+            Key::D => 0x04,
+            Key::E => 0x05,
+            Key::F => 0x06,
+            Key::G => 0x07,
+            Key::H => 0x08,
+            Key::I => 0x09,
+            Key::J => 0x0a,
+            Key::K => 0x0b,
+            Key::L => 0x0c,
+            Key::M => 0x0d,
+            Key::N => 0x0e,
+            Key::O => 0x0f,
+            Key::P => 0x10,
+            Key::Q => 0x11,
+            Key::R => 0x12,
+            Key::S => 0x13,
+            Key::T => 0x14,
+            Key::U => 0x15,
+            Key::W => 0x17,
+            Key::Y => 0x19,
+            Key::Z => 0x1a,
+            _ => return None,
+        };
+        return Some(vec![control]);
+    }
+
+    let sequence: &[u8] = match key {
+        Key::Enter => b"\r",
+        Key::Backspace => b"\x7f",
+        Key::Tab if modifiers.shift => b"\x1b[Z",
+        Key::Tab => b"\t",
+        Key::Escape => b"\x1b",
+        Key::ArrowUp => b"\x1b[A",
+        Key::ArrowDown => b"\x1b[B",
+        Key::ArrowRight => b"\x1b[C",
+        Key::ArrowLeft => b"\x1b[D",
+        Key::Home => b"\x1b[H",
+        Key::End => b"\x1b[F",
+        Key::PageUp => b"\x1b[5~",
+        Key::PageDown => b"\x1b[6~",
+        Key::Delete => b"\x1b[3~",
+        Key::Insert => b"\x1b[2~",
+        _ => return None,
+    };
+    Some(sequence.to_vec())
 }
 
 /// Icon shown next to the autonomy mode.

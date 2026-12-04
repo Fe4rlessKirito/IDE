@@ -38,6 +38,12 @@ First usable release. A native Rust desktop IDE centered on a headless core.
   Keep all). Undo rewrites the file from its base deterministically, so hunks can
   be toggled in any order. Backed by a dependency-free Myers line diff in
   `ide-core`. A `N changed` button in the status bar reopens the review.
+- **Integrated terminal** — a real PTY (`portable-pty`) running PowerShell/cmd
+  (`$SHELL`/`$RUSH_SHELL` elsewhere) with a hand-written VT screen: SGR colours
+  (16/256/true-color), cursor addressing/movement, erase, scrollback, and
+  automatic replies to ConPTY's device-status queries. Toggle with
+  `Ctrl+\`` or the toolbar icon; click to focus and type. New `ide-terminal`
+  crate (9 screen tests + 1 live-PTY test).
 - **Theme** — warm dark palette (near-black browns, terracotta accent), serif
   display face for headings, hand-drawn vector icon set (no icon font, no
   Unicode glyph fallbacks), rounded cards/pills, and a tuned scroll bar.
@@ -51,10 +57,10 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
-- `cargo test --workspace` — 48 tests.
+- `cargo test --workspace` — 58 tests.
 - `scripts/package.ps1` — release build + zip under `dist/`.
 - `scripts/look-shot.ps1` — `PrintWindow` screenshots of the running app
-  (home, wide conversation, editor+agent, review) for visual checks.
+  (home, wide conversation, editor+agent, review, terminal) for visual checks.
 
 ### Known gaps
 
@@ -62,6 +68,5 @@ First usable release. A native Rust desktop IDE centered on a headless core.
   is not yet rendered by a custom widget (no multi-cursor, no inline
   diagnostics).
 - No LSP integration (diagnostics, completion, go-to-definition).
-- No integrated terminal.
 - `rushd` has no socket transport yet; the GUI runs the core in-process.
 - No installer/signing; packaging is a zip.

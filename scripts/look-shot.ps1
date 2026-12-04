@@ -91,5 +91,10 @@ $env:RUSH_DEMO_REVIEW = '1'
 Capture-Rush -Arguments @() -Out 'shot-review.png'
 Remove-Item Env:RUSH_DEMO_REVIEW
 
+# Integrated terminal running a real shell.
+$env:RUSH_DEMO_TERM = '1'
+Capture-Rush -Arguments @() -Out 'shot-terminal.png'
+Remove-Item Env:RUSH_DEMO_TERM
+
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured shot-home.png, shot-wide.png, shot.png and shot-review.png"
+Write-Host "captured shot-home.png, shot-wide.png, shot.png, shot-review.png and shot-terminal.png"

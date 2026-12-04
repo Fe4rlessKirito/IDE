@@ -8,6 +8,7 @@ members = [
     "crates/ide-skills",
     "crates/ide-editor",
     "crates/ide-vcs",
+    "crates/ide-terminal",
     "crates/ide-app",
     "crates/ide-gui",
     "crates/ide-server",
@@ -28,6 +29,7 @@ ide-mcp = { path = "crates/ide-mcp" }
 ide-skills = { path = "crates/ide-skills" }
 ide-editor = { path = "crates/ide-editor" }
 ide-vcs = { path = "crates/ide-vcs" }
+ide-terminal = { path = "crates/ide-terminal" }
 ide-app = { path = "crates/ide-app" }
 
 # serialization / errors

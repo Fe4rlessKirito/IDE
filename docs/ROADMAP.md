@@ -17,13 +17,12 @@ Pulled forward from later milestones and verified by tests:
 - M5 — skills discovery + catalog injection.
 - M6 — per-project session persistence and resume.
 - M7 (partial) — multi-file tabs, syntax highlighting, Markdown chat, command
-  palette, Git status/diff/stage/commit, provider/MCP settings, and a full
-  sensory pass: warm dark theme, hand-drawn icon set, Claude-style home +
-  composer, breadcrumb, and status line.
+  palette, Git status/diff/stage/commit, provider/MCP settings, a full sensory
+  pass (warm dark theme, hand-drawn icon set, Claude-style home + composer,
+  breadcrumb, status line), and an integrated **PTY terminal** with a VT screen.
 - M8 (partial) — release profile, `scripts/package.ps1`, license, changelog.
 
-Still open: custom rope editor widget, LSP, integrated terminal, daemon socket,
-installer/signing.
+Still open: custom rope editor widget, LSP, daemon socket, installer/signing.
 
 ## M0 — Skeleton ✅ (this commit)
 
