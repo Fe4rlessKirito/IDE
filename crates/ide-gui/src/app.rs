@@ -34,6 +34,7 @@ struct McpResult {
     errors: Vec<(String, String)>,
 }
 
+#[derive(Clone)]
 struct OpenFile {
     path: PathBuf,
     text: String,
@@ -41,10 +42,46 @@ struct OpenFile {
 }
 
 /// One line that matched a find-in-files query.
+#[derive(Clone)]
 struct SearchHit {
     path: PathBuf,
     line: usize,
     preview: String,
+}
+
+/// The tools-side state that belongs to one chat: which tool tab is showing,
+/// the open files/editor, and the last search. Each conversation keeps its own
+/// so switching chats swaps the whole right-hand panel.
+#[derive(Clone)]
+struct ChatWorkspace {
+    show_extras: bool,
+    extra_tab: SidebarTab,
+    files: Vec<OpenFile>,
+    active_file: Option<usize>,
+    cursor: (usize, usize),
+    pending_goto_line: Option<usize>,
+    search_query: String,
+    search_case: bool,
+    search_results: Vec<SearchHit>,
+    terminal_scroll: usize,
+}
+
+impl ChatWorkspace {
+    /// A brand-new chat starts on the Files tab with nothing open.
+    fn fresh() -> Self {
+        Self {
+            show_extras: true,
+            extra_tab: SidebarTab::Files,
+            files: Vec::new(),
+            active_file: None,
+            cursor: (1, 1),
+            pending_goto_line: None,
+            search_query: String::new(),
+            search_case: false,
+            search_results: Vec::new(),
+            terminal_scroll: 0,
+        }
+    }
 }
 
 /// A live tool-call row shown while a turn is running.
@@ -188,14 +225,17 @@ impl Effort {
     }
 }
 
-/// Which pane the left rail is showing. Only one at a time keeps the
-/// sidebar quiet instead of stacking every tool vertically.
+/// A tab in the right "extras" panel. The agent chat is the main surface; these
+/// are the tools the agent (and the user) can drive alongside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SidebarTab {
     Files,
     Search,
     Git,
     Tools,
+    Editor,
+    Terminal,
+    Browser,
 }
 
 pub struct RushApp {
@@ -219,8 +259,8 @@ pub struct RushApp {
     search_case: bool,
     search_results: Vec<SearchHit>,
 
-    /// Which pane (if any) is shown in the centre; `None` = editor or home.
-    main_pane: Option<SidebarTab>,
+    /// Which tool tab the right "extras" panel is showing.
+    extra_tab: SidebarTab,
     show_open_project: bool,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
@@ -273,8 +313,14 @@ pub struct RushApp {
     show_review: bool,
 
     terminal: Option<Terminal>,
-    show_terminal: bool,
+    /// Whether the right-hand "extras" panel (tools) is expanded.
+    show_extras: bool,
     terminal_scroll: usize,
+
+    /// Per-chat tools-side state, parked while another conversation is active.
+    workspaces: HashMap<SessionId, ChatWorkspace>,
+    /// Per-chat terminal shells, parked alongside the workspaces.
+    terminals: HashMap<SessionId, Terminal>,
 
     rt: tokio::runtime::Runtime,
     probe_tx: Sender<(String, String)>,
@@ -374,7 +420,7 @@ impl RushApp {
             search_case: false,
             search_results: Vec::new(),
 
-            main_pane: None,
+            extra_tab: SidebarTab::Files,
             show_open_project: false,
 
             show_home: false,
@@ -416,8 +462,11 @@ impl RushApp {
             show_review: false,
 
             terminal: None,
-            show_terminal: false,
+            show_extras: true,
             terminal_scroll: 0,
+
+            workspaces: HashMap::new(),
+            terminals: HashMap::new(),
 
             rt: tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -473,7 +522,7 @@ impl RushApp {
             app.seed_demo_review();
         }
         if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
-            app.main_pane = Some(SidebarTab::Search);
+            app.extra_tab = SidebarTab::Search;
             app.search_query = "ApprovalGate".into();
             app.run_search();
         }
@@ -484,7 +533,8 @@ impl RushApp {
             app.show_home = true;
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
-            app.show_terminal = true;
+            app.extra_tab = SidebarTab::Terminal;
+            app.show_extras = true;
             app.ensure_terminal();
             if let Some(terminal) = app.terminal.as_mut() {
                 terminal.input(b"Get-ChildItem | Select-Object -First 8\r");
@@ -557,19 +607,22 @@ impl RushApp {
 
         match newest {
             Some(session) => {
-                self.session_id = Some(session.id);
+                self.switch_to_session(session.id);
                 self.chat = session.messages;
                 self.status = format!("resumed “{}”", session.title);
             }
             None => {
                 let session = self.core.create_session(project_id, "New session");
-                self.session_id = Some(session.id);
+                self.switch_to_session(session.id);
                 self.chat.clear();
             }
         }
     }
 
     fn open_file(&mut self, path: PathBuf) {
+        // Opening a file is a user action, so bring the editor forward.
+        self.show_extras = true;
+        self.extra_tab = SidebarTab::Editor;
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             self.active_file = Some(index);
             self.status = format!("switched to {}", path.display());
@@ -1297,57 +1350,12 @@ impl RushApp {
         }
     }
 
+    /// Bring the terminal forward in the extras panel (Ctrl+`).
     fn toggle_terminal(&mut self) {
-        self.show_terminal = !self.show_terminal;
-        if self.show_terminal {
-            self.ensure_terminal();
-            self.terminal_scroll = 0;
-        }
-    }
-
-    fn terminal_panel(&mut self, ctx: &egui::Context) {
-        if !self.show_terminal {
-            return;
-        }
+        self.show_extras = true;
+        self.extra_tab = SidebarTab::Terminal;
         self.ensure_terminal();
-
-        let mut close = false;
-        egui::TopBottomPanel::bottom("terminal")
-            .resizable(true)
-            .default_height(240.0)
-            .height_range(110.0..=620.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme::BG)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                    .inner_margin(egui::Margin::symmetric(10, 4)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    icons::icon(ui, icons::Icon::Terminal, 13.0, theme::MUTED);
-                    theme::section_label(ui, "Terminal");
-                    if let Some(term) = self.terminal.as_ref() {
-                        ui.label(
-                            egui::RichText::new(short_path(&term.cwd().display().to_string()))
-                                .color(theme::MUTED)
-                                .size(10.5),
-                        );
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if icons::icon_button(ui, icons::Icon::Close, 20.0, theme::MUTED)
-                            .on_hover_text("Close terminal (Ctrl+`)")
-                            .clicked()
-                        {
-                            close = true;
-                        }
-                    });
-                });
-                ui.separator();
-                self.render_terminal(ui);
-            });
-        if close {
-            self.show_terminal = false;
-        }
+        self.terminal_scroll = 0;
     }
 
     fn render_terminal(&mut self, ui: &mut egui::Ui) {
@@ -1761,7 +1769,7 @@ impl RushApp {
             "New session" => {
                 if let Some(project_id) = self.active_project {
                     let session = self.core.create_session(project_id, "New session");
-                    self.session_id = Some(session.id);
+                    self.switch_to_session(session.id);
                     self.chat.clear();
                 }
             }
@@ -1912,13 +1920,32 @@ impl RushApp {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
 
-                        // The rest of the bar is home + a drag handle.
+                        // Toggle the right-hand tools panel (chats only — Home
+                        // has no side panel).
+                        if !self.show_home
+                            && icons::icon_button(
+                                ui,
+                                icons::Icon::Panel,
+                                34.0,
+                                if self.show_extras {
+                                    theme::ACCENT
+                                } else {
+                                    theme::MUTED
+                                },
+                            )
+                            .on_hover_text("Tools panel")
+                            .clicked()
+                        {
+                            self.show_extras = !self.show_extras;
+                        }
+
+                        // The rest of the bar is home + chat tabs + a drag handle.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add_space(6.0);
+                            ui.add_space(4.0);
                             if icons::icon_button(
                                 ui,
                                 icons::Icon::Home,
-                                42.0,
+                                38.0,
                                 if self.show_home {
                                     theme::TEXT
                                 } else {
@@ -1931,6 +1958,12 @@ impl RushApp {
                                 self.show_home = !self.show_home;
                                 self.model_menu_open = false;
                             }
+
+                            ui.add_space(2.0);
+                            ui.separator();
+                            ui.add_space(4.0);
+
+                            self.chat_tabs(ui);
 
                             let (_, drag) = ui.allocate_exact_size(
                                 egui::vec2(ui.available_width().max(0.0), 46.0),
@@ -1948,166 +1981,231 @@ impl RushApp {
             });
     }
 
-    /// The top tab strip: pane tabs, open files, and a "+".
-    fn tab_bar(&mut self, ctx: &egui::Context) {
-        if self.show_home {
+    /// The top strip: one tab per recent chat, plus a "+" for a new chat.
+    fn chat_tabs(&mut self, ui: &mut egui::Ui) {
+        let Some(project) = self.active_project else {
             return;
+        };
+        let sessions: Vec<ide_core::Session> = self
+            .core
+            .sessions(project)
+            .iter()
+            .rev()
+            .take(8)
+            .cloned()
+            .collect();
+        let mut activate: Option<SessionId> = None;
+        for session in sessions.iter().rev() {
+            let selected = self.session_id == Some(session.id);
+            if chat_tab(ui, &session.title, selected).clicked() {
+                activate = Some(session.id);
+            }
         }
-        let frame = egui::Frame::NONE
-            .fill(theme::BG)
-            .inner_margin(egui::Margin::symmetric(10, 9))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER));
-        egui::TopBottomPanel::top("tabs")
-            .exact_height(56.0)
-            .frame(frame)
+        if icons::icon_button(ui, icons::Icon::Plus, 28.0, theme::MUTED)
+            .on_hover_text("New chat")
+            .clicked()
+        {
+            self.new_session_from_home();
+        }
+        if let Some(id) = activate {
+            if let Some(session) = sessions.into_iter().find(|session| session.id == id) {
+                self.resume_session(session);
+            }
+        }
+    }
+
+    /// The right "extras" panel: its own tab system for the tools the agent and
+    /// the user drive alongside the main conversation.
+    fn extra_panel(&mut self, ctx: &egui::Context) {
+        egui::SidePanel::right("extras")
+            .resizable(true)
+            .default_width(620.0)
+            .width_range(320.0..=1200.0)
+            .frame(egui::Frame::NONE.fill(theme::BG))
             .show(ctx, |ui| {
-                let strip = ui.max_rect();
-                // A content-sized area anchored top-center keeps the tab group
-                // centered no matter how many files are open.
-                egui::Area::new(egui::Id::new("tab-strip-group"))
-                    .order(egui::Order::Middle)
-                    .anchor(
-                        egui::Align2::CENTER_CENTER,
-                        egui::vec2(0.0, strip.center().y - ctx.screen_rect().center().y),
-                    )
-                    .show(ctx, |ui| {
-                        ui.horizontal(|ui| {
-                            for (tab, icon, label) in [
-                                (SidebarTab::Files, icons::Icon::File, "Files"),
-                                (SidebarTab::Search, icons::Icon::Search, "Search"),
-                                (SidebarTab::Git, icons::Icon::Branch, "Git"),
-                                (SidebarTab::Tools, icons::Icon::Sliders, "Tools"),
-                            ] {
-                                let selected = self.main_pane == Some(tab);
-                                if pane_tab(ui, icon, label, selected).clicked() {
-                                    self.main_pane = Some(tab);
-                                }
-                            }
-
-                            let mut activate = None;
-                            let mut close_tab = None;
-                            if !self.files.is_empty() {
-                                ui.add_space(6.0);
-                                ui.separator();
-                                ui.add_space(6.0);
-                                for (index, file) in self.files.iter().enumerate() {
-                                    let name = file
-                                        .path
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| file.path.display().to_string());
-                                    let selected =
-                                        self.main_pane.is_none() && self.active_file == Some(index);
-                                    if tab_button(ui, &name, file.dirty, selected).clicked() {
-                                        activate = Some(index);
-                                    }
-                                    if icons::icon_button(
-                                        ui,
-                                        icons::Icon::Close,
-                                        24.0,
-                                        theme::MUTED,
-                                    )
-                                    .clicked()
-                                    {
-                                        close_tab = Some(index);
-                                    }
-                                }
-                            }
-
-                            if icons::icon_button(ui, icons::Icon::Plus, 30.0, theme::MUTED)
-                                .on_hover_text("New tab")
-                                .clicked()
-                            {
-                                self.palette_open = true;
-                                self.palette_query.clear();
-                                self.palette_index = 0;
-                            }
-
-                            if let Some(index) = activate {
-                                self.main_pane = None;
-                                self.active_file = Some(index);
-                            }
-                            if let Some(index) = close_tab {
-                                self.close_file(index);
-                            }
-                        });
-                    });
-
-                // Terminal toggle pinned to the right edge.
-                let size = 36.0;
-                let button = egui::Rect::from_center_size(
-                    egui::pos2(strip.right() - 12.0 - size / 2.0, strip.center().y),
-                    egui::vec2(size, size),
-                );
-                let response = ui
-                    .interact(
-                        button,
-                        ui.id().with("terminal-toggle"),
-                        egui::Sense::click(),
-                    )
-                    .on_hover_text("Terminal (Ctrl+`)");
-                if response.hovered() {
-                    ui.painter().rect_filled(
-                        button,
-                        egui::CornerRadius::same(7),
-                        ui.visuals().widgets.hovered.bg_fill,
-                    );
-                }
-                let tint = if self.show_terminal {
-                    theme::ACCENT
-                } else if response.hovered() {
-                    ui.visuals().strong_text_color()
-                } else {
-                    theme::MUTED
-                };
-                icons::paint(
-                    ui.painter(),
-                    button.center(),
-                    icons::GLYPH,
-                    tint,
-                    icons::Icon::Terminal,
-                );
-                if response.clicked() {
-                    self.toggle_terminal();
+                ui.add_space(5.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (tab, icon, label) in [
+                        (SidebarTab::Files, icons::Icon::File, "Files"),
+                        (SidebarTab::Search, icons::Icon::Search, "Search"),
+                        (SidebarTab::Git, icons::Icon::Branch, "Git"),
+                        (SidebarTab::Editor, icons::Icon::Edit, "Editor"),
+                        (SidebarTab::Terminal, icons::Icon::Terminal, "Terminal"),
+                        (SidebarTab::Browser, icons::Icon::Globe, "Browser"),
+                        (SidebarTab::Tools, icons::Icon::Sliders, "Tools"),
+                    ] {
+                        if pane_tab(ui, icon, label, self.extra_tab == tab).clicked() {
+                            self.extra_tab = tab;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+                match self.extra_tab {
+                    SidebarTab::Files => self.files_pane(ui),
+                    SidebarTab::Search => self.search_pane(ui),
+                    SidebarTab::Git => self.git_pane(ui),
+                    SidebarTab::Tools => self.tools_pane(ui),
+                    SidebarTab::Editor => self.editor_content(ui),
+                    SidebarTab::Terminal => self.terminal_content(ui),
+                    SidebarTab::Browser => self.browser_content(ui),
                 }
             });
     }
 
-    /// A pane shown in the centre (Files / Search / Git / Tools).
-    fn pane_view(&mut self, ui: &mut egui::Ui, tab: SidebarTab) {
-        let width = (ui.available_width() - 48.0).clamp(520.0, 960.0);
-        let side = ((ui.available_width() - width) * 0.5).max(0.0);
-        let height = (ui.available_height() - 8.0).max(120.0);
-        ui.horizontal(|ui| {
-            ui.add_space(side);
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, height),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    ui.add_space(12.0);
-                    theme::section_label(
-                        ui,
-                        match tab {
-                            SidebarTab::Files => "Files",
-                            SidebarTab::Search => "Search in files",
-                            SidebarTab::Git => "Source control",
-                            SidebarTab::Tools => "Skills & MCP",
-                        },
-                    );
-                    ui.add_space(8.0);
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| match tab {
-                            SidebarTab::Files => self.files_pane(ui),
-                            SidebarTab::Search => self.search_pane(ui),
-                            SidebarTab::Git => self.git_pane(ui),
-                            SidebarTab::Tools => self.tools_pane(ui),
-                        });
-                },
-            );
+    /// The Editor tools tab: open-file pills plus the code editor.
+    fn editor_content(&mut self, ui: &mut egui::Ui) {
+        let mut activate = None;
+        let mut close_tab = None;
+        ui.horizontal_wrapped(|ui| {
+            if self.files.is_empty() {
+                ui.label(
+                    egui::RichText::new("No file open")
+                        .color(theme::MUTED)
+                        .size(11.5),
+                );
+            }
+            for (index, file) in self.files.iter().enumerate() {
+                let name = file
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.path.display().to_string());
+                let selected = self.active_file == Some(index);
+                if tab_button(ui, &name, file.dirty, selected).clicked() {
+                    activate = Some(index);
+                }
+                if icons::icon_button(ui, icons::Icon::Close, 22.0, theme::MUTED).clicked() {
+                    close_tab = Some(index);
+                }
+            }
         });
+        if let Some(index) = activate {
+            self.active_file = Some(index);
+        }
+        if let Some(index) = close_tab {
+            self.close_file(index);
+        }
+        ui.separator();
+
+        let Some(index) = self.active_file.filter(|index| *index < self.files.len()) else {
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("Open a file from Files, or the command palette.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            self.breadcrumb(ui, index);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::ghost_button(ui, "Save").clicked() {
+                    self.save_file();
+                }
+            });
+        });
+        ui.separator();
+
+        let language = Language::from_path(&self.files[index].path);
+        let goto_line = self.pending_goto_line.take();
+        let mut changed = false;
+        let mut cursor = self.cursor;
+        {
+            let text = &mut self.files[index].text;
+            let goto_index = goto_line.map(|line| {
+                let mut index = 0usize;
+                for (i, part) in text.split('\n').enumerate() {
+                    if i + 1 >= line {
+                        break;
+                    }
+                    index += part.chars().count() + 1;
+                }
+                index
+            });
+            let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
+                let mut job = highlight::highlight(string, language);
+                job.wrap.max_width = wrap_width;
+                ui.fonts(|fonts| fonts.layout_job(job))
+            };
+
+            let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+            if let Some(line) = goto_line {
+                let row_height = ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
+                area = area.vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
+            }
+            area.show(ui, |ui| {
+                let output = egui::TextEdit::multiline(text)
+                    .font(egui::TextStyle::Monospace)
+                    .code_editor()
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(30)
+                    .layouter(&mut layouter)
+                    .show(ui);
+                changed = output.response.changed();
+                if let Some(index) = goto_index {
+                    let mut state = output.state.clone();
+                    let position = egui::text::CCursor::new(index.min(text.chars().count()));
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(position)));
+                    state.store(ui.ctx(), output.response.id);
+                    output.response.request_focus();
+                }
+                if let Some(range) = output.cursor_range {
+                    let prefix: String = text.chars().take(range.primary.ccursor.index).collect();
+                    let line = prefix.matches('\n').count() + 1;
+                    let column = prefix
+                        .rsplit('\n')
+                        .next()
+                        .map(|line| line.chars().count())
+                        .unwrap_or(0)
+                        + 1;
+                    cursor = (line, column);
+                }
+            });
+        }
+        self.cursor = cursor;
+        if changed {
+            self.files[index].dirty = true;
+        }
     }
 
+    /// The Terminal tools tab.
+    fn terminal_content(&mut self, ui: &mut egui::Ui) {
+        self.ensure_terminal();
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::Terminal, icons::GLYPH, theme::MUTED);
+            theme::section_label(ui, "Terminal");
+            if let Some(term) = self.terminal.as_ref() {
+                ui.label(
+                    egui::RichText::new(short_path(&term.cwd().display().to_string()))
+                        .color(theme::MUTED)
+                        .size(10.5),
+                );
+            }
+        });
+        ui.separator();
+        self.render_terminal(ui);
+    }
+
+    /// The Browser tools tab (placeholder until an embedded browser lands).
+    fn browser_content(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::Globe, icons::GLYPH, theme::MUTED);
+            theme::section_label(ui, "Browser");
+        });
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("The embedded browser is not wired up yet.")
+                .color(theme::MUTED)
+                .size(12.0),
+        );
+    }
+
+    /// A pane shown in the centre (Files / Search / Git / Tools).
     fn files_pane(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if self.show_open_project {
@@ -2146,7 +2244,7 @@ impl RushApp {
                 icons::icon(ui, icons::Icon::File, icons::GLYPH, theme::MUTED);
                 if ui.selectable_label(is_open, name).clicked() {
                     self.open_file(path);
-                    self.main_pane = None;
+                    self.extra_tab = SidebarTab::Editor;
                 }
             });
         }
@@ -2202,7 +2300,7 @@ impl RushApp {
         }
         if let Some(index) = goto {
             self.open_search_hit(index);
-            self.main_pane = None;
+            self.extra_tab = SidebarTab::Editor;
         }
     }
 
@@ -2321,25 +2419,6 @@ impl RushApp {
                 });
             }
         }
-    }
-
-    fn chat_panel(&mut self, ctx: &egui::Context) {
-        if self.show_home {
-            return;
-        }
-        // With no file open, the conversation gets the whole window instead of
-        // a narrow dock (see `chat_main`).
-        if self.active_file.is_none() {
-            return;
-        }
-        egui::SidePanel::right("chat")
-            .resizable(true)
-            .default_width(460.0)
-            .width_range(340.0..=680.0)
-            .show(ctx, |ui| {
-                ui.add_space(6.0);
-                self.agent_body(ui);
-            });
     }
 
     /// The agent surface: status row, transcript, docked composer.
@@ -2834,17 +2913,39 @@ impl RushApp {
                     |ui| {
                         self.composer(ui, false);
                         ui.add_space(12.0);
-                        let mut chosen = None;
                         ui.horizontal_wrapped(|ui| {
-                            for (icon, label) in starter_chips() {
-                                if chip_button(ui, icon, label).clicked() {
-                                    chosen = Some(label.to_string());
+                            if chip_button(ui, icons::Icon::List, "Review")
+                                .on_hover_text("Review changes (Ctrl+Alt+R)")
+                                .clicked()
+                            {
+                                if self.review.is_empty() {
+                                    self.report_error("no changes to review");
+                                } else {
+                                    self.show_review = true;
                                 }
                             }
+                            if chip_button(ui, icons::Icon::Globe, "Browser")
+                                .on_hover_text("Browser (Ctrl+Alt+B)")
+                                .clicked()
+                            {
+                                self.extra_tab = SidebarTab::Browser;
+                                self.show_extras = true;
+                            }
+                            if chip_button(ui, icons::Icon::Terminal, "Terminal")
+                                .on_hover_text("Terminal (Ctrl+Alt+T)")
+                                .clicked()
+                            {
+                                self.toggle_terminal();
+                            }
+                            if chip_button(ui, icons::Icon::File, "Open file")
+                                .on_hover_text("Open file (Ctrl+Alt+P)")
+                                .clicked()
+                            {
+                                self.palette_open = true;
+                                self.palette_query.clear();
+                                self.palette_index = 0;
+                            }
                         });
-                        if let Some(chosen) = chosen {
-                            self.input = chosen;
-                        }
                     },
                 );
             },
@@ -3126,8 +3227,58 @@ impl RushApp {
         self.status = "project selected".into();
     }
 
+    /// Capture the current tools-side state for the active chat.
+    fn snapshot_workspace(&self) -> ChatWorkspace {
+        ChatWorkspace {
+            show_extras: self.show_extras,
+            extra_tab: self.extra_tab,
+            files: self.files.clone(),
+            active_file: self.active_file,
+            cursor: self.cursor,
+            pending_goto_line: self.pending_goto_line,
+            search_query: self.search_query.clone(),
+            search_case: self.search_case,
+            search_results: self.search_results.clone(),
+            terminal_scroll: self.terminal_scroll,
+        }
+    }
+
+    fn adopt_workspace(&mut self, workspace: ChatWorkspace) {
+        self.show_extras = workspace.show_extras;
+        self.extra_tab = workspace.extra_tab;
+        self.files = workspace.files;
+        self.active_file = workspace.active_file;
+        self.cursor = workspace.cursor;
+        self.pending_goto_line = workspace.pending_goto_line;
+        self.search_query = workspace.search_query;
+        self.search_case = workspace.search_case;
+        self.search_results = workspace.search_results;
+        self.terminal_scroll = workspace.terminal_scroll;
+    }
+
+    /// Save the current chat's tools-side state and load `id`'s. The terminal
+    /// shell (if any) is parked and swapped alongside, so each chat keeps its
+    /// own editor, searches and shell.
+    fn switch_to_session(&mut self, id: SessionId) {
+        if let Some(previous) = self.session_id {
+            if previous != id {
+                self.workspaces.insert(previous, self.snapshot_workspace());
+                if let Some(terminal) = self.terminal.take() {
+                    self.terminals.insert(previous, terminal);
+                }
+            }
+        }
+        self.session_id = Some(id);
+        let workspace = self
+            .workspaces
+            .remove(&id)
+            .unwrap_or_else(ChatWorkspace::fresh);
+        self.adopt_workspace(workspace);
+        self.terminal = self.terminals.remove(&id);
+    }
+
     fn resume_session(&mut self, session: ide_core::Session) {
-        self.session_id = Some(session.id);
+        self.switch_to_session(session.id);
         self.chat = session.messages;
         self.status = format!("resumed “{}”", session.title);
         self.show_home = false;
@@ -3148,7 +3299,7 @@ impl RushApp {
         };
         self.active_project = Some(project);
         let session = self.core.create_session(project, "New session");
-        self.session_id = Some(session.id);
+        self.switch_to_session(session.id);
         self.chat.clear();
         self.show_home = false;
         self.status = "new session".into();
@@ -3318,111 +3469,23 @@ impl RushApp {
         }
     }
 
-    fn editor_panel(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if self.show_home {
-                self.home_dashboard(ui);
-                return;
-            }
-            if let Some(tab) = self.main_pane {
-                self.pane_view(ui, tab);
-                return;
-            }
-            if self.active_file.is_none() {
+    /// The main surface: the agent conversation. The tools live in the right
+    /// "extras" panel, so this is always where you talk to the agent — or the
+    /// home dashboard, or the welcome/composer when there is no history yet.
+    fn main_panel(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(theme::BG))
+            .show(ctx, |ui| {
+                if self.show_home {
+                    self.home_dashboard(ui);
+                    return;
+                }
                 if self.chat.is_empty() && !self.busy {
                     self.home_panel(ui);
                 } else {
                     self.chat_main(ui);
                 }
-                return;
-            }
-
-            egui::Frame::NONE
-                .fill(theme::PANEL)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if let Some(index) = self.active_file.filter(|i| *i < self.files.len()) {
-                            self.breadcrumb(ui, index);
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::ghost_button(ui, "Save").clicked() {
-                                self.save_file();
-                            }
-                        });
-                    });
-                });
-            ui.separator();
-
-            let Some(index) = self.active_file.filter(|index| *index < self.files.len()) else {
-                return;
-            };
-
-            let language = Language::from_path(&self.files[index].path);
-            let goto_line = self.pending_goto_line.take();
-            let mut changed = false;
-            let mut cursor = self.cursor;
-            {
-                let text = &mut self.files[index].text;
-                let goto_index = goto_line.map(|line| {
-                    let mut index = 0usize;
-                    for (i, part) in text.split('\n').enumerate() {
-                        if i + 1 >= line {
-                            break;
-                        }
-                        index += part.chars().count() + 1;
-                    }
-                    index
-                });
-                let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
-                    let mut job = highlight::highlight(string, language);
-                    job.wrap.max_width = wrap_width;
-                    ui.fonts(|fonts| fonts.layout_job(job))
-                };
-
-                let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
-                if let Some(line) = goto_line {
-                    let row_height =
-                        ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
-                    area = area.vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
-                }
-                area.show(ui, |ui| {
-                    let output = egui::TextEdit::multiline(text)
-                        .font(egui::TextStyle::Monospace)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .layouter(&mut layouter)
-                        .show(ui);
-                    changed = output.response.changed();
-                    if let Some(index) = goto_index {
-                        let mut state = output.state.clone();
-                        let position = egui::text::CCursor::new(index.min(text.chars().count()));
-                        state
-                            .cursor
-                            .set_char_range(Some(egui::text::CCursorRange::one(position)));
-                        state.store(ui.ctx(), output.response.id);
-                        output.response.request_focus();
-                    }
-                    if let Some(range) = output.cursor_range {
-                        let prefix: String =
-                            text.chars().take(range.primary.ccursor.index).collect();
-                        let line = prefix.matches('\n').count() + 1;
-                        let column = prefix
-                            .rsplit('\n')
-                            .next()
-                            .map(|line| line.chars().count())
-                            .unwrap_or(0)
-                            + 1;
-                        cursor = (line, column);
-                    }
-                });
-            }
-            self.cursor = cursor;
-            if changed {
-                self.files[index].dirty = true;
-            }
-        });
+            });
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -3694,6 +3757,21 @@ impl eframe::App for RushApp {
             self.palette_query.clear();
             self.palette_index = 0;
         }
+        // Quick actions that mirror the welcome buttons and the tools panel.
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::R)) {
+            if self.review.is_empty() {
+                self.report_error("no changes to review");
+            } else {
+                self.show_review = true;
+            }
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::B)) {
+            self.extra_tab = SidebarTab::Browser;
+            self.show_extras = true;
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::T)) {
+            self.toggle_terminal();
+        }
         // Shift+Tab cycles autonomy mode (as in Claude Code / Cursor).
         if ctx.input(|i| i.key_pressed(egui::Key::Tab) && i.modifiers.shift) {
             self.mode = self.mode.next();
@@ -3708,10 +3786,10 @@ impl eframe::App for RushApp {
         }
 
         self.top_bar(ctx);
-        self.tab_bar(ctx);
-        self.terminal_panel(ctx);
-        self.chat_panel(ctx);
-        self.editor_panel(ctx);
+        if self.show_extras && !self.show_home {
+            self.extra_panel(ctx);
+        }
+        self.main_panel(ctx);
         self.settings_window(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);
@@ -3721,9 +3799,9 @@ impl eframe::App for RushApp {
         self.model_menu(ctx);
         self.error_pill(ctx);
 
-        // Poll the shell while the terminal is visible; egui otherwise sleeps
-        // between input events and would never drain the PTY.
-        if self.show_terminal {
+        // Poll the shell while the terminal tab is visible; egui otherwise
+        // sleeps between input events and would never drain the PTY.
+        if self.show_extras && !self.show_home && self.extra_tab == SidebarTab::Terminal {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
@@ -4487,16 +4565,6 @@ fn mode_icon(mode: AgentMode) -> icons::Icon {
     }
 }
 
-/// Prompt starters shown under the welcome composer.
-fn starter_chips() -> [(icons::Icon, &'static str); 4] {
-    [
-        (icons::Icon::List, "Review changes"),
-        (icons::Icon::File, "Explain file"),
-        (icons::Icon::Terminal, "Fix the build"),
-        (icons::Icon::Check, "Add tests"),
-    ]
-}
-
 /// A rounded pill button with a leading icon.
 fn chip_button(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> egui::Response {
     let inner = egui::Frame::NONE
@@ -4615,6 +4683,46 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
     }
 
     response
+}
+
+/// A conversation tab in the top strip (one per recent chat).
+fn chat_tab(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
+    let fill = if selected {
+        theme::ELEVATED
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let stroke = if selected {
+        egui::Stroke::new(1.0, theme::BORDER)
+    } else {
+        egui::Stroke::NONE
+    };
+    let inner = egui::Frame::NONE
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(12, 7))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                icons::icon(
+                    ui,
+                    icons::Icon::Chat,
+                    15.0,
+                    if selected {
+                        theme::ACCENT
+                    } else {
+                        theme::MUTED
+                    },
+                );
+                ui.label(
+                    egui::RichText::new(truncate(title, 24))
+                        .size(13.0)
+                        .color(if selected { theme::TEXT } else { theme::MUTED }),
+                );
+            });
+        });
+    let id = ui.id().with(("chat-tab", title));
+    ui.interact(inner.response.rect, id, egui::Sense::click())
 }
 
 const IGNORED_DIRS: &[&str] = &[

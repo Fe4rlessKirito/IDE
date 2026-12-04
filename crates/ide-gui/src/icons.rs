@@ -41,10 +41,12 @@ pub enum Icon {
     Dot,
     Home,
     Search,
+    Globe,
     ChevronDown,
     ChevronRight,
     Gear,
     Grid,
+    Panel,
     Edit,
     Help,
     Alert,
@@ -55,7 +57,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 27] = [
+    pub const ALL: [Icon; 29] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
@@ -73,10 +75,12 @@ impl Icon {
         Icon::Dot,
         Icon::Home,
         Icon::Search,
+        Icon::Globe,
         Icon::ChevronDown,
         Icon::ChevronRight,
         Icon::Gear,
         Icon::Grid,
+        Icon::Panel,
         Icon::Edit,
         Icon::Help,
         Icon::Alert,
@@ -105,10 +109,12 @@ impl Icon {
             Icon::Dot => "dot",
             Icon::Home => "home",
             Icon::Search => "search",
+            Icon::Globe => "globe",
             Icon::ChevronDown => "chevron-down",
             Icon::ChevronRight => "chevron-right",
             Icon::Gear => "gear",
             Icon::Grid => "grid",
+            Icon::Panel => "panel",
             Icon::Edit => "edit",
             Icon::Help => "help",
             Icon::Alert => "alert",
@@ -253,6 +259,20 @@ fn primitives(icon: Icon) -> Vec<Prim> {
             Ring((10.5, 10.5), 6.2),
             Stroke(vec![(15.0, 15.0), (20.5, 20.5)], false),
         ],
+        Icon::Globe => {
+            // A circle, the equator, and one meridian ellipse.
+            let steps = 40;
+            let mut meridian = Vec::with_capacity(steps);
+            for step in 0..steps {
+                let theta = (step as f32) / (steps as f32) * TAU;
+                meridian.push((12.0 + 4.3 * theta.sin(), 12.0 - 9.0 * theta.cos()));
+            }
+            vec![
+                Ring((12.0, 12.0), 9.0),
+                Stroke(vec![(3.0, 12.0), (21.0, 12.0)], false),
+                Stroke(meridian, true),
+            ]
+        }
         Icon::ChevronDown => vec![Stroke(vec![(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)], false)],
         Icon::ChevronRight => vec![Stroke(vec![(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)], false)],
         Icon::Gear => {
@@ -284,6 +304,10 @@ fn primitives(icon: Icon) -> Vec<Prim> {
             Fill(rect(14.0, 5.0, 19.0, 10.0)),
             Fill(rect(5.0, 14.0, 10.0, 19.0)),
             Fill(rect(14.0, 14.0, 19.0, 19.0)),
+        ],
+        Icon::Panel => vec![
+            Stroke(rect(3.5, 4.5, 20.5, 19.5), true),
+            Stroke(vec![(15.0, 4.5), (15.0, 19.5)], false),
         ],
         Icon::Edit => vec![
             Stroke(

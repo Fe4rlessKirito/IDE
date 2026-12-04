@@ -4,12 +4,21 @@
 
 ### Changed
 
+- **Chat-first layout** — the agent conversation is now the main surface (centre),
+  the top strip is a tab per recent chat with a `+` for a new one, and the tools
+  live in a **right-hand side panel with its own tab system**: Files · Search ·
+  Git · Editor · Terminal · Browser · Tools. This replaces the centred
+  Files/Search/Git/Tools strip and the old right-docked conversation. The
+  welcome screen offers Review · Browser · Terminal · Open file quick actions
+  (`Ctrl+Alt+R/B/T/P`).
+- **The tools panel belongs to each chat** — every conversation keeps its own
+  open files, active tab, searches and terminal shell, swapped when you switch
+  chats. It is hidden on Home, which has no side panel.
+- New icons: a globe (Browser) and a panel (tools toggle).
 - **UI overhaul** — stripped the top-bar brand cluster (logo, "R… Rush", "no
   account") and the right-hand text buttons (`Ctrl+P`, Save, Settings). The chrome
-  is now a single top bar (home · project · settings icon), a **tab strip** with
-  center tabs for **Files · Search · Git · Tools** plus open files and a terminal
-  toggle, and the **agent conversation docked to the right**. Home and the
-  composer are centered.
+  is now a single drawn top bar (home · chat tabs · tools-panel toggle ·
+  window controls). Home and the composer are centered.
 - **Windows are dialogs now** — Settings, Review, Approval, Help, the git diff
   and the command palette render as centered, non-movable modals with a dimmed
   backdrop instead of draggable windows. Dropdowns (model picker) get a milder
@@ -22,9 +31,6 @@
   styles so buttons match across panels. A dev gallery (`RUSH_DEMO_ICONS`,
   `scripts/icon-shot.ps1`) lays every glyph out at 128px. Removed the last
   brand marks (the starburst glyph is gone).
-- **Centered tab strip** — the pane tabs (Files · Search · Git · Tools) and open
-  files sit centred in the top strip, with the terminal toggle pinned to the
-  right edge; the strip and its tabs are taller and easier to hit.
 - **Custom title bar** — the window is now borderless (no OS title bar) with a
   drawn title bar: home at the top-left, classic minimize / maximize / close at
   the top-right, and drag-anywhere to move it.
