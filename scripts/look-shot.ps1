@@ -35,7 +35,7 @@ function Capture-Rush {
     else {
         $p = Start-Process $exe -PassThru
     }
-    Start-Sleep -Seconds 6
+    Start-Sleep -Seconds 7
 
     $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 20; $i++) {
@@ -58,11 +58,26 @@ function Capture-Rush {
     # PrintWindow asks the window to paint itself, so the capture is exact and
     # independent of z-order, shadow, or the invisible resize border.
     $bmp = New-Object System.Drawing.Bitmap $width, $height
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $hdc = $g.GetHdc()
-    [WinCap]::PrintWindow($hwnd, $hdc, 2) | Out-Null
-    $g.ReleaseHdc($hdc)
-    $g.Dispose()
+    for ($attempt = 0; $attempt -lt 4; $attempt++) {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $hdc = $g.GetHdc()
+        [WinCap]::PrintWindow($hwnd, $hdc, 2) | Out-Null
+        $g.ReleaseHdc($hdc)
+        $g.Dispose()
+        # A freshly-created GPU surface can come back black on the first frame;
+        # sample a few points and retry until something was actually painted.
+        $lit = $false
+        foreach ($pt in @(
+                @(30, 70),
+                @([int]($width / 2), [int]($height / 2)),
+                @(($width - 40), 60)
+            )) {
+            $c = $bmp.GetPixel($pt[0], $pt[1])
+            if (($c.R + $c.G + $c.B) -gt 30) { $lit = $true; break }
+        }
+        if ($lit) { break }
+        Start-Sleep -Seconds 2
+    }
     $bmp.Save((Join-Path $repo $Out), [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

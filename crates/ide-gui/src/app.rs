@@ -176,6 +176,16 @@ impl Effort {
     }
 }
 
+/// Which pane the left rail is showing. Only one at a time keeps the
+/// sidebar quiet instead of stacking every tool vertically.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidebarTab {
+    Files,
+    Search,
+    Git,
+    Tools,
+}
+
 pub struct RushApp {
     core: Core,
 
@@ -196,6 +206,10 @@ pub struct RushApp {
     search_query: String,
     search_case: bool,
     search_results: Vec<SearchHit>,
+
+    /// Sidebar pane selector and the collapsible "open folder" row.
+    sidebar_tab: SidebarTab,
+    show_open_project: bool,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
     show_home: bool,
@@ -342,6 +356,9 @@ impl RushApp {
             search_case: false,
             search_results: Vec::new(),
 
+            sidebar_tab: SidebarTab::Files,
+            show_open_project: false,
+
             show_home: false,
             home_query: String::new(),
             show_help: false,
@@ -436,6 +453,7 @@ impl RushApp {
             app.seed_demo_review();
         }
         if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
+            app.sidebar_tab = SidebarTab::Search;
             app.search_query = "ApprovalGate".into();
             app.run_search();
         }
@@ -1969,321 +1987,280 @@ impl RushApp {
         egui::SidePanel::left("left")
             .resizable(true)
             .default_width(250.0)
-            .width_range(200.0..=380.0)
+            .width_range(220.0..=380.0)
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("Project folder")
-                                .color(theme::MUTED)
-                                .size(10.0),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.project_path)
-                                .desired_width(f32::INFINITY)
-                                .cursor_at_end(true)
-                                .hint_text("path to a repository…"),
-                        );
-                        ui.horizontal(|ui| {
-                            if ui.button("Open").clicked() {
-                                self.open_project();
-                            }
-                            let project = self
-                                .active_project
-                                .and_then(|id| {
-                                    self.core.config().projects.iter().find(|p| p.id == id)
-                                })
-                                .map(|p| p.name.clone());
-                            if let Some(name) = project {
-                                theme::pill(ui, &name, theme::ACCENT, theme::ACCENT_DIM);
-                            }
-                        });
+                ui.add_space(6.0);
 
-                        theme::section(ui, "Projects");
-
-                        let projects = self.core.config().projects.clone();
-                        for project in projects {
-                            let selected = self.active_project == Some(project.id);
-                            ui.horizontal(|ui| {
-                                icons::icon(ui, icons::Icon::Folder, 14.0, theme::MUTED);
-                                if ui
-                                    .selectable_label(selected, project.name.clone())
-                                    .clicked()
-                                {
-                                    self.active_project = Some(project.id);
-                                    self.status = format!("project: {}", project.path.display());
-                                }
-                            });
-                        }
-
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            theme::section_label(ui, "Sessions");
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("+").clicked() {
-                                        if let Some(project_id) = self.active_project {
-                                            let session =
-                                                self.core.create_session(project_id, "New session");
-                                            self.session_id = Some(session.id);
-                                            self.chat.clear();
-                                            self.status = "new session".into();
-                                        }
-                                    }
-                                },
-                            );
-                        });
-                        if let Some(project_id) = self.active_project {
-                            let sessions = self.core.sessions(project_id).to_vec();
-                            if sessions.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("no sessions")
-                                        .color(theme::MUTED)
-                                        .size(12.0),
-                                );
-                            }
-                            for session in sessions {
-                                let selected = self.session_id == Some(session.id);
-                                if ui
-                                    .selectable_label(selected, session.title.clone())
-                                    .clicked()
-                                {
-                                    self.session_id = Some(session.id);
-                                    self.chat = session.messages;
-                                    self.status = format!("resumed “{}”", session.title);
-                                }
-                            }
+                // Active project + a button that reveals the open-folder field.
+                let project = self
+                    .active_project
+                    .and_then(|id| self.core.config().projects.iter().find(|p| p.id == id))
+                    .map(|p| p.name.clone());
+                ui.horizontal(|ui| {
+                    icons::icon(ui, icons::Icon::Folder, 14.0, theme::MUTED);
+                    ui.label(
+                        egui::RichText::new(truncate_chars(
+                            project.as_deref().unwrap_or("No project"),
+                            24,
+                        ))
+                        .color(theme::TEXT)
+                        .size(12.5)
+                        .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tint = if self.show_open_project {
+                            theme::ACCENT
                         } else {
-                            ui.label(
-                                egui::RichText::new("open a project to start")
-                                    .color(theme::MUTED)
-                                    .size(12.0),
-                            );
-                        }
-
-                        theme::section(ui, "Files");
-
-                        let root = self.active_project_path();
-                        let files = list_files(&root);
-                        if files.is_empty() {
-                            ui.label(
-                                egui::RichText::new("(empty)")
-                                    .color(theme::MUTED)
-                                    .size(12.0),
-                            );
-                        }
-                        egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .max_height(220.0)
-                            .scroll_bar_visibility(
-                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                            )
-                            .show(ui, |ui| {
-                                for (name, path) in files {
-                                    let is_open = self.files.iter().any(|file| file.path == path);
-                                    ui.horizontal(|ui| {
-                                        icons::icon(ui, icons::Icon::File, 15.0, theme::MUTED);
-                                        if ui.selectable_label(is_open, name).clicked() {
-                                            self.open_file(path);
-                                        }
-                                    });
-                                }
-                            });
-
-                        ui.add_space(8.0);
-                        theme::section(ui, "Search");
-                        let mut run_search = false;
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut self.search_query)
-                                .hint_text("find in files…")
-                                .desired_width(f32::INFINITY),
-                        );
-                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            run_search = true;
-                        }
-                        ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.search_case, "Aa");
-                            if ui.small_button("Find").clicked() {
-                                run_search = true;
-                            }
-                            if !self.search_results.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} hits",
-                                        self.search_results.len()
-                                    ))
-                                    .color(theme::MUTED)
-                                    .size(10.5),
-                                );
-                            }
-                        });
-                        if run_search {
-                            self.run_search();
-                        }
-                        if !self.search_results.is_empty() {
-                            let root = self.active_project_path();
-                            let mut goto = None;
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .max_height(180.0)
-                                .show(ui, |ui| {
-                                    for (index, hit) in self.search_results.iter().enumerate() {
-                                        let relative = hit
-                                            .path
-                                            .strip_prefix(&root)
-                                            .unwrap_or(&hit.path)
-                                            .display()
-                                            .to_string()
-                                            .replace('\\', "/");
-                                        let label =
-                                            format!("{relative}:{}  {}", hit.line, hit.preview);
-                                        if ui
-                                            .selectable_label(
-                                                false,
-                                                egui::RichText::new(label).size(11.0),
-                                            )
-                                            .clicked()
-                                        {
-                                            goto = Some(index);
-                                        }
-                                    }
-                                });
-                            if let Some(index) = goto {
-                                self.open_search_hit(index);
-                            }
-                        }
-
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            icons::icon(ui, icons::Icon::Branch, 13.0, theme::MUTED);
-                            theme::section_label(ui, "Git");
-                            if let Some(branch) = self.git.as_ref().and_then(|g| g.branch.clone()) {
-                                theme::pill(ui, &branch, theme::ACCENT, theme::ACCENT_DIM);
-                            }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if icons::icon_button(
-                                        ui,
-                                        icons::Icon::Refresh,
-                                        22.0,
-                                        theme::MUTED,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.refresh_git();
-                                    }
-                                },
-                            );
-                        });
-
-                        match self.git.as_ref().map(|g| (g.is_clean(), g.files.clone())) {
-                            None => {
-                                ui.label(
-                                    egui::RichText::new("not a git repository")
-                                        .color(theme::MUTED)
-                                        .size(12.0),
-                                );
-                            }
-                            Some((true, _)) => {
-                                ui.label(
-                                    egui::RichText::new("clean").color(theme::MUTED).size(12.0),
-                                );
-                            }
-                            Some((false, files)) => {
-                                for file in files {
-                                    let code = format!("{}{}", file.index, file.worktree);
-                                    let selected =
-                                        self.git_selected.as_deref() == Some(file.path.as_str());
-                                    if ui
-                                        .selectable_label(
-                                            selected,
-                                            format!("{code}  {}", file.path),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.select_git_file(&file.path);
-                                    }
-                                }
-                            }
-                        }
-
-                        if matches!(self.git.as_ref(), Some(git) if !git.is_clean()) {
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Stage").clicked() {
-                                    self.stage_selected();
-                                }
-                                if ui.small_button("Unstage").clicked() {
-                                    self.unstage_selected();
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.git_message)
-                                        .hint_text("message")
-                                        .desired_width(120.0),
-                                );
-                                if ui.small_button("Commit").clicked() {
-                                    self.commit_git();
-                                }
-                            });
-                        }
-
-                        theme::section(ui, "Skills");
-                        if self.core.skills().is_empty() {
-                            ui.label(
-                                egui::RichText::new("none discovered")
-                                    .color(theme::MUTED)
-                                    .size(12.0),
-                            );
-                        } else {
-                            for skill in self.core.skills().skills() {
-                                ui.label(
-                                    egui::RichText::new(format!("✦ {}", skill.name))
-                                        .color(theme::ACCENT)
-                                        .size(12.0),
-                                );
-                            }
-                        }
-
-                        theme::section(ui, "MCP");
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} tools available",
-                                self.core.tool_count()
-                            ))
-                            .color(theme::MUTED)
-                            .size(11.5),
-                        );
-                        let servers = self.core.config().mcp_servers.clone();
-                        if servers.is_empty() {
-                            ui.label(
-                                egui::RichText::new("none configured")
-                                    .color(theme::MUTED)
-                                    .size(12.0),
-                            );
-                        } else {
-                            for server in servers {
-                                let color = if server.enabled {
-                                    theme::ACCENT
-                                } else {
-                                    theme::MUTED
-                                };
-                                ui.horizontal(|ui| {
-                                    icons::icon(ui, icons::Icon::Dot, 10.0, color);
-                                    ui.label(
-                                        egui::RichText::new(server.name)
-                                            .color(theme::MUTED)
-                                            .size(12.0),
-                                    );
-                                });
-                            }
+                            theme::MUTED
+                        };
+                        if icons::icon_button(ui, icons::Icon::Plus, 22.0, tint)
+                            .on_hover_text("Open a folder")
+                            .clicked()
+                        {
+                            self.show_open_project = !self.show_open_project;
                         }
                     });
+                });
+
+                if self.show_open_project {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.project_path)
+                            .desired_width(f32::INFINITY)
+                            .cursor_at_end(true)
+                            .hint_text("path to a repository…"),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Open").clicked() {
+                            self.open_project();
+                            self.show_open_project = false;
+                        }
+                        if ui.small_button("Cancel").clicked() {
+                            self.show_open_project = false;
+                        }
+                    });
+                }
+
+                ui.add_space(8.0);
+
+                // Icon rail: only one pane is shown at a time.
+                ui.horizontal(|ui| {
+                    for (tab, icon, hint) in [
+                        (SidebarTab::Files, icons::Icon::File, "Files"),
+                        (SidebarTab::Search, icons::Icon::Search, "Search in files"),
+                        (SidebarTab::Git, icons::Icon::Branch, "Source control"),
+                        (SidebarTab::Tools, icons::Icon::Sliders, "Skills & MCP"),
+                    ] {
+                        if rail_button(ui, icon, self.sidebar_tab == tab)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            self.sidebar_tab = tab;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.sidebar_tab {
+                        SidebarTab::Files => self.files_pane(ui),
+                        SidebarTab::Search => self.search_pane(ui),
+                        SidebarTab::Git => self.git_pane(ui),
+                        SidebarTab::Tools => self.tools_pane(ui),
+                    });
             });
+    }
+
+    fn files_pane(&mut self, ui: &mut egui::Ui) {
+        let root = self.active_project_path();
+        let files = list_files(&root);
+        if files.is_empty() {
+            ui.label(
+                egui::RichText::new("(empty)")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        }
+        for (name, path) in files {
+            let is_open = self.files.iter().any(|file| file.path == path);
+            ui.horizontal(|ui| {
+                icons::icon(ui, icons::Icon::File, 15.0, theme::MUTED);
+                if ui.selectable_label(is_open, name).clicked() {
+                    self.open_file(path);
+                }
+            });
+        }
+    }
+
+    fn search_pane(&mut self, ui: &mut egui::Ui) {
+        let mut run_search = false;
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut self.search_query)
+                .hint_text("find in files…")
+                .desired_width(f32::INFINITY),
+        );
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            run_search = true;
+        }
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut self.search_case, "Aa");
+            if ui.small_button("Find").clicked() {
+                run_search = true;
+            }
+            if !self.search_results.is_empty() {
+                ui.label(
+                    egui::RichText::new(format!("{} hits", self.search_results.len()))
+                        .color(theme::MUTED)
+                        .size(10.5),
+                );
+            }
+        });
+        if run_search {
+            self.run_search();
+        }
+        if self.search_results.is_empty() {
+            return;
+        }
+        let root = self.active_project_path();
+        let mut goto = None;
+        for (index, hit) in self.search_results.iter().enumerate() {
+            let relative = hit
+                .path
+                .strip_prefix(&root)
+                .unwrap_or(&hit.path)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            let label = format!("{relative}:{}  {}", hit.line, hit.preview);
+            if ui
+                .selectable_label(false, egui::RichText::new(label).size(11.0))
+                .clicked()
+            {
+                goto = Some(index);
+            }
+        }
+        if let Some(index) = goto {
+            self.open_search_hit(index);
+        }
+    }
+
+    fn git_pane(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if let Some(branch) = self.git.as_ref().and_then(|g| g.branch.clone()) {
+                theme::pill(ui, &branch, theme::ACCENT, theme::ACCENT_DIM);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icons::icon_button(ui, icons::Icon::Refresh, 22.0, theme::MUTED)
+                    .on_hover_text("Refresh")
+                    .clicked()
+                {
+                    self.refresh_git();
+                }
+            });
+        });
+        ui.add_space(4.0);
+
+        match self.git.as_ref().map(|g| (g.is_clean(), g.files.clone())) {
+            None => {
+                ui.label(
+                    egui::RichText::new("not a git repository")
+                        .color(theme::MUTED)
+                        .size(12.0),
+                );
+            }
+            Some((true, _)) => {
+                ui.label(egui::RichText::new("clean").color(theme::MUTED).size(12.0));
+            }
+            Some((false, files)) => {
+                for file in files {
+                    let code = format!("{}{}", file.index, file.worktree);
+                    let selected = self.git_selected.as_deref() == Some(file.path.as_str());
+                    if ui
+                        .selectable_label(selected, format!("{code}  {}", file.path))
+                        .clicked()
+                    {
+                        self.select_git_file(&file.path);
+                    }
+                }
+            }
+        }
+
+        if matches!(self.git.as_ref(), Some(git) if !git.is_clean()) {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.small_button("Stage").clicked() {
+                    self.stage_selected();
+                }
+                if ui.small_button("Unstage").clicked() {
+                    self.unstage_selected();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.git_message)
+                        .hint_text("message")
+                        .desired_width(140.0),
+                );
+                if ui.small_button("Commit").clicked() {
+                    self.commit_git();
+                }
+            });
+        }
+    }
+
+    fn tools_pane(&mut self, ui: &mut egui::Ui) {
+        theme::section(ui, "Skills");
+        if self.core.skills().is_empty() {
+            ui.label(
+                egui::RichText::new("none discovered")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+        } else {
+            for skill in self.core.skills().skills() {
+                ui.label(
+                    egui::RichText::new(format!("✦ {}", skill.name))
+                        .color(theme::ACCENT)
+                        .size(12.0),
+                );
+            }
+        }
+
+        ui.add_space(10.0);
+        theme::section(ui, "MCP");
+        ui.label(
+            egui::RichText::new(format!("{} tools available", self.core.tool_count()))
+                .color(theme::MUTED)
+                .size(11.5),
+        );
+        let servers = self.core.config().mcp_servers.clone();
+        if servers.is_empty() {
+            ui.label(
+                egui::RichText::new("none configured")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+        } else {
+            for server in servers {
+                let color = if server.enabled {
+                    theme::ACCENT
+                } else {
+                    theme::MUTED
+                };
+                ui.horizontal(|ui| {
+                    icons::icon(ui, icons::Icon::Dot, 10.0, color);
+                    ui.label(
+                        egui::RichText::new(server.name)
+                            .color(theme::MUTED)
+                            .size(12.0),
+                    );
+                });
+            }
+        }
     }
 
     fn chat_panel(&mut self, ctx: &egui::Context) {
@@ -4142,6 +4119,30 @@ fn project_color(name: &str) -> egui::Color32 {
     ];
     let sum: usize = name.chars().map(|c| c as usize).sum();
     COLORS[sum % COLORS.len()]
+}
+
+/// One icon button in the sidebar rail; highlights when its pane is active.
+fn rail_button(ui: &mut egui::Ui, icon: icons::Icon, active: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 26.0), egui::Sense::click());
+    let bg = if active {
+        theme::ACCENT_DIM
+    } else if response.hovered() {
+        theme::PANEL_ALT
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if bg != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), bg);
+    }
+    icons::paint(
+        ui.painter(),
+        rect.center(),
+        15.0,
+        if active { theme::ACCENT } else { theme::MUTED },
+        icon,
+    );
+    response
 }
 
 /// A full-width icon + label row on the home surface.
