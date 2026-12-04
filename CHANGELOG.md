@@ -6,11 +6,12 @@
 
 - **Chat-first layout** — the agent conversation is now the main surface (centre),
   the top strip is a tab per recent chat with a `+` for a new one, and the tools
-  live in a **right-hand side panel with its own tab system**: Files · Search ·
-  Git · Editor · Terminal · Browser · Tools. This replaces the centred
-  Files/Search/Git/Tools strip and the old right-docked conversation. The
-  welcome screen offers Review · Browser · Terminal · Open file quick actions
-  (`Ctrl+Alt+R/B/T/P`).
+  live in a **right-hand side panel with its own browser-style tabs**: each tab
+  has a name, an icon and its own ✕ to close, and a `+` opens a chooser for the
+  new tab's kind (Files · Search · Git · Editor · Terminal · Browser · Tools).
+  This replaces the centred Files/Search/Git/Tools strip and the old right-docked
+  conversation. The welcome screen offers Review · Browser · Terminal · Open file
+  quick actions (`Ctrl+Alt+R/B/T/P`).
 - **The tools panel belongs to each chat** — every conversation keeps its own
   open files, active tab, searches and terminal shell, swapped when you switch
   chats. It is hidden on Home, which has no side panel.

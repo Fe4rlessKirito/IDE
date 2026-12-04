@@ -55,7 +55,8 @@ struct SearchHit {
 #[derive(Clone)]
 struct ChatWorkspace {
     show_extras: bool,
-    extra_tab: SidebarTab,
+    extra_tabs: Vec<ToolTab>,
+    active_extra: Option<usize>,
     files: Vec<OpenFile>,
     active_file: Option<usize>,
     cursor: (usize, usize),
@@ -67,11 +68,12 @@ struct ChatWorkspace {
 }
 
 impl ChatWorkspace {
-    /// A brand-new chat starts on the Files tab with nothing open.
+    /// A brand-new chat starts with a single Files tab.
     fn fresh() -> Self {
         Self {
             show_extras: true,
-            extra_tab: SidebarTab::Files,
+            extra_tabs: vec![ToolTab::new(SidebarTab::Files)],
+            active_extra: Some(0),
             files: Vec::new(),
             active_file: None,
             cursor: (1, 1),
@@ -225,8 +227,8 @@ impl Effort {
     }
 }
 
-/// A tab in the right "extras" panel. The agent chat is the main surface; these
-/// are the tools the agent (and the user) can drive alongside it.
+/// A kind of tool a side-panel tab can show. The agent chat is the main
+/// surface; these are the tools the user (and the agent) drive alongside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SidebarTab {
     Files,
@@ -236,6 +238,61 @@ enum SidebarTab {
     Editor,
     Terminal,
     Browser,
+}
+
+impl SidebarTab {
+    /// The chooser label and the default tab title.
+    fn title(self) -> &'static str {
+        match self {
+            SidebarTab::Files => "Files",
+            SidebarTab::Search => "Search",
+            SidebarTab::Git => "Git",
+            SidebarTab::Tools => "Tools",
+            SidebarTab::Editor => "Editor",
+            SidebarTab::Terminal => "Terminal",
+            SidebarTab::Browser => "Browser",
+        }
+    }
+
+    fn icon(self) -> icons::Icon {
+        match self {
+            SidebarTab::Files => icons::Icon::File,
+            SidebarTab::Search => icons::Icon::Search,
+            SidebarTab::Git => icons::Icon::Branch,
+            SidebarTab::Tools => icons::Icon::Sliders,
+            SidebarTab::Editor => icons::Icon::Edit,
+            SidebarTab::Terminal => icons::Icon::Terminal,
+            SidebarTab::Browser => icons::Icon::Globe,
+        }
+    }
+
+    /// Every kind, in the order the "+" chooser lists them.
+    const ALL: [SidebarTab; 7] = [
+        SidebarTab::Files,
+        SidebarTab::Search,
+        SidebarTab::Git,
+        SidebarTab::Editor,
+        SidebarTab::Terminal,
+        SidebarTab::Browser,
+        SidebarTab::Tools,
+    ];
+}
+
+/// One open tab in the right tools panel: a kind (which picks the content and
+/// the icon) plus a title, closed with the ✕ on the tab itself.
+#[derive(Clone)]
+struct ToolTab {
+    kind: SidebarTab,
+    title: String,
+}
+
+impl ToolTab {
+    fn new(kind: SidebarTab) -> Self {
+        Self {
+            kind,
+            title: kind.title().to_string(),
+        }
+    }
 }
 
 pub struct RushApp {
@@ -259,8 +316,9 @@ pub struct RushApp {
     search_case: bool,
     search_results: Vec<SearchHit>,
 
-    /// Which tool tab the right "extras" panel is showing.
-    extra_tab: SidebarTab,
+    /// The open tabs in the right "extras" panel and which one is active.
+    extra_tabs: Vec<ToolTab>,
+    active_extra: Option<usize>,
     show_open_project: bool,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
@@ -420,7 +478,8 @@ impl RushApp {
             search_case: false,
             search_results: Vec::new(),
 
-            extra_tab: SidebarTab::Files,
+            extra_tabs: vec![ToolTab::new(SidebarTab::Files)],
+            active_extra: Some(0),
             show_open_project: false,
 
             show_home: false,
@@ -522,7 +581,7 @@ impl RushApp {
             app.seed_demo_review();
         }
         if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
-            app.extra_tab = SidebarTab::Search;
+            app.open_tool_tab(SidebarTab::Search);
             app.search_query = "ApprovalGate".into();
             app.run_search();
         }
@@ -533,8 +592,7 @@ impl RushApp {
             app.show_home = true;
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
-            app.extra_tab = SidebarTab::Terminal;
-            app.show_extras = true;
+            app.open_tool_tab(SidebarTab::Terminal);
             app.ensure_terminal();
             if let Some(terminal) = app.terminal.as_mut() {
                 terminal.input(b"Get-ChildItem | Select-Object -First 8\r");
@@ -621,8 +679,7 @@ impl RushApp {
 
     fn open_file(&mut self, path: PathBuf) {
         // Opening a file is a user action, so bring the editor forward.
-        self.show_extras = true;
-        self.extra_tab = SidebarTab::Editor;
+        self.open_tool_tab(SidebarTab::Editor);
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             self.active_file = Some(index);
             self.status = format!("switched to {}", path.display());
@@ -1352,8 +1409,7 @@ impl RushApp {
 
     /// Bring the terminal forward in the extras panel (Ctrl+`).
     fn toggle_terminal(&mut self) {
-        self.show_extras = true;
-        self.extra_tab = SidebarTab::Terminal;
+        self.open_tool_tab(SidebarTab::Terminal);
         self.ensure_terminal();
         self.terminal_scroll = 0;
     }
@@ -2014,8 +2070,8 @@ impl RushApp {
         }
     }
 
-    /// The right "extras" panel: its own tab system for the tools the agent and
-    /// the user drive alongside the main conversation.
+    /// The right "extras" panel: a browser-style tab strip of tools. Each tab
+    /// has a name and an ✕ to close it; the "+" opens a chooser for a new tab.
     fn extra_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("extras")
             .resizable(true)
@@ -2025,31 +2081,49 @@ impl RushApp {
             .show(ctx, |ui| {
                 ui.add_space(5.0);
                 ui.horizontal_wrapped(|ui| {
-                    for (tab, icon, label) in [
-                        (SidebarTab::Files, icons::Icon::File, "Files"),
-                        (SidebarTab::Search, icons::Icon::Search, "Search"),
-                        (SidebarTab::Git, icons::Icon::Branch, "Git"),
-                        (SidebarTab::Editor, icons::Icon::Edit, "Editor"),
-                        (SidebarTab::Terminal, icons::Icon::Terminal, "Terminal"),
-                        (SidebarTab::Browser, icons::Icon::Globe, "Browser"),
-                        (SidebarTab::Tools, icons::Icon::Sliders, "Tools"),
-                    ] {
-                        if pane_tab(ui, icon, label, self.extra_tab == tab).clicked() {
-                            self.extra_tab = tab;
+                    let mut activate: Option<usize> = None;
+                    let mut close: Option<usize> = None;
+                    for (index, tab) in self.extra_tabs.iter().enumerate() {
+                        let selected = self.active_extra == Some(index);
+                        let (open, shut) = tool_tab(ui, tab.kind.icon(), &tab.title, selected);
+                        if open.clicked() {
+                            activate = Some(index);
                         }
+                        if shut.clicked() {
+                            close = Some(index);
+                        }
+                    }
+
+                    if let Some(kind) = new_tab_menu(ui) {
+                        self.open_tool_tab(kind);
+                    }
+
+                    if let Some(index) = activate {
+                        self.active_extra = Some(index);
+                    }
+                    if let Some(index) = close {
+                        self.close_tool_tab(index);
                     }
                 });
                 ui.add_space(4.0);
                 ui.separator();
                 ui.add_space(4.0);
-                match self.extra_tab {
-                    SidebarTab::Files => self.files_pane(ui),
-                    SidebarTab::Search => self.search_pane(ui),
-                    SidebarTab::Git => self.git_pane(ui),
-                    SidebarTab::Tools => self.tools_pane(ui),
-                    SidebarTab::Editor => self.editor_content(ui),
-                    SidebarTab::Terminal => self.terminal_content(ui),
-                    SidebarTab::Browser => self.browser_content(ui),
+                match self.active_tool_tab() {
+                    Some(SidebarTab::Files) => self.files_pane(ui),
+                    Some(SidebarTab::Search) => self.search_pane(ui),
+                    Some(SidebarTab::Git) => self.git_pane(ui),
+                    Some(SidebarTab::Tools) => self.tools_pane(ui),
+                    Some(SidebarTab::Editor) => self.editor_content(ui),
+                    Some(SidebarTab::Terminal) => self.terminal_content(ui),
+                    Some(SidebarTab::Browser) => self.browser_content(ui),
+                    None => {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new("No tabs open — click + to add one.")
+                                .color(theme::MUTED)
+                                .size(12.0),
+                        );
+                    }
                 }
             });
     }
@@ -2244,7 +2318,6 @@ impl RushApp {
                 icons::icon(ui, icons::Icon::File, icons::GLYPH, theme::MUTED);
                 if ui.selectable_label(is_open, name).clicked() {
                     self.open_file(path);
-                    self.extra_tab = SidebarTab::Editor;
                 }
             });
         }
@@ -2300,7 +2373,6 @@ impl RushApp {
         }
         if let Some(index) = goto {
             self.open_search_hit(index);
-            self.extra_tab = SidebarTab::Editor;
         }
     }
 
@@ -2928,8 +3000,7 @@ impl RushApp {
                                 .on_hover_text("Browser (Ctrl+Alt+B)")
                                 .clicked()
                             {
-                                self.extra_tab = SidebarTab::Browser;
-                                self.show_extras = true;
+                                self.open_tool_tab(SidebarTab::Browser);
                             }
                             if chip_button(ui, icons::Icon::Terminal, "Terminal")
                                 .on_hover_text("Terminal (Ctrl+Alt+T)")
@@ -3231,7 +3302,8 @@ impl RushApp {
     fn snapshot_workspace(&self) -> ChatWorkspace {
         ChatWorkspace {
             show_extras: self.show_extras,
-            extra_tab: self.extra_tab,
+            extra_tabs: self.extra_tabs.clone(),
+            active_extra: self.active_extra,
             files: self.files.clone(),
             active_file: self.active_file,
             cursor: self.cursor,
@@ -3245,7 +3317,8 @@ impl RushApp {
 
     fn adopt_workspace(&mut self, workspace: ChatWorkspace) {
         self.show_extras = workspace.show_extras;
-        self.extra_tab = workspace.extra_tab;
+        self.extra_tabs = workspace.extra_tabs;
+        self.active_extra = workspace.active_extra;
         self.files = workspace.files;
         self.active_file = workspace.active_file;
         self.cursor = workspace.cursor;
@@ -3254,6 +3327,42 @@ impl RushApp {
         self.search_case = workspace.search_case;
         self.search_results = workspace.search_results;
         self.terminal_scroll = workspace.terminal_scroll;
+    }
+
+    /// The kind of the active tools tab, if any.
+    fn active_tool_tab(&self) -> Option<SidebarTab> {
+        self.active_extra
+            .and_then(|index| self.extra_tabs.get(index))
+            .map(|tab| tab.kind)
+    }
+
+    /// Bring a tool forward: focus the tab of that kind, or open a new one.
+    fn open_tool_tab(&mut self, kind: SidebarTab) {
+        self.show_extras = true;
+        if let Some(index) = self.extra_tabs.iter().position(|tab| tab.kind == kind) {
+            self.active_extra = Some(index);
+        } else {
+            self.extra_tabs.push(ToolTab::new(kind));
+            self.active_extra = Some(self.extra_tabs.len() - 1);
+        }
+    }
+
+    fn close_tool_tab(&mut self, index: usize) {
+        if index >= self.extra_tabs.len() {
+            return;
+        }
+        self.extra_tabs.remove(index);
+        self.active_extra = match self.active_extra {
+            Some(active) if active == index => {
+                if self.extra_tabs.is_empty() {
+                    None
+                } else {
+                    Some(active.min(self.extra_tabs.len() - 1))
+                }
+            }
+            Some(active) if active > index => Some(active - 1),
+            other => other,
+        };
     }
 
     /// Save the current chat's tools-side state and load `id`'s. The terminal
@@ -3766,8 +3875,7 @@ impl eframe::App for RushApp {
             }
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::B)) {
-            self.extra_tab = SidebarTab::Browser;
-            self.show_extras = true;
+            self.open_tool_tab(SidebarTab::Browser);
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::T)) {
             self.toggle_terminal();
@@ -3801,7 +3909,10 @@ impl eframe::App for RushApp {
 
         // Poll the shell while the terminal tab is visible; egui otherwise
         // sleeps between input events and would never drain the PTY.
-        if self.show_extras && !self.show_home && self.extra_tab == SidebarTab::Terminal {
+        if self.show_extras
+            && !self.show_home
+            && self.active_tool_tab() == Some(SidebarTab::Terminal)
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
@@ -4353,8 +4464,14 @@ fn project_color(name: &str) -> egui::Color32 {
     COLORS[sum % COLORS.len()]
 }
 
-/// A tab in the top strip (icon + label), highlighted when active.
-fn pane_tab(ui: &mut egui::Ui, icon: icons::Icon, label: &str, selected: bool) -> egui::Response {
+/// One browser-style tool tab: icon + title + an ✕ to close. Returns the
+/// response for the title (to activate) and for the ✕ (to close).
+fn tool_tab(
+    ui: &mut egui::Ui,
+    icon: icons::Icon,
+    title: &str,
+    selected: bool,
+) -> (egui::Response, egui::Response) {
     let fill = if selected {
         theme::ELEVATED
     } else {
@@ -4365,11 +4482,11 @@ fn pane_tab(ui: &mut egui::Ui, icon: icons::Icon, label: &str, selected: bool) -
     } else {
         egui::Stroke::NONE
     };
-    let inner = egui::Frame::NONE
+    let frame = egui::Frame::NONE
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(15, 8))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 icons::icon(
@@ -4382,15 +4499,36 @@ fn pane_tab(ui: &mut egui::Ui, icon: icons::Icon, label: &str, selected: bool) -
                         theme::MUTED
                     },
                 );
-                ui.label(egui::RichText::new(label).size(13.5).color(if selected {
-                    theme::TEXT
-                } else {
-                    theme::MUTED
-                }));
-            });
+                let open = ui.add(
+                    egui::Label::new(egui::RichText::new(title).size(12.5).color(if selected {
+                        theme::TEXT
+                    } else {
+                        theme::MUTED
+                    }))
+                    .sense(egui::Sense::click()),
+                );
+                let shut = icons::icon_button(ui, icons::Icon::Close, 17.0, theme::MUTED)
+                    .on_hover_text("Close tab");
+                (open, shut)
+            })
+            .inner
         });
-    let id = ui.id().with(("pane-tab", label));
-    ui.interact(inner.response.rect, id, egui::Sense::click())
+    frame.inner
+}
+
+/// The "+" after the tabs: opens a chooser of tool kinds for the new tab.
+fn new_tab_menu(ui: &mut egui::Ui) -> Option<SidebarTab> {
+    let mut chosen = None;
+    let menu = ui.menu_button(egui::RichText::new("+").size(19.0), |ui| {
+        for kind in SidebarTab::ALL {
+            if ui.button(kind.title()).clicked() {
+                chosen = Some(kind);
+                ui.close_menu();
+            }
+        }
+    });
+    menu.response.on_hover_text("New tab");
+    chosen
 }
 
 /// A full-width icon + label row on the home surface.
