@@ -6,9 +6,12 @@
 
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
+/// The one glyph size every icon is drawn at, so nothing ever looks off-size.
+pub const GLYPH: f32 = 16.0;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
-    Sparkle,
+    Chat,
     Plus,
     ArrowUp,
     Stop,
@@ -49,13 +52,14 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
     };
 
     match icon {
-        Icon::Sparkle => {
-            // Eight tapered rays, Claude-style starburst.
-            for step in 0..8 {
-                let angle = (step as f32) * std::f32::consts::TAU / 8.0;
-                let (sin, cos) = angle.sin_cos();
-                line(at(cos * 0.18, sin * 0.18), at(cos * 0.92, sin * 0.92));
-            }
+        Icon::Chat => {
+            painter.rect_stroke(
+                Rect::from_min_max(at(-0.46, -0.42), at(0.46, 0.22)),
+                CornerRadius::same(4),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            poly(&[at(-0.2, 0.22), at(-0.2, 0.46), at(0.06, 0.22)]);
         }
         Icon::Plus => {
             line(at(-0.45, 0.0), at(0.45, 0.0));
@@ -215,13 +219,13 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
     }
 }
 
-/// Allocate a square and paint an icon into it.
-pub fn icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
-    paint(ui.painter(), rect.center(), size, color, icon);
+/// Allocate a square and paint an icon into it, always at [`GLYPH`] size.
+pub fn icon(ui: &mut egui::Ui, icon: Icon, _size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(GLYPH), egui::Sense::hover());
+    paint(ui.painter(), rect.center(), GLYPH, color, icon);
 }
 
-/// A clickable icon with a hover background.
+/// A clickable icon with a hover background, always at [`GLYPH`] size.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
     let color = if response.hovered() {
@@ -232,11 +236,11 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> 
     if response.hovered() {
         ui.painter().rect_filled(
             rect,
-            CornerRadius::same(5),
+            CornerRadius::same(6),
             ui.visuals().widgets.hovered.bg_fill,
         );
     }
-    paint(ui.painter(), rect.center(), size * 0.62, color, icon);
+    paint(ui.painter(), rect.center(), GLYPH, color, icon);
     response
 }
 
@@ -246,7 +250,7 @@ mod tests {
 
     #[test]
     fn icon_enum_is_copy() {
-        let a = Icon::Sparkle;
+        let a = Icon::Chat;
         let b = a;
         assert_eq!(a, b);
     }

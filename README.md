@@ -4,7 +4,7 @@ A fast, native coding IDE in Rust: many providers, many projects, MCP servers,
 skills, and an agent that edits your workspace — with a headless core that a
 desktop GUI (and later a TUI or daemon) can share.
 
-> Status: **early but working**. The window opens, streaming + account failover
+> Status: **early but working**. The window opens, streaming + provider failover
 > are verified against a real socket, the agent loop executes tools, MCP servers
 > are callable, and sessions persist across restarts. The editor is still a
 > placeholder widget and the daemon transport is a stub.
@@ -14,16 +14,19 @@ desktop GUI (and later a TUI or daemon) can share.
 
 - **`rush`** — desktop GUI (`eframe`/`egui`, wgpu backend, custom dark theme).
 - **`rushd`** — daemon stub; the future long-lived core.
-- **Look & feel** — a warm dark palette with a terracotta accent and a serif
-  display face, a hand-drawn vector icon set (no icon font, no missing-glyph
-  boxes), rounded cards/pills, and a tuned scroll bar. Home screen is a centered
-  welcome with starter chips and a Claude-style composer: attach, a
-  **model · effort** picker (effort maps to real `max_tokens`), and a
-  send/stop circle. With no file open the conversation takes the window; opening
-  a file docks it beside the editor.
+- **Look & feel** — a warm dark palette, a serif display face, a hand-drawn
+  vector icon set drawn at one uniform size (no icon font, no missing-glyph
+  boxes), rounded cards/pills, and a tuned scroll bar. Third-party dialogs are
+  centered, non-movable modals with a dimmed backdrop. The chrome is a single
+  top bar (home + project + settings) over a **tab strip**: center tabs for
+  **Files · Search · Git · Tools**, then your open files, then a terminal
+  toggle. The agent conversation is docked to the **right**; the home screen is
+  a centered welcome with starter chips and a centered composer (attach, a
+  **model · effort** picker where effort maps to real `max_tokens`, and a
+  send/stop circle).
 - **Providers** — OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Ollama,
   LM Studio, …) and Anthropic Messages, both streaming with tool calls.
-- **Multi-account rotation** — per-provider strategy, automatic failover on
+- **Provider rotation** — per-provider strategy, automatic failover on
   429/5xx/timeout *including mid-stream*, with cooldowns and prompt-cache
   affinity. Keys come from env vars. Settings can **test** a provider's
   connectivity, **list models** into a picker, and edit base URL / default model
@@ -51,7 +54,7 @@ desktop GUI (and later a TUI or daemon) can share.
   highlighting for Rust, JSON, TOML and Markdown; rope buffer + inverse-edit
   undo/redo underneath. The status bar shows cursor `Ln, Col`, language, char
   count and estimated tokens.
-- **Find in files** — sidebar search with a case toggle; results show
+- **Find in files** — a project-wide search with a case toggle; results show
   `path:line preview`, and clicking one opens the file and jumps to the line.
 - **Skills** — `SKILL.md` discovery with frontmatter.
 - **MCP** — JSON-RPC over **stdio and Streamable HTTP**: initialize, list tools,

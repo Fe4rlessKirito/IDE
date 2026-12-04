@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **UI overhaul** — stripped the top-bar brand cluster (logo, "R… Rush", "no
+  account") and the right-hand text buttons (`Ctrl+P`, Save, Settings). The chrome
+  is now a single top bar (home · project · settings icon), a **tab strip** with
+  center tabs for **Files · Search · Git · Tools** plus open files and a terminal
+  toggle, and the **agent conversation docked to the right**. Home and the
+  composer are centered.
+- **Windows are dialogs now** — Settings, Review, Approval, Help, the git diff
+  and the command palette render as centered, non-movable modals with a dimmed
+  backdrop instead of draggable windows. Dropdowns (model picker) get a milder
+  scrim.
+- **Consistent icons & buttons** — every icon is drawn at one shared size
+  (`icons::GLYPH`); added shared `primary_button` / `ghost_button` styles so
+  buttons match across panels. Removed the last brand marks (the starburst glyph
+  is gone).
+- No accounts anywhere: the product only connects the user's providers, MCP
+  servers and skills.
+
 ## 0.1.0
 
 First usable release. A native Rust desktop IDE centered on a headless core.
@@ -7,7 +28,7 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 ### Added
 
 - **Providers** — OpenAI-compatible and Anthropic clients with streaming tool
-  calls; per-provider account pools with `sticky`, `round_robin`,
+  calls; per-provider key pools with `sticky`, `round_robin`,
   `least_recently_used` and `weighted` rotation, cooldowns, and automatic
   failover on 429/5xx/timeout including mid-stream.
 - **Agent** — think → tool → observe loop with `read_file`, `write_file`,
@@ -22,16 +43,15 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 - **Sessions** — per-project persistence, resumed on launch; recent project is
   reopened automatically.
 - **Settings** — edit provider base URL / default model / rotation, test a
-  provider's connectivity, add/remove accounts (env-var keys), add/remove MCP
-  servers.
+  provider's connectivity, edit env-var keys, add/remove MCP servers.
 - **Command palette** (`Ctrl+P`).
 - Markdown-rendered assistant messages.
 - Agent-first chat surface: collapsible tool-call rows with human verbs,
   "Thought for Ns" reasoning disclosure, diff-first result summary, autonomy
   modes (Plan / Ask / Auto, `Shift+Tab`), tiered approval with "Always allow",
   `Esc` interrupt, queued messages, and a context/model/token status line.
-  Design informed by the 2026 agent-UI pattern set (Cursor, Claude Code, Zed,
-  Devin, Manus, OpenCode).
+  Design informed by the 2026 agent-UI pattern set (Cursor, Zed, Devin, Manus,
+  OpenCode).
 - **Reviewable edits** — every mutating tool records the file's pre-edit
   contents; after a turn the changes open in a **Review** window with a
   line-level diff and **Keep / Undo per hunk** (plus Keep file / Revert file /
@@ -44,7 +64,7 @@ First usable release. A native Rust desktop IDE centered on a headless core.
   automatic replies to ConPTY's device-status queries. Toggle with
   `Ctrl+\`` or the toolbar icon; click to focus and type. New `ide-terminal`
   crate (9 screen tests + 1 live-PTY test).
-- **Find in files** — a sidebar search over the project with a case toggle,
+- **Find in files** — a project-wide search over the project with a case toggle,
   skipping `.git`/`target`/`node_modules` and other heavy dirs (capped at 400
   hits). Results show `path:line  preview`; clicking one opens the file and
   jumps to the line (scroll offset + cursor placement).
@@ -52,7 +72,7 @@ First usable release. A native Rust desktop IDE centered on a headless core.
   display face for headings, hand-drawn vector icon set (no icon font, no
   Unicode glyph fallbacks), rounded cards/pills, and a tuned scroll bar.
 - **Home / conversation surface** — centered welcome with a serif "What are we
-  building?", starter chips, and a Claude-style composer (attach, model · effort
+  building?", starter chips, and a centered composer (attach, model · effort
   picker, send/stop). With no file open the conversation fills the window; a
   file open docks it beside the editor.
 - **Editor chrome** — breadcrumb path, dirty tab markers, and a live

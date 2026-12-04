@@ -207,8 +207,8 @@ pub struct RushApp {
     search_case: bool,
     search_results: Vec<SearchHit>,
 
-    /// Sidebar pane selector and the collapsible "open folder" row.
-    sidebar_tab: SidebarTab,
+    /// Which pane (if any) is shown in the centre; `None` = editor or home.
+    main_pane: Option<SidebarTab>,
     show_open_project: bool,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
@@ -356,7 +356,7 @@ impl RushApp {
             search_case: false,
             search_results: Vec::new(),
 
-            sidebar_tab: SidebarTab::Files,
+            main_pane: None,
             show_open_project: false,
 
             show_home: false,
@@ -453,7 +453,7 @@ impl RushApp {
             app.seed_demo_review();
         }
         if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
-            app.sidebar_tab = SidebarTab::Search;
+            app.main_pane = Some(SidebarTab::Search);
             app.search_query = "ApprovalGate".into();
             app.run_search();
         }
@@ -825,81 +825,68 @@ impl RushApp {
         let mut decision: Option<bool> = None;
         let mut always = false;
 
-        egui::Window::new("Approval needed")
-            .collapsible(false)
-            .resizable(true)
-            .default_width(560.0)
-            .show(ctx, |ui| {
-                egui::Frame::NONE
-                    .fill(if destructive {
-                        egui::Color32::from_rgb(46, 22, 26)
-                    } else {
-                        theme::PANEL_ALT
-                    })
-                    .corner_radius(egui::CornerRadius::same(7))
-                    .inner_margin(egui::Margin::symmetric(10, 7))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!("{tier}"))
-                                    .strong()
-                                    .color(tier_color)
-                                    .size(12.0),
-                            );
-                            ui.label(egui::RichText::new(&request.tool).strong().size(13.0));
-                            if let Some(path) = &request.path {
-                                ui.label(egui::RichText::new(path).color(theme::MUTED).size(11.5));
-                            }
-                        });
+        let _close = modal(ctx, "approval", "Approval needed", 640.0, |ui| {
+            egui::Frame::NONE
+                .fill(if destructive {
+                    egui::Color32::from_rgb(46, 22, 26)
+                } else {
+                    theme::PANEL_ALT
+                })
+                .corner_radius(egui::CornerRadius::same(7))
+                .inner_margin(egui::Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{tier}"))
+                                .strong()
+                                .color(tier_color)
+                                .size(12.0),
+                        );
+                        ui.label(egui::RichText::new(&request.tool).strong().size(13.0));
+                        if let Some(path) = &request.path {
+                            ui.label(egui::RichText::new(path).color(theme::MUTED).size(11.5));
+                        }
                     });
+                });
 
-                ui.add_space(6.0);
-                if destructive {
+            ui.add_space(6.0);
+            if destructive {
+                ui.label(
+                    egui::RichText::new("This action may not be reversible.")
+                        .color(theme::DANGER)
+                        .size(11.5),
+                );
+                ui.add_space(4.0);
+            }
+
+            egui::ScrollArea::vertical()
+                .max_height(260.0)
+                .show(ui, |ui| {
                     ui.label(
-                        egui::RichText::new("This action may not be reversible.")
-                            .color(theme::DANGER)
+                        egui::RichText::new(request.preview.as_str())
+                            .monospace()
                             .size(11.5),
                     );
-                    ui.add_space(4.0);
-                }
-
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(request.preview.as_str())
-                                .monospace()
-                                .size(11.5),
-                        );
-                    });
-
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("Approve").strong().color(theme::BG),
-                            )
-                            .fill(theme::ACCENT)
-                            .stroke(egui::Stroke::NONE),
-                        )
-                        .clicked()
-                    {
-                        decision = Some(true);
-                    }
-                    if ui.button("Deny").clicked() {
-                        decision = Some(false);
-                    }
-                    if ui
-                        .small_button("Always allow (Auto)")
-                        .on_hover_text("Run future edits without asking this session")
-                        .clicked()
-                    {
-                        always = true;
-                        decision = Some(true);
-                    }
                 });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "Approve").clicked() {
+                    decision = Some(true);
+                }
+                if theme::ghost_button(ui, "Deny").clicked() {
+                    decision = Some(false);
+                }
+                if ui
+                    .small_button("Always allow (Auto)")
+                    .on_hover_text("Run future edits without asking this session")
+                    .clicked()
+                {
+                    always = true;
+                    decision = Some(true);
+                }
             });
+        });
 
         if let Some(approved) = decision {
             if always {
@@ -1107,150 +1094,137 @@ impl RushApp {
         if !self.show_review || self.review.is_empty() {
             return;
         }
-        let mut open = true;
         let mut keep_all = false;
         let mut keep_file = None;
         let mut revert_file = None;
         let mut toggle = None;
 
-        egui::Window::new("Review changes")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(860.0)
-            .default_height(560.0)
-            .show(ctx, |ui| {
-                let (added, removed) = (
-                    self.review.iter().map(ReviewFile::added).sum::<usize>(),
-                    self.review.iter().map(ReviewFile::removed).sum::<usize>(),
+        let close = modal(ctx, "review", "Review changes", 900.0, |ui| {
+            let (added, removed) = (
+                self.review.iter().map(ReviewFile::added).sum::<usize>(),
+                self.review.iter().map(ReviewFile::removed).sum::<usize>(),
+            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{} file(s)", self.review.len()))
+                        .strong()
+                        .size(13.5),
                 );
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{} file(s)", self.review.len()))
-                            .strong()
-                            .size(13.5),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("+{added}"))
-                            .color(theme::SYN_STRING)
-                            .size(12.0),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!("−{removed}"))
-                            .color(theme::DANGER)
-                            .size(12.0),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Keep all").clicked() {
-                            keep_all = true;
-                        }
-                    });
+                ui.label(
+                    egui::RichText::new(format!("+{added}"))
+                        .color(theme::SYN_STRING)
+                        .size(12.0),
+                );
+                ui.label(
+                    egui::RichText::new(format!("−{removed}"))
+                        .color(theme::DANGER)
+                        .size(12.0),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Keep all").clicked() {
+                        keep_all = true;
+                    }
                 });
-                ui.separator();
+            });
+            ui.separator();
 
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for (file_index, file) in self.review.iter().enumerate() {
-                            theme::card(theme::PANEL_ALT).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (file_index, file) in self.review.iter().enumerate() {
+                        theme::card(theme::PANEL_ALT).show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                icons::icon(ui, icons::Icon::File, 14.0, theme::MUTED);
+                                ui.label(egui::RichText::new(&file.display).strong().size(12.5));
+                                if file.all_accepted() {
+                                    icons::icon(ui, icons::Icon::Check, 13.0, theme::SYN_STRING);
+                                }
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "+{} −{}",
+                                        file.added(),
+                                        file.removed()
+                                    ))
+                                    .color(theme::MUTED)
+                                    .size(11.0),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Revert file").clicked() {
+                                            revert_file = Some(file_index);
+                                        }
+                                        if ui.small_button("Keep file").clicked() {
+                                            keep_file = Some(file_index);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+
+                            for (hunk_index, hunk) in file.hunks.iter().enumerate() {
+                                let accepted = file.accepted[hunk_index];
                                 ui.horizontal(|ui| {
-                                    icons::icon(ui, icons::Icon::File, 14.0, theme::MUTED);
-                                    ui.label(
-                                        egui::RichText::new(&file.display).strong().size(12.5),
-                                    );
-                                    if file.all_accepted() {
-                                        icons::icon(
-                                            ui,
-                                            icons::Icon::Check,
-                                            13.0,
-                                            theme::SYN_STRING,
-                                        );
+                                    let label = if accepted { "Undo" } else { "Keep" };
+                                    if ui.small_button(label).clicked() {
+                                        toggle = Some((file_index, hunk_index));
                                     }
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "+{} −{}",
-                                            file.added(),
-                                            file.removed()
+                                            "@@ −{} +{}",
+                                            hunk.old_len,
+                                            hunk.new_lines.len()
                                         ))
-                                        .color(theme::MUTED)
-                                        .size(11.0),
-                                    );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui.small_button("Revert file").clicked() {
-                                                revert_file = Some(file_index);
-                                            }
-                                            if ui.small_button("Keep file").clicked() {
-                                                keep_file = Some(file_index);
-                                            }
-                                        },
+                                        .monospace()
+                                        .size(10.5)
+                                        .color(theme::MUTED),
                                     );
                                 });
-                                ui.add_space(4.0);
-
-                                for (hunk_index, hunk) in file.hunks.iter().enumerate() {
-                                    let accepted = file.accepted[hunk_index];
-                                    ui.horizontal(|ui| {
-                                        let label = if accepted { "Undo" } else { "Keep" };
-                                        if ui.small_button(label).clicked() {
-                                            toggle = Some((file_index, hunk_index));
+                                egui::Frame::NONE
+                                    .fill(theme::PANEL)
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        for line in render_hunk(file.base(), hunk, 3) {
+                                            let (prefix, color, text) = match line {
+                                                DiffLine::Add(text) => (
+                                                    '+',
+                                                    if accepted {
+                                                        theme::SYN_STRING
+                                                    } else {
+                                                        theme::MUTED
+                                                    },
+                                                    text,
+                                                ),
+                                                DiffLine::Remove(text) => {
+                                                    let color = if accepted {
+                                                        theme::DANGER
+                                                    } else {
+                                                        theme::TEXT
+                                                    };
+                                                    ('-', color, text)
+                                                }
+                                                DiffLine::Context(text) => {
+                                                    (' ', theme::MUTED, text)
+                                                }
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(format!("{prefix} {text}"))
+                                                    .monospace()
+                                                    .size(11.5)
+                                                    .color(color),
+                                            );
                                         }
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "@@ −{} +{}",
-                                                hunk.old_len,
-                                                hunk.new_lines.len()
-                                            ))
-                                            .monospace()
-                                            .size(10.5)
-                                            .color(theme::MUTED),
-                                        );
                                     });
-                                    egui::Frame::NONE
-                                        .fill(theme::PANEL)
-                                        .corner_radius(egui::CornerRadius::same(6))
-                                        .inner_margin(egui::Margin::symmetric(8, 4))
-                                        .show(ui, |ui| {
-                                            ui.set_min_width(ui.available_width());
-                                            for line in render_hunk(file.base(), hunk, 3) {
-                                                let (prefix, color, text) = match line {
-                                                    DiffLine::Add(text) => (
-                                                        '+',
-                                                        if accepted {
-                                                            theme::SYN_STRING
-                                                        } else {
-                                                            theme::MUTED
-                                                        },
-                                                        text,
-                                                    ),
-                                                    DiffLine::Remove(text) => {
-                                                        let color = if accepted {
-                                                            theme::DANGER
-                                                        } else {
-                                                            theme::TEXT
-                                                        };
-                                                        ('-', color, text)
-                                                    }
-                                                    DiffLine::Context(text) => {
-                                                        (' ', theme::MUTED, text)
-                                                    }
-                                                };
-                                                ui.label(
-                                                    egui::RichText::new(format!("{prefix} {text}"))
-                                                        .monospace()
-                                                        .size(11.5)
-                                                        .color(color),
-                                                );
-                                            }
-                                        });
-                                    ui.add_space(6.0);
-                                }
-                            });
-                            ui.add_space(6.0);
-                        }
-                    });
-            });
+                                ui.add_space(6.0);
+                            }
+                        });
+                        ui.add_space(6.0);
+                    }
+                });
+        });
 
         if keep_all {
             self.review.clear();
@@ -1266,7 +1240,7 @@ impl RushApp {
         if let Some((file, hunk)) = toggle {
             self.review_toggle_hunk(file, hunk);
         }
-        if !open {
+        if close {
             self.show_review = false;
         }
     }
@@ -1480,34 +1454,27 @@ impl RushApp {
             return;
         };
 
-        let mut close = false;
-        egui::Window::new(format!("Diff — {path}"))
-            .resizable(true)
-            .default_width(720.0)
-            .show(ctx, |ui| {
-                egui::ScrollArea::both().max_height(520.0).show(ui, |ui| {
-                    for line in text.lines() {
-                        let color = if line.starts_with('+') && !line.starts_with("+++") {
-                            theme::SYN_STRING
-                        } else if line.starts_with('-') && !line.starts_with("---") {
-                            theme::DANGER
-                        } else if line.starts_with("@@") {
-                            theme::SYN_TYPE
-                        } else {
-                            theme::TEXT
-                        };
-                        ui.label(
-                            egui::RichText::new(line)
-                                .monospace()
-                                .size(11.5)
-                                .color(color),
-                        );
-                    }
-                });
-                if ui.button("Close").clicked() {
-                    close = true;
+        let close = modal(ctx, "git-diff", &format!("Diff — {path}"), 820.0, |ui| {
+            egui::ScrollArea::both().max_height(520.0).show(ui, |ui| {
+                for line in text.lines() {
+                    let color = if line.starts_with('+') && !line.starts_with("+++") {
+                        theme::SYN_STRING
+                    } else if line.starts_with('-') && !line.starts_with("---") {
+                        theme::DANGER
+                    } else if line.starts_with("@@") {
+                        theme::SYN_TYPE
+                    } else {
+                        theme::TEXT
+                    };
+                    ui.label(
+                        egui::RichText::new(line)
+                            .monospace()
+                            .size(11.5)
+                            .color(color),
+                    );
                 }
             });
+        });
 
         if close {
             self.git_diff = None;
@@ -1798,61 +1765,56 @@ impl RushApp {
             .collect();
 
         let mut run: Option<&'static str> = None;
-        let mut close = false;
+        let drop = 170.0 - ctx.screen_rect().height() * 0.5;
 
-        egui::Window::new("Command palette")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 120.0))
-            .default_width(520.0)
-            .show(ctx, |ui| {
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.palette_query)
-                        .hint_text("type a command…")
-                        .desired_width(f32::INFINITY),
-                );
-                response.request_focus();
-                if response.changed() {
-                    self.palette_index = 0;
-                }
+        let close = modal_at(ctx, "palette", "Command palette", 560.0, drop, |ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.palette_query)
+                    .hint_text("type a command…")
+                    .desired_width(f32::INFINITY),
+            );
+            response.request_focus();
+            if response.changed() {
+                self.palette_index = 0;
+            }
 
-                ui.separator();
-                if matches.is_empty() {
-                    ui.label(
-                        egui::RichText::new("no matches")
-                            .color(theme::MUTED)
-                            .size(12.0),
-                    );
-                }
-                for (index, command) in matches.iter().enumerate() {
-                    let selected = index == self.palette_index;
-                    if ui.selectable_label(selected, *command).clicked() {
-                        run = Some(command);
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    if matches.is_empty() {
+                        ui.label(
+                            egui::RichText::new("no matches")
+                                .color(theme::MUTED)
+                                .size(12.0),
+                        );
                     }
-                }
-
-                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    close = true;
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-                    self.palette_index =
-                        (self.palette_index + 1).min(matches.len().saturating_sub(1));
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
-                    self.palette_index = self.palette_index.saturating_sub(1);
-                }
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    if let Some(command) = matches.get(self.palette_index) {
-                        run = Some(command);
+                    for (index, command) in matches.iter().enumerate() {
+                        let selected = index == self.palette_index;
+                        if ui.selectable_label(selected, *command).clicked() {
+                            run = Some(command);
+                        }
                     }
+                });
+
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+                self.palette_index = (self.palette_index + 1).min(matches.len().saturating_sub(1));
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+                self.palette_index = self.palette_index.saturating_sub(1);
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if let Some(command) = matches.get(self.palette_index) {
+                    run = Some(command);
                 }
-            });
+            }
+        });
 
         if let Some(command) = run {
             self.execute_command(ctx, command);
             self.palette_open = false;
             self.palette_query.clear();
-        } else if close {
+        } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.palette_open = false;
             self.palette_query.clear();
         }
@@ -1890,11 +1852,10 @@ impl RushApp {
     fn top_bar(&mut self, ctx: &egui::Context) {
         let frame = egui::Frame::NONE
             .fill(theme::PANEL)
-            .inner_margin(egui::Margin::symmetric(14, 6))
+            .inner_margin(egui::Margin::symmetric(12, 4))
             .stroke(egui::Stroke::new(1.0, theme::BORDER));
-
         egui::TopBottomPanel::top("top")
-            .exact_height(56.0)
+            .exact_height(44.0)
             .frame(frame)
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -1903,73 +1864,116 @@ impl RushApp {
                         icons::Icon::Home,
                         30.0,
                         if self.show_home {
-                            theme::ACCENT
+                            theme::TEXT
                         } else {
                             theme::MUTED
                         },
                     )
-                    .on_hover_text("Home — projects & sessions")
+                    .on_hover_text("Home")
                     .clicked()
                     {
                         self.show_home = !self.show_home;
                         self.model_menu_open = false;
                     }
-                    ui.add_space(2.0);
-                    let (mark, _) =
-                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
-                    ui.painter()
-                        .rect_filled(mark, egui::CornerRadius::same(8), theme::ACCENT);
-                    ui.painter().text(
-                        mark.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "R",
-                        egui::FontId::proportional(15.0),
-                        theme::BG,
-                    );
-                    ui.add_space(3.0);
-                    ui.label(egui::RichText::new("Rush").strong().size(15.0));
-                    ui.add_space(6.0);
-                    ui.separator();
-                    ui.add_space(4.0);
 
-                    if let Some(project) = self
+                    if let Some(name) = self
                         .active_project
                         .and_then(|id| self.core.config().projects.iter().find(|p| p.id == id))
+                        .map(|p| p.name.clone())
                     {
-                        icons::icon(ui, icons::Icon::Folder, 13.0, theme::MUTED);
-                        ui.label(
-                            egui::RichText::new(&project.name)
-                                .color(theme::MUTED)
-                                .size(12.0),
-                        );
-                    }
-                    if let Some(config) = self.core.provider_config(&self.provider_id) {
-                        if config.accounts.is_empty() {
-                            theme::pill(
-                                ui,
-                                "no account",
-                                theme::WARN,
-                                egui::Color32::from_rgb(48, 36, 20),
-                            );
-                        }
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(name).color(theme::MUTED).size(12.5));
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Settings").clicked() {
+                        if icons::icon_button(ui, icons::Icon::Gear, 30.0, theme::MUTED)
+                            .on_hover_text("Settings")
+                            .clicked()
+                        {
                             self.settings_provider = self.provider_id.clone();
                             self.load_provider_edit();
                             self.show_settings = true;
                         }
-                        if ui.button("Save").clicked() {
-                            self.save_file();
+                    });
+                });
+            });
+    }
+
+    /// The top tab strip: pane tabs, open files, and a "+".
+    fn tab_bar(&mut self, ctx: &egui::Context) {
+        if self.show_home {
+            return;
+        }
+        let frame = egui::Frame::NONE
+            .fill(theme::BG)
+            .inner_margin(egui::Margin::symmetric(10, 4))
+            .stroke(egui::Stroke::new(1.0, theme::BORDER));
+        egui::TopBottomPanel::top("tabs")
+            .exact_height(40.0)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    for (tab, icon, label) in [
+                        (SidebarTab::Files, icons::Icon::File, "Files"),
+                        (SidebarTab::Search, icons::Icon::Search, "Search"),
+                        (SidebarTab::Git, icons::Icon::Branch, "Git"),
+                        (SidebarTab::Tools, icons::Icon::Sliders, "Tools"),
+                    ] {
+                        let selected = self.main_pane == Some(tab);
+                        if pane_tab(ui, icon, label, selected).clicked() {
+                            self.main_pane = Some(tab);
                         }
-                        theme::pill(ui, "Ctrl+P", theme::MUTED, theme::PANEL_ALT);
+                    }
+
+                    let mut activate = None;
+                    let mut close_tab = None;
+                    if !self.files.is_empty() {
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        for (index, file) in self.files.iter().enumerate() {
+                            let name = file
+                                .path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| file.path.display().to_string());
+                            let selected =
+                                self.main_pane.is_none() && self.active_file == Some(index);
+                            if tab_button(ui, &name, file.dirty, selected).clicked() {
+                                activate = Some(index);
+                            }
+                            if icons::icon_button(ui, icons::Icon::Close, 20.0, theme::MUTED)
+                                .clicked()
+                            {
+                                close_tab = Some(index);
+                            }
+                        }
+                    }
+
+                    if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
+                        .on_hover_text("New tab")
+                        .clicked()
+                    {
+                        self.palette_open = true;
+                        self.palette_query.clear();
+                        self.palette_index = 0;
+                    }
+
+                    if let Some(index) = activate {
+                        self.main_pane = None;
+                        self.active_file = Some(index);
+                    }
+                    if let Some(index) = close_tab {
+                        self.close_file(index);
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let tint = if self.show_terminal {
                             theme::ACCENT
                         } else {
                             theme::MUTED
                         };
-                        if icons::icon_button(ui, icons::Icon::Terminal, 26.0, tint)
+                        if icons::icon_button(ui, icons::Icon::Terminal, 28.0, tint)
                             .on_hover_text("Terminal (Ctrl+`)")
                             .clicked()
                         {
@@ -1980,101 +1984,63 @@ impl RushApp {
             });
     }
 
-    fn left_panel(&mut self, ctx: &egui::Context) {
-        if self.show_home {
-            return;
-        }
-        egui::SidePanel::left("left")
-            .resizable(true)
-            .default_width(250.0)
-            .width_range(220.0..=380.0)
-            .show(ctx, |ui| {
-                ui.add_space(6.0);
-
-                // Active project + a button that reveals the open-folder field.
-                let project = self
-                    .active_project
-                    .and_then(|id| self.core.config().projects.iter().find(|p| p.id == id))
-                    .map(|p| p.name.clone());
-                ui.horizontal(|ui| {
-                    icons::icon(ui, icons::Icon::Folder, 14.0, theme::MUTED);
-                    ui.label(
-                        egui::RichText::new(truncate_chars(
-                            project.as_deref().unwrap_or("No project"),
-                            24,
-                        ))
-                        .color(theme::TEXT)
-                        .size(12.5)
-                        .strong(),
+    /// A pane shown in the centre (Files / Search / Git / Tools).
+    fn pane_view(&mut self, ui: &mut egui::Ui, tab: SidebarTab) {
+        let width = (ui.available_width() - 48.0).clamp(520.0, 960.0);
+        let side = ((ui.available_width() - width) * 0.5).max(0.0);
+        let height = (ui.available_height() - 8.0).max(120.0);
+        ui.horizontal(|ui| {
+            ui.add_space(side);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, height),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.add_space(12.0);
+                    theme::section_label(
+                        ui,
+                        match tab {
+                            SidebarTab::Files => "Files",
+                            SidebarTab::Search => "Search in files",
+                            SidebarTab::Git => "Source control",
+                            SidebarTab::Tools => "Skills & MCP",
+                        },
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tint = if self.show_open_project {
-                            theme::ACCENT
-                        } else {
-                            theme::MUTED
-                        };
-                        if icons::icon_button(ui, icons::Icon::Plus, 22.0, tint)
-                            .on_hover_text("Open a folder")
-                            .clicked()
-                        {
-                            self.show_open_project = !self.show_open_project;
-                        }
-                    });
-                });
-
-                if self.show_open_project {
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.project_path)
-                            .desired_width(f32::INFINITY)
-                            .cursor_at_end(true)
-                            .hint_text("path to a repository…"),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Open").clicked() {
-                            self.open_project();
-                            self.show_open_project = false;
-                        }
-                        if ui.small_button("Cancel").clicked() {
-                            self.show_open_project = false;
-                        }
-                    });
-                }
-
-                ui.add_space(8.0);
-
-                // Icon rail: only one pane is shown at a time.
-                ui.horizontal(|ui| {
-                    for (tab, icon, hint) in [
-                        (SidebarTab::Files, icons::Icon::File, "Files"),
-                        (SidebarTab::Search, icons::Icon::Search, "Search in files"),
-                        (SidebarTab::Git, icons::Icon::Branch, "Source control"),
-                        (SidebarTab::Tools, icons::Icon::Sliders, "Skills & MCP"),
-                    ] {
-                        if rail_button(ui, icon, self.sidebar_tab == tab)
-                            .on_hover_text(hint)
-                            .clicked()
-                        {
-                            self.sidebar_tab = tab;
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.sidebar_tab {
-                        SidebarTab::Files => self.files_pane(ui),
-                        SidebarTab::Search => self.search_pane(ui),
-                        SidebarTab::Git => self.git_pane(ui),
-                        SidebarTab::Tools => self.tools_pane(ui),
-                    });
-            });
+                    ui.add_space(8.0);
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match tab {
+                            SidebarTab::Files => self.files_pane(ui),
+                            SidebarTab::Search => self.search_pane(ui),
+                            SidebarTab::Git => self.git_pane(ui),
+                            SidebarTab::Tools => self.tools_pane(ui),
+                        });
+                },
+            );
+        });
     }
 
     fn files_pane(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if self.show_open_project {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.project_path)
+                        .desired_width(280.0)
+                        .cursor_at_end(true)
+                        .hint_text("path to a repository…"),
+                );
+                if theme::ghost_button(ui, "Open").clicked() {
+                    self.open_project();
+                    self.show_open_project = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.show_open_project = false;
+                }
+            } else if theme::ghost_button(ui, "Open folder…").clicked() {
+                self.show_open_project = true;
+            }
+        });
+        ui.add_space(8.0);
+
         let root = self.active_project_path();
         let files = list_files(&root);
         if files.is_empty() {
@@ -2088,9 +2054,10 @@ impl RushApp {
         for (name, path) in files {
             let is_open = self.files.iter().any(|file| file.path == path);
             ui.horizontal(|ui| {
-                icons::icon(ui, icons::Icon::File, 15.0, theme::MUTED);
+                icons::icon(ui, icons::Icon::File, icons::GLYPH, theme::MUTED);
                 if ui.selectable_label(is_open, name).clicked() {
                     self.open_file(path);
+                    self.main_pane = None;
                 }
             });
         }
@@ -2125,6 +2092,7 @@ impl RushApp {
         if self.search_results.is_empty() {
             return;
         }
+        ui.add_space(6.0);
         let root = self.active_project_path();
         let mut goto = None;
         for (index, hit) in self.search_results.iter().enumerate() {
@@ -2137,7 +2105,7 @@ impl RushApp {
                 .replace('\\', "/");
             let label = format!("{relative}:{}  {}", hit.line, hit.preview);
             if ui
-                .selectable_label(false, egui::RichText::new(label).size(11.0))
+                .selectable_label(false, egui::RichText::new(label).size(11.5))
                 .clicked()
             {
                 goto = Some(index);
@@ -2145,6 +2113,7 @@ impl RushApp {
         }
         if let Some(index) = goto {
             self.open_search_hit(index);
+            self.main_pane = None;
         }
     }
 
@@ -2154,7 +2123,7 @@ impl RushApp {
                 theme::pill(ui, &branch, theme::ACCENT, theme::ACCENT_DIM);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::icon_button(ui, icons::Icon::Refresh, 22.0, theme::MUTED)
+                if icons::icon_button(ui, icons::Icon::Refresh, 26.0, theme::MUTED)
                     .on_hover_text("Refresh")
                     .clicked()
                 {
@@ -2162,7 +2131,7 @@ impl RushApp {
                 }
             });
         });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
 
         match self.git.as_ref().map(|g| (g.is_clean(), g.files.clone())) {
             None => {
@@ -2190,12 +2159,12 @@ impl RushApp {
         }
 
         if matches!(self.git.as_ref(), Some(git) if !git.is_clean()) {
-            ui.add_space(6.0);
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.small_button("Stage").clicked() {
+                if theme::ghost_button(ui, "Stage").clicked() {
                     self.stage_selected();
                 }
-                if ui.small_button("Unstage").clicked() {
+                if theme::ghost_button(ui, "Unstage").clicked() {
                     self.unstage_selected();
                 }
             });
@@ -2203,9 +2172,9 @@ impl RushApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.git_message)
                         .hint_text("message")
-                        .desired_width(140.0),
+                        .desired_width(240.0),
                 );
-                if ui.small_button("Commit").clicked() {
+                if theme::primary_button(ui, "Commit").clicked() {
                     self.commit_git();
                 }
             });
@@ -2213,7 +2182,8 @@ impl RushApp {
     }
 
     fn tools_pane(&mut self, ui: &mut egui::Ui) {
-        theme::section(ui, "Skills");
+        theme::section_label(ui, "Skills");
+        ui.add_space(4.0);
         if self.core.skills().is_empty() {
             ui.label(
                 egui::RichText::new("none discovered")
@@ -2230,8 +2200,9 @@ impl RushApp {
             }
         }
 
-        ui.add_space(10.0);
-        theme::section(ui, "MCP");
+        ui.add_space(14.0);
+        theme::section_label(ui, "MCP");
+        ui.add_space(4.0);
         ui.label(
             egui::RichText::new(format!("{} tools available", self.core.tool_count()))
                 .color(theme::MUTED)
@@ -2252,7 +2223,7 @@ impl RushApp {
                     theme::MUTED
                 };
                 ui.horizontal(|ui| {
-                    icons::icon(ui, icons::Icon::Dot, 10.0, color);
+                    icons::icon(ui, icons::Icon::Dot, icons::GLYPH, color);
                     ui.label(
                         egui::RichText::new(server.name)
                             .color(theme::MUTED)
@@ -2608,6 +2579,20 @@ impl RushApp {
         let mut connect = false;
         let mut manage = false;
 
+        // A mild scrim so the menu reads as an overlay; clicking it dismisses.
+        let scrim = egui::Area::new(egui::Id::new("rush-model-scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::ZERO, theme::SCRIM_MILD);
+                response
+            });
+        if scrim.inner.clicked() {
+            close = true;
+        }
+
         let area = egui::Area::new(egui::Id::new("rush-model-menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(egui::pos2(x, y))
@@ -2738,8 +2723,6 @@ impl RushApp {
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.add_space((available.y * 0.13).max(18.0));
-                icons::icon(ui, icons::Icon::Sparkle, 34.0, theme::ACCENT);
-                ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new("What are we building?")
                         .font(theme::serif(30.0))
@@ -3086,46 +3069,47 @@ impl RushApp {
         if !self.show_help {
             return;
         }
-        let mut open = true;
-        egui::Window::new("Help")
-            .open(&mut open)
-            .resizable(false)
-            .default_width(420.0)
-            .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new("Rush IDE")
-                        .font(theme::serif(20.0))
-                        .color(theme::TEXT),
-                );
-                ui.add_space(4.0);
-                for (keys, action) in [
-                    ("Ctrl+P", "Command palette"),
-                    ("Ctrl+S", "Save file"),
-                    ("Ctrl+W", "Close tab"),
-                    ("Ctrl+Enter", "Send message"),
-                    ("Ctrl+`", "Toggle terminal"),
-                    ("Shift+Tab", "Cycle autonomy mode"),
-                    ("Esc", "Interrupt the agent"),
-                ] {
-                    ui.horizontal(|ui| {
-                        theme::pill(ui, keys, theme::MUTED, theme::PANEL_ALT);
-                        ui.label(egui::RichText::new(action).color(theme::TEXT).size(12.0));
-                    });
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("MIT licensed · v0.1")
-                        .color(theme::MUTED)
-                        .size(11.0),
-                );
-            });
-        self.show_help = open;
+        let close = modal(ctx, "help", "Rush — shortcuts", 460.0, |ui| {
+            ui.label(
+                egui::RichText::new("Rush IDE")
+                    .font(theme::serif(20.0))
+                    .color(theme::TEXT),
+            );
+            ui.add_space(4.0);
+            for (keys, action) in [
+                ("Ctrl+P", "Command palette"),
+                ("Ctrl+S", "Save file"),
+                ("Ctrl+W", "Close tab"),
+                ("Ctrl+Enter", "Send message"),
+                ("Ctrl+`", "Toggle terminal"),
+                ("Shift+Tab", "Cycle autonomy mode"),
+                ("Esc", "Interrupt the agent"),
+            ] {
+                ui.horizontal(|ui| {
+                    theme::pill(ui, keys, theme::MUTED, theme::PANEL_ALT);
+                    ui.label(egui::RichText::new(action).color(theme::TEXT).size(12.0));
+                });
+            }
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("MIT licensed · v0.1")
+                    .color(theme::MUTED)
+                    .size(11.0),
+            );
+        });
+        if close {
+            self.show_help = false;
+        }
     }
 
     fn editor_panel(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.show_home {
                 self.home_dashboard(ui);
+                return;
+            }
+            if let Some(tab) = self.main_pane {
+                self.pane_view(ui, tab);
                 return;
             }
             if self.active_file.is_none() {
@@ -3141,65 +3125,20 @@ impl RushApp {
                 .fill(theme::PANEL)
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let mut activate = None;
-                        let mut close = None;
-
-                        for (index, file) in self.files.iter().enumerate() {
-                            let name = file
-                                .path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| file.path.display().to_string());
-                            let selected = self.active_file == Some(index);
-
-                            if tab_button(ui, &name, file.dirty, selected).clicked() {
-                                activate = Some(index);
-                            }
-                            if icons::icon_button(ui, icons::Icon::Close, 22.0, theme::MUTED)
-                                .clicked()
-                            {
-                                close = Some(index);
-                            }
+                    ui.horizontal(|ui| {
+                        if let Some(index) = self.active_file.filter(|i| *i < self.files.len()) {
+                            self.breadcrumb(ui, index);
                         }
-
-                        if let Some(index) = activate {
-                            self.active_file = Some(index);
-                        }
-                        if let Some(index) = close {
-                            self.close_file(index);
-                        }
-
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Save").clicked() {
+                            if theme::ghost_button(ui, "Save").clicked() {
                                 self.save_file();
                             }
                         });
                     });
-
-                    if let Some(index) = self.active_file.filter(|i| *i < self.files.len()) {
-                        ui.add_space(2.0);
-                        self.breadcrumb(ui, index);
-                    }
                 });
             ui.separator();
 
             let Some(index) = self.active_file.filter(|index| *index < self.files.len()) else {
-                ui.add_space(28.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new("No file open")
-                            .color(theme::MUTED)
-                            .size(14.0),
-                    );
-                    ui.label(
-                        egui::RichText::new(
-                            "Pick a file from the project tree, or ask the agent to create one.",
-                        )
-                        .color(theme::MUTED)
-                        .size(12.0),
-                    );
-                });
                 return;
             };
 
@@ -3348,245 +3287,242 @@ impl RushApp {
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
-        let mut open = self.show_settings;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .resizable(true)
-            .default_width(460.0)
-            .show(ctx, |ui| {
+        if !self.show_settings {
+            return;
+        }
+        let close = modal(ctx, "settings", "Settings", 500.0, |ui| {
+            ui.label(
+                egui::RichText::new("Providers, MCP & skills")
+                    .strong()
+                    .size(14.0),
+            );
+            ui.label(
+                egui::RichText::new(
+                    "Connect providers with API-key env vars. No accounts — keys stay in the \
+                     environment, never in config.json.",
+                )
+                .color(theme::MUTED)
+                .size(11.5),
+            );
+            ui.add_space(8.0);
+
+            let providers = self.core.config().providers.clone();
+            let mut selected = self.settings_provider.clone();
+            egui::ComboBox::from_id_salt("settings-provider")
+                .width(180.0)
+                .selected_text(if selected.is_empty() {
+                    "choose".to_string()
+                } else {
+                    selected.clone()
+                })
+                .show_ui(ui, |ui| {
+                    for provider in &providers {
+                        ui.selectable_value(
+                            &mut selected,
+                            provider.id.clone(),
+                            format!("{} ({:?})", provider.id, provider.kind),
+                        );
+                    }
+                });
+            if selected != self.settings_provider {
+                self.settings_provider = selected;
+                self.load_provider_edit();
+            }
+
+            let mut remove_account: Option<usize> = None;
+            ui.add_space(6.0);
+            if let Some(provider) = providers.iter().find(|p| p.id == self.settings_provider) {
                 ui.label(
-                    egui::RichText::new("Providers & accounts")
-                        .strong()
-                        .size(15.0),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Accounts rotate automatically. Store keys in env vars so they never \
-                         touch config.json.",
-                    )
+                    egui::RichText::new(format!(
+                        "rotation: {:?} · base: {}",
+                        provider.rotation,
+                        provider.base_url.as_deref().unwrap_or("default")
+                    ))
                     .color(theme::MUTED)
                     .size(11.5),
                 );
-                ui.add_space(6.0);
-
-                let providers = self.core.config().providers.clone();
-                let mut selected = self.settings_provider.clone();
-                egui::ComboBox::from_id_salt("settings-provider")
-                    .width(180.0)
-                    .selected_text(if selected.is_empty() {
-                        "choose".to_string()
-                    } else {
-                        selected.clone()
-                    })
-                    .show_ui(ui, |ui| {
-                        for provider in &providers {
-                            ui.selectable_value(
-                                &mut selected,
-                                provider.id.clone(),
-                                format!("{} ({:?})", provider.id, provider.kind),
-                            );
-                        }
-                    });
-                if selected != self.settings_provider {
-                    self.settings_provider = selected;
-                    self.load_provider_edit();
-                }
-
-                let mut remove_account: Option<usize> = None;
-                ui.add_space(6.0);
-                if let Some(provider) = providers.iter().find(|p| p.id == self.settings_provider) {
+                ui.separator();
+                if provider.accounts.is_empty() {
                     ui.label(
-                        egui::RichText::new(format!(
-                            "rotation: {:?} · base: {}",
-                            provider.rotation,
-                            provider.base_url.as_deref().unwrap_or("default")
-                        ))
-                        .color(theme::MUTED)
-                        .size(11.5),
+                        egui::RichText::new("no accounts yet")
+                            .color(theme::WARN)
+                            .size(12.0),
                     );
-                    ui.separator();
-                    if provider.accounts.is_empty() {
-                        ui.label(
-                            egui::RichText::new("no accounts yet")
-                                .color(theme::WARN)
-                                .size(12.0),
-                        );
-                    }
-                    for (index, account) in provider.accounts.iter().enumerate() {
-                        let key_state = if account.resolve_api_key().is_some() {
-                            "key ok"
-                        } else {
-                            "missing key"
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "• {} — {} ({})",
-                                    account.label,
-                                    account.api_key_env.as_deref().unwrap_or("inline"),
-                                    key_state
-                                ))
-                                .size(12.0),
-                            );
-                            if ui.small_button("×").clicked() {
-                                remove_account = Some(index);
-                            }
-                        });
-                    }
-
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Test connection").clicked() {
-                            self.start_probe();
-                        }
-                        if let Some((probe_provider, result)) = &self.probe_status {
-                            if probe_provider == &self.settings_provider {
-                                ui.label(
-                                    egui::RichText::new(result).color(theme::MUTED).size(11.5),
-                                );
-                            }
-                        }
-                    });
                 }
-
-                ui.add_space(4.0);
-                egui::Grid::new("provider-edit")
-                    .num_columns(2)
-                    .spacing([8.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label("base URL");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.edit_base_url)
-                                .desired_width(280.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("default model");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.edit_default_model)
-                                .desired_width(280.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("rotation");
-                        egui::ComboBox::from_id_salt("rotation")
-                            .width(170.0)
-                            .selected_text(format!("{:?}", self.edit_rotation))
-                            .show_ui(ui, |ui| {
-                                for strategy in [
-                                    RotationStrategy::Sticky,
-                                    RotationStrategy::RoundRobin,
-                                    RotationStrategy::LeastRecentlyUsed,
-                                    RotationStrategy::Weighted,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut self.edit_rotation,
-                                        strategy,
-                                        format!("{strategy:?}"),
-                                    );
-                                }
-                            });
-                        ui.end_row();
-                    });
-                if ui.button("Apply provider changes").clicked() {
-                    self.apply_provider_edit();
-                }
-                if let Some(index) = remove_account {
-                    self.core.remove_account(&self.settings_provider, index);
-                    let _ = self.core.save();
-                    self.status = "account removed".into();
-                }
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.label(egui::RichText::new("Add account").strong().size(13.0));
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_account_label)
-                            .hint_text("label")
-                            .desired_width(130.0),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_account_env)
-                            .hint_text("API_KEY_ENV")
-                            .desired_width(170.0),
-                    );
-                    if ui.button("Add").clicked() {
-                        self.add_account();
-                    }
-                });
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.label(egui::RichText::new("MCP servers").strong().size(13.0));
-                let servers = self.core.mcp_servers().to_vec();
-                let mut remove_mcp = None;
-                for (index, server) in servers.iter().enumerate() {
-                    let label = match server.transport {
-                        McpTransportKind::Http => format!(
-                            "{} (http) {}",
-                            server.name,
-                            server.url.as_deref().unwrap_or("")
-                        ),
-                        McpTransportKind::Stdio => format!(
-                            "{} (stdio) {}",
-                            server.name,
-                            server.command.as_deref().unwrap_or("")
-                        ),
+                for (index, account) in provider.accounts.iter().enumerate() {
+                    let key_state = if account.resolve_api_key().is_some() {
+                        "key ok"
+                    } else {
+                        "missing key"
                     };
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(label).size(12.0));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "• {} — {} ({})",
+                                account.label,
+                                account.api_key_env.as_deref().unwrap_or("inline"),
+                                key_state
+                            ))
+                            .size(12.0),
+                        );
                         if ui.small_button("×").clicked() {
-                            remove_mcp = Some(index);
+                            remove_account = Some(index);
                         }
                     });
                 }
-                if let Some(index) = remove_mcp {
-                    self.core.remove_mcp_server(index);
-                    self.reconnect_mcp();
-                }
+
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    if ui.button("Test connection").clicked() {
+                        self.start_probe();
+                    }
+                    if let Some((probe_provider, result)) = &self.probe_status {
+                        if probe_provider == &self.settings_provider {
+                            ui.label(egui::RichText::new(result).color(theme::MUTED).size(11.5));
+                        }
+                    }
+                });
+            }
+
+            ui.add_space(4.0);
+            egui::Grid::new("provider-edit")
+                .num_columns(2)
+                .spacing([8.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label("base URL");
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.new_mcp_name)
-                            .hint_text("name")
+                        egui::TextEdit::singleline(&mut self.edit_base_url).desired_width(280.0),
+                    );
+                    ui.end_row();
+
+                    ui.label("default model");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.edit_default_model)
+                            .desired_width(280.0),
+                    );
+                    ui.end_row();
+
+                    ui.label("rotation");
+                    egui::ComboBox::from_id_salt("rotation")
+                        .width(170.0)
+                        .selected_text(format!("{:?}", self.edit_rotation))
+                        .show_ui(ui, |ui| {
+                            for strategy in [
+                                RotationStrategy::Sticky,
+                                RotationStrategy::RoundRobin,
+                                RotationStrategy::LeastRecentlyUsed,
+                                RotationStrategy::Weighted,
+                            ] {
+                                ui.selectable_value(
+                                    &mut self.edit_rotation,
+                                    strategy,
+                                    format!("{strategy:?}"),
+                                );
+                            }
+                        });
+                    ui.end_row();
+                });
+            if ui.button("Apply provider changes").clicked() {
+                self.apply_provider_edit();
+            }
+            if let Some(index) = remove_account {
+                self.core.remove_account(&self.settings_provider, index);
+                let _ = self.core.save();
+                self.status = "account removed".into();
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(egui::RichText::new("Add account").strong().size(13.0));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_account_label)
+                        .hint_text("label")
+                        .desired_width(130.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_account_env)
+                        .hint_text("API_KEY_ENV")
+                        .desired_width(170.0),
+                );
+                if ui.button("Add").clicked() {
+                    self.add_account();
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(egui::RichText::new("MCP servers").strong().size(13.0));
+            let servers = self.core.mcp_servers().to_vec();
+            let mut remove_mcp = None;
+            for (index, server) in servers.iter().enumerate() {
+                let label = match server.transport {
+                    McpTransportKind::Http => format!(
+                        "{} (http) {}",
+                        server.name,
+                        server.url.as_deref().unwrap_or("")
+                    ),
+                    McpTransportKind::Stdio => format!(
+                        "{} (stdio) {}",
+                        server.name,
+                        server.command.as_deref().unwrap_or("")
+                    ),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(label).size(12.0));
+                    if ui.small_button("×").clicked() {
+                        remove_mcp = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove_mcp {
+                self.core.remove_mcp_server(index);
+                self.reconnect_mcp();
+            }
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_mcp_name)
+                        .hint_text("name")
+                        .desired_width(90.0),
+                );
+                ui.checkbox(&mut self.new_mcp_http, "http");
+                if self.new_mcp_http {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_mcp_url)
+                            .hint_text("https://host/mcp")
+                            .desired_width(170.0),
+                    );
+                } else {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_mcp_command)
+                            .hint_text("command")
                             .desired_width(90.0),
                     );
-                    ui.checkbox(&mut self.new_mcp_http, "http");
-                    if self.new_mcp_http {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_mcp_url)
-                                .hint_text("https://host/mcp")
-                                .desired_width(170.0),
-                        );
-                    } else {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_mcp_command)
-                                .hint_text("command")
-                                .desired_width(90.0),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.new_mcp_args)
-                                .hint_text("args")
-                                .desired_width(120.0),
-                        );
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui.button("Add server").clicked() {
-                        self.add_mcp_server_from_fields();
-                        self.reconnect_mcp();
-                    }
-                    if ui.button("Reconnect MCP").clicked() {
-                        self.reconnect_mcp();
-                    }
-                    ui.label(
-                        egui::RichText::new(format!("{} tools", self.core.tool_count()))
-                            .color(theme::MUTED)
-                            .size(11.5),
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_mcp_args)
+                            .hint_text("args")
+                            .desired_width(120.0),
                     );
-                });
+                }
             });
-        self.show_settings = open;
+            ui.horizontal(|ui| {
+                if ui.button("Add server").clicked() {
+                    self.add_mcp_server_from_fields();
+                    self.reconnect_mcp();
+                }
+                if ui.button("Reconnect MCP").clicked() {
+                    self.reconnect_mcp();
+                }
+                ui.label(
+                    egui::RichText::new(format!("{} tools", self.core.tool_count()))
+                        .color(theme::MUTED)
+                        .size(11.5),
+                );
+            });
+        });
+        if close {
+            self.show_settings = false;
+        }
     }
 }
 
@@ -3628,9 +3564,9 @@ impl eframe::App for RushApp {
         }
 
         self.top_bar(ctx);
+        self.tab_bar(ctx);
         self.status_bar(ctx);
         self.terminal_panel(ctx);
-        self.left_panel(ctx);
         self.chat_panel(ctx);
         self.editor_panel(ctx);
         self.settings_window(ctx);
@@ -3652,6 +3588,58 @@ impl eframe::App for RushApp {
 fn dot(ui: &mut egui::Ui, color: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 3.5, color);
+}
+
+/// A centered, non-movable dialog: dimmed backdrop, title row, close button.
+/// Returns `true` when the user asked to dismiss it (X or clicking outside).
+fn modal(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    add: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    modal_at(ctx, id, title, width, 0.0, add)
+}
+
+/// Like [`modal`] but anchored below the top edge by `drop` pixels (palettes).
+fn modal_at(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    drop: f32,
+    add: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let mut close = false;
+    let area = egui::Modal::default_area(egui::Id::new(id))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, drop));
+    let response = egui::Modal::new(egui::Id::new(id))
+        .area(area)
+        .backdrop_color(theme::SCRIM)
+        .frame(theme::dialog_frame())
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).strong().size(15.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::icon_button(ui, icons::Icon::Close, 26.0, theme::MUTED)
+                        .on_hover_text("Close")
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(8.0);
+            add(ui);
+        });
+    if response.is_top_modal && response.backdrop_response.clicked() {
+        close = true;
+    }
+    close
 }
 
 /// Render the full conversation: user/assistant cards plus one collapsible
@@ -4121,28 +4109,44 @@ fn project_color(name: &str) -> egui::Color32 {
     COLORS[sum % COLORS.len()]
 }
 
-/// One icon button in the sidebar rail; highlights when its pane is active.
-fn rail_button(ui: &mut egui::Ui, icon: icons::Icon, active: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 26.0), egui::Sense::click());
-    let bg = if active {
-        theme::ACCENT_DIM
-    } else if response.hovered() {
-        theme::PANEL_ALT
+/// A tab in the top strip (icon + label), highlighted when active.
+fn pane_tab(ui: &mut egui::Ui, icon: icons::Icon, label: &str, selected: bool) -> egui::Response {
+    let fill = if selected {
+        theme::ELEVATED
     } else {
         egui::Color32::TRANSPARENT
     };
-    if bg != egui::Color32::TRANSPARENT {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(6), bg);
-    }
-    icons::paint(
-        ui.painter(),
-        rect.center(),
-        15.0,
-        if active { theme::ACCENT } else { theme::MUTED },
-        icon,
-    );
-    response
+    let stroke = if selected {
+        egui::Stroke::new(1.0, theme::BORDER)
+    } else {
+        egui::Stroke::NONE
+    };
+    let inner = egui::Frame::NONE
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(7))
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                icons::icon(
+                    ui,
+                    icon,
+                    icons::GLYPH,
+                    if selected {
+                        theme::ACCENT
+                    } else {
+                        theme::MUTED
+                    },
+                );
+                ui.label(egui::RichText::new(label).size(12.5).color(if selected {
+                    theme::TEXT
+                } else {
+                    theme::MUTED
+                }));
+            });
+        });
+    let id = ui.id().with(("pane-tab", label));
+    ui.interact(inner.response.rect, id, egui::Sense::click())
 }
 
 /// A full-width icon + label row on the home surface.
@@ -4312,7 +4316,7 @@ fn key_sequence(key: egui::Key, modifiers: egui::Modifiers) -> Option<Vec<u8>> {
 fn mode_icon(mode: AgentMode) -> icons::Icon {
     match mode {
         AgentMode::Plan => icons::Icon::List,
-        AgentMode::Ask => icons::Icon::Sparkle,
+        AgentMode::Ask => icons::Icon::Chat,
         AgentMode::Auto => icons::Icon::Play,
     }
 }

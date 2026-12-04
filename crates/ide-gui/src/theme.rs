@@ -5,7 +5,9 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Visuals};
+use egui::{
+    Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Shadow, Stroke, TextStyle, Visuals,
+};
 
 // ---------------------------------------------------------------------------
 // Palette
@@ -32,6 +34,12 @@ pub const ACCENT_DIM: Color32 = Color32::from_rgb(74, 44, 31);
 pub const WARN: Color32 = Color32::from_rgb(232, 181, 103);
 pub const DANGER: Color32 = Color32::from_rgb(224, 113, 95);
 pub const INFO: Color32 = Color32::from_rgb(127, 168, 217);
+
+/// Backdrop dimmed behind modal dialogs.
+pub const SCRIM: Color32 = Color32::from_black_alpha(130);
+
+/// A milder dim behind dropdown menus and popovers.
+pub const SCRIM_MILD: Color32 = Color32::from_black_alpha(70);
 
 // ---------------------------------------------------------------------------
 // Syntax
@@ -77,15 +85,44 @@ pub fn pill(ui: &mut egui::Ui, text: &str, fg: Color32, bg: Color32) {
         });
 }
 
-/// Section heading inside a side panel.
-pub fn section(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(8.0);
-    section_label(ui, text);
-    ui.add_space(1.0);
+/// A primary (accent-filled) button, sized consistently everywhere.
+pub fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(text).color(BG).strong().size(12.5))
+            .fill(ACCENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(egui::vec2(0.0, 28.0)),
+    )
 }
 
-/// Like [`section`] but without the leading space, for rows that also hold a
-/// toolbar button.
+/// A secondary button (raised, bordered).
+pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(text).color(TEXT).size(12.5))
+            .fill(PANEL_ALT)
+            .stroke(Stroke::new(1.0, BORDER))
+            .corner_radius(CornerRadius::same(8))
+            .min_size(egui::vec2(0.0, 28.0)),
+    )
+}
+
+/// The frame for a centered modal dialog.
+pub fn dialog_frame() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(ELEVATED)
+        .stroke(Stroke::new(1.0, BORDER))
+        .corner_radius(CornerRadius::same(12))
+        .shadow(Shadow {
+            offset: [0, 22],
+            blur: 54,
+            spread: 0,
+            color: Color32::from_black_alpha(190),
+        })
+        .inner_margin(Margin::same(16))
+}
+
+/// A section heading inside a panel.
 pub fn section_label(ui: &mut egui::Ui, text: &str) {
     ui.label(
         egui::RichText::new(text.to_uppercase())
