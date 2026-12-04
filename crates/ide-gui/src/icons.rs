@@ -256,20 +256,28 @@ fn primitives(icon: Icon) -> Vec<Prim> {
         Icon::ChevronDown => vec![Stroke(vec![(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)], false)],
         Icon::ChevronRight => vec![Stroke(vec![(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)], false)],
         Icon::Gear => {
-            let ring = 5.6;
-            let mut v = vec![Ring((12.0, 12.0), ring), Ring((12.0, 12.0), 2.3)];
-            for step in 0..8 {
-                let angle = (step as f32) * TAU / 8.0;
-                let (sin, cos) = angle.sin_cos();
-                v.push(Stroke(
-                    vec![
-                        (12.0 + cos * (ring - 0.8), 12.0 + sin * (ring - 0.8)),
-                        (12.0 + cos * (ring + 1.9), 12.0 + sin * (ring + 1.9)),
-                    ],
-                    false,
-                ));
+            // A cog: a toothed outline plus a centre hub.
+            let teeth = 8.0_f32;
+            let outer = 9.6_f32;
+            let inner = 5.6_f32;
+            let steps = (teeth as usize) * 24;
+            let mut outline = Vec::with_capacity(steps);
+            for step in 0..steps {
+                let theta = (step as f32) / (steps as f32) * TAU;
+                // Position within one tooth period, tooth centred at 0.5.
+                let x = (theta / (TAU / teeth)).fract();
+                let d = (x - 0.5).abs();
+                let tooth = if d < 0.16 {
+                    1.0
+                } else if d < 0.31 {
+                    1.0 - (d - 0.16) / 0.15
+                } else {
+                    0.0
+                };
+                let r = inner + (outer - inner) * tooth;
+                outline.push((12.0 + r * theta.cos(), 12.0 + r * theta.sin()));
             }
-            v
+            vec![Stroke(outline, true), Ring((12.0, 12.0), 2.5)]
         }
         Icon::Grid => vec![
             Fill(rect(5.0, 5.0, 10.0, 10.0)),

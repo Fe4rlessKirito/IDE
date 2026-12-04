@@ -31,4 +31,7 @@ Crop-Zoom -Src 'shot-home.png' -X 355 -Y 444 -W 500 -H 40 -Scale 5 -Out 'crop-ch
 # Error pill.
 Crop-Zoom -Src 'shot-error.png' -X 20 -Y 842 -W 260 -H 44 -Scale 4 -Out 'crop-pill.png'
 
+# Gallery: the gear at 128px (and its neighbours) for shape review.
+Crop-Zoom -Src 'shot-icons.png' -X 190 -Y 470 -W 300 -H 260 -Scale 3 -Out 'crop-gear.png'
+
 Write-Host 'zoomed crops written'
