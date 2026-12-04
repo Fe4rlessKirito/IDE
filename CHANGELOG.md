@@ -23,6 +23,11 @@
   open files, active tab, searches and terminal shell, swapped when you switch
   chats. It is hidden on Home, which has no side panel.
 - New icons: a globe (Browser) and a panel (tools toggle).
+- **Lighter icons** — the shared stroke dropped from a 2-unit to a 1.5-unit width
+  on the 24px grid, so glyphs read thinner instead of chunky.
+- **Simpler welcome** — the empty chat shows only the composer, docked near the
+  bottom; the "What are we building?" heading, its subtitle and the four quick
+  chips are gone.
 - **UI overhaul** — stripped the top-bar brand cluster (logo, "R… Rush", "no
   account") and the right-hand text buttons (`Ctrl+P`, Save, Settings). The chrome
   is now a single drawn top bar (home · chat tabs · tools-panel toggle ·

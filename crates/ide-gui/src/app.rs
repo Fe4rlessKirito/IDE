@@ -3048,71 +3048,27 @@ impl RushApp {
     }
 
     /// Claude-style welcome shown when nothing is open and there is no history.
+    /// The empty chat's welcome: just the composer, docked near the bottom.
     fn home_panel(&mut self, ui: &mut egui::Ui) {
-        let available = ui.available_size();
-        ui.allocate_ui_with_layout(
-            available,
-            egui::Layout::top_down(egui::Align::Center),
-            |ui| {
-                ui.add_space((available.y * 0.13).max(18.0));
-                ui.label(
-                    egui::RichText::new("What are we building?")
-                        .font(theme::serif(30.0))
-                        .color(theme::TEXT),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Describe a task — Rush plans, edits, runs, and reports back.",
-                    )
-                    .color(theme::MUTED)
-                    .size(13.0),
-                );
-                ui.add_space(20.0);
-
-                let width = (available.x - 32.0).clamp(320.0, 720.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        self.composer(ui, false);
-                        ui.add_space(12.0);
-                        ui.horizontal_wrapped(|ui| {
-                            if chip_button(ui, icons::Icon::List, "Review")
-                                .on_hover_text("Review changes (Ctrl+Alt+R)")
-                                .clicked()
-                            {
-                                if self.review.is_empty() {
-                                    self.report_error("no changes to review");
-                                } else {
-                                    self.show_review = true;
-                                }
-                            }
-                            if chip_button(ui, icons::Icon::Globe, "Browser")
-                                .on_hover_text("Browser (Ctrl+Alt+B)")
-                                .clicked()
-                            {
-                                self.open_tool_tab(SidebarTab::Browser);
-                            }
-                            if chip_button(ui, icons::Icon::Terminal, "Terminal")
-                                .on_hover_text("Terminal (Ctrl+Alt+T)")
-                                .clicked()
-                            {
-                                self.toggle_terminal();
-                            }
-                            if chip_button(ui, icons::Icon::File, "Open file")
-                                .on_hover_text("Open file (Ctrl+Alt+P)")
-                                .clicked()
-                            {
-                                self.palette_open = true;
-                                self.palette_query.clear();
-                                self.palette_index = 0;
-                            }
-                        });
-                    },
-                );
-            },
-        );
+        let width = (ui.available_width() - 32.0).clamp(320.0, 720.0);
+        egui::TopBottomPanel::bottom("welcome-composer")
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 6,
+                bottom: 14,
+            }))
+            .show_inside(ui, |ui| {
+                let side = ((ui.available_width() - width) * 0.5).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(side);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| self.composer(ui, false),
+                    );
+                });
+            });
     }
 
     /// Path of the active file, relative to the project root.
@@ -4847,24 +4803,6 @@ fn mode_icon(mode: AgentMode) -> icons::Icon {
         AgentMode::Ask => icons::Icon::Chat,
         AgentMode::Auto => icons::Icon::Play,
     }
-}
-
-/// A rounded pill button with a leading icon.
-fn chip_button(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> egui::Response {
-    let inner = egui::Frame::NONE
-        .fill(theme::PANEL_ALT)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(16))
-        .inner_margin(egui::Margin::symmetric(12, 6))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                icons::icon(ui, icon, 14.0, theme::ACCENT);
-                ui.label(egui::RichText::new(label).size(12.5).color(theme::TEXT));
-            });
-        });
-
-    let id = ui.id().with(("chip", label));
-    ui.interact(inner.response.rect, id, egui::Sense::click())
 }
 
 fn truncate(text: &str, max: usize) -> String {

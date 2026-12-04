@@ -473,7 +473,9 @@ fn rasterize(icon: Icon, px: usize) -> egui::ColorImage {
     let big = px * factor;
     let scale = big as f32 / 24.0;
     let origin = big as f32 / 2.0;
-    let stroke_half = scale; // a 2-unit stroke is 1 unit either side
+    // Glyphs are authored with a 2-unit stroke; 0.75 halves it to a 1.5-unit
+    // stroke, which reads lighter (the Lucide default is 2, we want thinner).
+    let stroke_half = scale * 0.75;
 
     let to_px = |x: f32, y: f32| (origin + (x - 12.0) * scale, origin + (y - 12.0) * scale);
     let prims: Vec<PxPrim> = primitives(icon)
