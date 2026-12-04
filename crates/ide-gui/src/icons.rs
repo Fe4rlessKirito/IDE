@@ -1,9 +1,10 @@
 //! Custom vector icons drawn with a tiny software rasterizer.
 //!
 //! Every glyph is authored on a 24x24 grid (as in an SVG viewBox), rasterized
-//! at 4x the requested size with analytic edge coverage, then box-downsampled
-//! to the final size. Supersampling like this keeps thin strokes and small
-//! details smooth instead of relying on the renderer's 1x anti-aliasing.
+//! on a canvas of at least 128px with analytic edge coverage, then box-
+//! downsampled to the final size. Supersampling like this keeps thin strokes
+//! and small details smooth instead of relying on the renderer's 1x
+//! anti-aliasing.
 //!
 //! The result is uploaded once per (icon, size) as a white texture and drawn
 //! tinted, so a single bitmap serves every colour the UI needs.
@@ -17,8 +18,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
 pub const GLYPH: f32 = 18.0;
 
-/// How many samples per output pixel: render at this scale, then downscale.
-const SUPERSAMPLE: usize = 4;
+/// Every glyph is rasterized on a canvas of at least this many pixels before
+/// being scaled down, so edges stay smooth even at small display sizes.
+const MIN_CANVAS: usize = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -433,7 +435,10 @@ fn coverage(prims: &[PxPrim], p: (f32, f32), stroke_half: f32) -> f32 {
 
 /// Rasterize `icon` into a `px` by `px` white image with coverage in the alpha.
 fn rasterize(icon: Icon, px: usize) -> egui::ColorImage {
-    let big = px * SUPERSAMPLE;
+    // Draw on a canvas of at least MIN_CANVAS, then box-downsample by an
+    // integer factor so the averaged edges stay clean.
+    let factor = MIN_CANVAS.div_ceil(px.max(1)).max(1);
+    let big = px * factor;
     let scale = big as f32 / 24.0;
     let origin = big as f32 / 2.0;
     let stroke_half = scale; // a 2-unit stroke is 1 unit either side
@@ -474,13 +479,13 @@ fn rasterize(icon: Icon, px: usize) -> egui::ColorImage {
     }
 
     let mut rgba = vec![0_u8; px * px * 4];
-    let inv = 1.0 / (SUPERSAMPLE * SUPERSAMPLE) as f32;
+    let inv = 1.0 / (factor * factor) as f32;
     for oy in 0..px {
         for ox in 0..px {
             let mut acc = 0.0;
-            for sj in 0..SUPERSAMPLE {
-                for si in 0..SUPERSAMPLE {
-                    acc += samples[(oy * SUPERSAMPLE + sj) * big + (ox * SUPERSAMPLE + si)];
+            for sj in 0..factor {
+                for si in 0..factor {
+                    acc += samples[(oy * factor + sj) * big + (ox * factor + si)];
                 }
             }
             let alpha = (acc * inv).clamp(0.0, 1.0);

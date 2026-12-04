@@ -3154,10 +3154,9 @@ impl RushApp {
         self.status = "new session".into();
     }
 
-    /// Dev-only gallery: every icon at several sizes so the shapes can be
-    /// reviewed side by side (`RUSH_DEMO_ICONS`).
+    /// Dev-only gallery: every icon rendered large side by side so the shapes
+    /// can be reviewed (`RUSH_DEMO_ICONS`).
     fn icons_gallery(&self, ctx: &egui::Context) {
-        const SIZES: [f32; 5] = [48.0, 32.0, 24.0, 20.0, 16.0];
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(theme::BG))
             .show(ctx, |ui| {
@@ -3169,20 +3168,32 @@ impl RushApp {
                             .color(theme::TEXT),
                     );
                     ui.label(
-                        egui::RichText::new("each glyph at 48 · 32 · 24 · 20 · 16 px")
+                        egui::RichText::new("every glyph at 128px")
                             .size(11.0)
                             .color(theme::MUTED),
                     );
                 });
                 ui.add_space(10.0);
-                for chunk in icons::Icon::ALL.chunks(2) {
+                for chunk in icons::Icon::ALL.chunks(6) {
                     ui.horizontal(|ui| {
                         for &icon in chunk {
-                            ui.add_space(10.0);
+                            ui.add_space(8.0);
                             ui.allocate_ui_with_layout(
-                                egui::vec2(110.0, 52.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
+                                egui::vec2(200.0, 150.0),
+                                egui::Layout::top_down(egui::Align::Center),
                                 |ui| {
+                                    ui.add_space(6.0);
+                                    let (rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(128.0, 128.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    icons::paint(
+                                        ui.painter(),
+                                        rect.center(),
+                                        128.0,
+                                        theme::TEXT,
+                                        icon,
+                                    );
                                     ui.label(
                                         egui::RichText::new(icon.name())
                                             .size(11.5)
@@ -3190,13 +3201,6 @@ impl RushApp {
                                     );
                                 },
                             );
-                            for size in SIZES {
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(54.0, 52.0),
-                                    egui::Sense::hover(),
-                                );
-                                icons::paint(ui.painter(), rect.center(), size, theme::TEXT, icon);
-                            }
                         }
                     });
                 }
