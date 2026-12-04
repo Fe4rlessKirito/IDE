@@ -1854,7 +1854,7 @@ impl RushApp {
     fn top_bar(&mut self, ctx: &egui::Context) {
         let frame = egui::Frame::NONE.fill(theme::PANEL);
         egui::TopBottomPanel::top("top")
-            .exact_height(40.0)
+            .exact_height(46.0)
             .frame(frame)
             .show(ctx, |ui| {
                 let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -1878,11 +1878,11 @@ impl RushApp {
 
                         // The rest of the bar is home + a drag handle.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                             if icons::icon_button(
                                 ui,
                                 icons::Icon::Home,
-                                34.0,
+                                42.0,
                                 if self.show_home {
                                     theme::TEXT
                                 } else {
@@ -1897,7 +1897,7 @@ impl RushApp {
                             }
 
                             let (_, drag) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width().max(0.0), 40.0),
+                                egui::vec2(ui.available_width().max(0.0), 46.0),
                                 egui::Sense::click_and_drag(),
                             );
                             if drag.drag_started() {
@@ -1919,81 +1919,121 @@ impl RushApp {
         }
         let frame = egui::Frame::NONE
             .fill(theme::BG)
-            .inner_margin(egui::Margin::symmetric(10, 4))
+            .inner_margin(egui::Margin::symmetric(10, 9))
             .stroke(egui::Stroke::new(1.0, theme::BORDER));
         egui::TopBottomPanel::top("tabs")
-            .exact_height(40.0)
+            .exact_height(56.0)
             .frame(frame)
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    for (tab, icon, label) in [
-                        (SidebarTab::Files, icons::Icon::File, "Files"),
-                        (SidebarTab::Search, icons::Icon::Search, "Search"),
-                        (SidebarTab::Git, icons::Icon::Branch, "Git"),
-                        (SidebarTab::Tools, icons::Icon::Sliders, "Tools"),
-                    ] {
-                        let selected = self.main_pane == Some(tab);
-                        if pane_tab(ui, icon, label, selected).clicked() {
-                            self.main_pane = Some(tab);
-                        }
-                    }
-
-                    let mut activate = None;
-                    let mut close_tab = None;
-                    if !self.files.is_empty() {
-                        ui.add_space(4.0);
-                        ui.separator();
-                        ui.add_space(4.0);
-                        for (index, file) in self.files.iter().enumerate() {
-                            let name = file
-                                .path
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| file.path.display().to_string());
-                            let selected =
-                                self.main_pane.is_none() && self.active_file == Some(index);
-                            if tab_button(ui, &name, file.dirty, selected).clicked() {
-                                activate = Some(index);
+                let strip = ui.max_rect();
+                // A content-sized area anchored top-center keeps the tab group
+                // centered no matter how many files are open.
+                egui::Area::new(egui::Id::new("tab-strip-group"))
+                    .order(egui::Order::Middle)
+                    .anchor(
+                        egui::Align2::CENTER_CENTER,
+                        egui::vec2(0.0, strip.center().y - ctx.screen_rect().center().y),
+                    )
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            for (tab, icon, label) in [
+                                (SidebarTab::Files, icons::Icon::File, "Files"),
+                                (SidebarTab::Search, icons::Icon::Search, "Search"),
+                                (SidebarTab::Git, icons::Icon::Branch, "Git"),
+                                (SidebarTab::Tools, icons::Icon::Sliders, "Tools"),
+                            ] {
+                                let selected = self.main_pane == Some(tab);
+                                if pane_tab(ui, icon, label, selected).clicked() {
+                                    self.main_pane = Some(tab);
+                                }
                             }
-                            if icons::icon_button(ui, icons::Icon::Close, 20.0, theme::MUTED)
+
+                            let mut activate = None;
+                            let mut close_tab = None;
+                            if !self.files.is_empty() {
+                                ui.add_space(6.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                for (index, file) in self.files.iter().enumerate() {
+                                    let name = file
+                                        .path
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| file.path.display().to_string());
+                                    let selected =
+                                        self.main_pane.is_none() && self.active_file == Some(index);
+                                    if tab_button(ui, &name, file.dirty, selected).clicked() {
+                                        activate = Some(index);
+                                    }
+                                    if icons::icon_button(
+                                        ui,
+                                        icons::Icon::Close,
+                                        24.0,
+                                        theme::MUTED,
+                                    )
+                                    .clicked()
+                                    {
+                                        close_tab = Some(index);
+                                    }
+                                }
+                            }
+
+                            if icons::icon_button(ui, icons::Icon::Plus, 30.0, theme::MUTED)
+                                .on_hover_text("New tab")
                                 .clicked()
                             {
-                                close_tab = Some(index);
+                                self.palette_open = true;
+                                self.palette_query.clear();
+                                self.palette_index = 0;
                             }
-                        }
-                    }
 
-                    if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
-                        .on_hover_text("New tab")
-                        .clicked()
-                    {
-                        self.palette_open = true;
-                        self.palette_query.clear();
-                        self.palette_index = 0;
-                    }
-
-                    if let Some(index) = activate {
-                        self.main_pane = None;
-                        self.active_file = Some(index);
-                    }
-                    if let Some(index) = close_tab {
-                        self.close_file(index);
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tint = if self.show_terminal {
-                            theme::ACCENT
-                        } else {
-                            theme::MUTED
-                        };
-                        if icons::icon_button(ui, icons::Icon::Terminal, 28.0, tint)
-                            .on_hover_text("Terminal (Ctrl+`)")
-                            .clicked()
-                        {
-                            self.toggle_terminal();
-                        }
+                            if let Some(index) = activate {
+                                self.main_pane = None;
+                                self.active_file = Some(index);
+                            }
+                            if let Some(index) = close_tab {
+                                self.close_file(index);
+                            }
+                        });
                     });
-                });
+
+                // Terminal toggle pinned to the right edge.
+                let size = 36.0;
+                let button = egui::Rect::from_center_size(
+                    egui::pos2(strip.right() - 12.0 - size / 2.0, strip.center().y),
+                    egui::vec2(size, size),
+                );
+                let response = ui
+                    .interact(
+                        button,
+                        ui.id().with("terminal-toggle"),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text("Terminal (Ctrl+`)");
+                if response.hovered() {
+                    ui.painter().rect_filled(
+                        button,
+                        egui::CornerRadius::same(7),
+                        ui.visuals().widgets.hovered.bg_fill,
+                    );
+                }
+                let tint = if self.show_terminal {
+                    theme::ACCENT
+                } else if response.hovered() {
+                    ui.visuals().strong_text_color()
+                } else {
+                    theme::MUTED
+                };
+                icons::paint(
+                    ui.painter(),
+                    button.center(),
+                    icons::GLYPH,
+                    tint,
+                    icons::Icon::Terminal,
+                );
+                if response.clicked() {
+                    self.toggle_terminal();
+                }
             });
     }
 
@@ -3522,7 +3562,7 @@ impl eframe::App for RushApp {
 
 /// A classic window control (minimize / maximize / close) with a hover fill.
 fn window_button(ui: &mut egui::Ui, icon: icons::Icon, is_close: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(42.0, 32.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 36.0), egui::Sense::click());
     if response.hovered() {
         let bg = if is_close {
             theme::DANGER
@@ -4081,8 +4121,8 @@ fn pane_tab(ui: &mut egui::Ui, icon: icons::Icon, label: &str, selected: bool) -
     let inner = egui::Frame::NONE
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(egui::CornerRadius::same(7))
-        .inner_margin(egui::Margin::symmetric(10, 4))
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin::symmetric(15, 8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 icons::icon(
@@ -4095,7 +4135,7 @@ fn pane_tab(ui: &mut egui::Ui, icon: icons::Icon, label: &str, selected: bool) -
                         theme::MUTED
                     },
                 );
-                ui.label(egui::RichText::new(label).size(12.5).color(if selected {
+                ui.label(egui::RichText::new(label).size(13.5).color(if selected {
                     theme::TEXT
                 } else {
                     theme::MUTED
@@ -4369,7 +4409,7 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
     } else {
         name.to_string()
     };
-    let text = egui::RichText::new(title).size(12.5).color(if selected {
+    let text = egui::RichText::new(title).size(13.5).color(if selected {
         theme::TEXT
     } else {
         theme::MUTED
@@ -4389,8 +4429,8 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
         egui::Button::new(text)
             .fill(fill)
             .stroke(stroke)
-            .corner_radius(egui::CornerRadius::same(7))
-            .min_size(egui::vec2(0.0, 26.0)),
+            .corner_radius(egui::CornerRadius::same(9))
+            .min_size(egui::vec2(0.0, 34.0)),
     );
 
     if selected {

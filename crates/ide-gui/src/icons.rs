@@ -7,7 +7,7 @@
 use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
-pub const GLYPH: f32 = 18.0;
+pub const GLYPH: f32 = 22.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -42,15 +42,22 @@ pub enum Icon {
 /// Paint an icon centred at `center`, sized to a `size` x `size` box.
 pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: Icon) {
     let h = size / 2.0;
-    let width = (size * 0.1).clamp(1.2, 2.4);
+    let width = (size * 0.095).clamp(1.4, 2.6);
     let stroke = Stroke::new(width, color);
     let at = |x: f32, y: f32| Pos2::new(center.x + x * h, center.y + y * h);
     let line = |a: Pos2, b: Pos2| {
         painter.line_segment([a, b], stroke);
+        // Round caps so segments meet without notches.
+        painter.circle_filled(a, width * 0.5, color);
+        painter.circle_filled(b, width * 0.5, color);
     };
     let poly = |points: &[Pos2]| {
         for pair in points.windows(2) {
             painter.line_segment([pair[0], pair[1]], stroke);
+        }
+        // Round joins at every vertex for a softer, more finished look.
+        for point in points {
+            painter.circle_filled(*point, width * 0.5, color);
         }
     };
 
@@ -149,11 +156,12 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
             line(at(0.06, 0.2), at(0.28, 0.2));
         }
         Icon::Branch => {
-            painter.circle_stroke(at(-0.34, 0.42), h * 0.16, stroke);
-            painter.circle_stroke(at(0.34, -0.42), h * 0.16, stroke);
-            painter.circle_stroke(at(-0.34, -0.42), h * 0.16, stroke);
-            line(at(-0.34, 0.26), at(-0.34, -0.26));
-            poly(&[at(-0.3, -0.16), at(0.34, -0.26)]);
+            let r = h * 0.2;
+            painter.circle_stroke(at(-0.34, 0.4), r, stroke);
+            painter.circle_stroke(at(-0.34, -0.4), r, stroke);
+            painter.circle_stroke(at(0.38, -0.4), r, stroke);
+            line(at(-0.34, 0.2), at(-0.34, -0.2));
+            poly(&[at(-0.2, -0.4), at(0.38, -0.4)]);
         }
         Icon::Dot => {
             painter.circle_filled(center, size * 0.22, color);

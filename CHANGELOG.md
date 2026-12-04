@@ -14,10 +14,14 @@
   and the command palette render as centered, non-movable modals with a dimmed
   backdrop instead of draggable windows. Dropdowns (model picker) get a milder
   scrim.
-- **Consistent icons & buttons** — every icon is drawn at one shared size
-  (`icons::GLYPH`, bumped up); added shared `primary_button` / `ghost_button`
-  styles so buttons match across panels. Removed the last brand marks (the
-  starburst glyph is gone).
+- **Consistent, larger icons** — every icon is drawn at one shared size
+  (`icons::GLYPH`, bumped to 22) with round caps and joins, so nothing ever
+  looks off-size; added shared `primary_button` / `ghost_button` styles so
+  buttons match across panels. Removed the last brand marks (the starburst
+  glyph is gone).
+- **Centered tab strip** — the pane tabs (Files · Search · Git · Tools) and open
+  files sit centred in the top strip, with the terminal toggle pinned to the
+  right edge; the strip and its tabs are taller and easier to hit.
 - **Custom title bar** — the window is now borderless (no OS title bar) with a
   drawn title bar: home at the top-left, classic minimize / maximize / close at
   the top-right, and drag-anywhere to move it.
