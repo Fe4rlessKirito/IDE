@@ -197,6 +197,16 @@ pub struct RushApp {
     search_case: bool,
     search_results: Vec<SearchHit>,
 
+    /// Home dashboard (projects + sessions) vs. the editor/composer surface.
+    show_home: bool,
+    home_query: String,
+    show_help: bool,
+    /// Expanded model picker state.
+    model_menu_open: bool,
+    model_query: String,
+    model_button_rect: Option<egui::Rect>,
+    recent_models: Vec<(String, String)>,
+
     chat: Vec<Message>,
     input: String,
     streaming: String,
@@ -303,6 +313,18 @@ impl RushApp {
         let (models_tx, models_rx) =
             std::sync::mpsc::channel::<(String, Result<Vec<String>, String>)>();
 
+        let recent_models: Vec<(String, String)> = core
+            .config()
+            .providers
+            .iter()
+            .filter_map(|provider| {
+                provider
+                    .default_model
+                    .clone()
+                    .map(|model| (provider.id.clone(), model))
+            })
+            .collect();
+
         let mut app = Self {
             settings_provider: provider_id.clone(),
             core,
@@ -319,6 +341,14 @@ impl RushApp {
             search_query: String::new(),
             search_case: false,
             search_results: Vec::new(),
+
+            show_home: false,
+            home_query: String::new(),
+            show_help: false,
+            model_menu_open: false,
+            model_query: String::new(),
+            model_button_rect: None,
+            recent_models,
             chat: Vec::new(),
             input: String::new(),
             streaming: String::new(),
@@ -408,6 +438,12 @@ impl RushApp {
         if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
             app.search_query = "ApprovalGate".into();
             app.run_search();
+        }
+        if std::env::var_os("RUSH_DEMO_MODEL").is_some() {
+            app.model_menu_open = true;
+        }
+        if std::env::var_os("RUSH_DEMO_HOME").is_some() {
+            app.show_home = true;
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.show_terminal = true;
@@ -546,6 +582,7 @@ impl RushApp {
             self.status = "no provider configured".into();
             return;
         }
+        self.model_menu_open = false;
         // Busy but listening: queue the message for after the current turn.
         if self.busy {
             self.queued.push(text);
@@ -1843,6 +1880,23 @@ impl RushApp {
             .frame(frame)
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    if icons::icon_button(
+                        ui,
+                        icons::Icon::Home,
+                        30.0,
+                        if self.show_home {
+                            theme::ACCENT
+                        } else {
+                            theme::MUTED
+                        },
+                    )
+                    .on_hover_text("Home — projects & sessions")
+                    .clicked()
+                    {
+                        self.show_home = !self.show_home;
+                        self.model_menu_open = false;
+                    }
+                    ui.add_space(2.0);
                     let (mark, _) =
                         ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
                     ui.painter()
@@ -1860,74 +1914,26 @@ impl RushApp {
                     ui.separator();
                     ui.add_space(4.0);
 
-                    let providers = self.core.provider_ids();
-                    let mut selected = self.provider_id.clone();
-                    egui::ComboBox::from_id_salt("provider")
-                        .width(140.0)
-                        .selected_text(if selected.is_empty() {
-                            "no provider".to_string()
-                        } else {
-                            selected.clone()
-                        })
-                        .show_ui(ui, |ui| {
-                            for id in &providers {
-                                ui.selectable_value(&mut selected, id.clone(), id);
-                            }
-                        });
-                    if selected != self.provider_id {
-                        self.provider_id = selected;
-                        if let Some(cfg) = self.core.provider_config(&self.provider_id) {
-                            if let Some(model) = &cfg.default_model {
-                                self.model = model.clone();
-                            }
-                        }
-                        self.settings_provider = self.provider_id.clone();
-                        self.models.clear();
-                        self.load_provider_edit();
-                    }
-
-                    if self.models.is_empty() {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.model)
-                                .desired_width(230.0)
-                                .hint_text("model id"),
+                    if let Some(project) = self
+                        .active_project
+                        .and_then(|id| self.core.config().projects.iter().find(|p| p.id == id))
+                    {
+                        icons::icon(ui, icons::Icon::Folder, 13.0, theme::MUTED);
+                        ui.label(
+                            egui::RichText::new(&project.name)
+                                .color(theme::MUTED)
+                                .size(12.0),
                         );
-                    } else {
-                        let mut selected_model = self.model.clone();
-                        egui::ComboBox::from_id_salt("model")
-                            .width(230.0)
-                            .selected_text(if selected_model.is_empty() {
-                                "model".to_string()
-                            } else {
-                                selected_model.clone()
-                            })
-                            .show_ui(ui, |ui| {
-                                for model in &self.models {
-                                    ui.selectable_value(&mut selected_model, model.clone(), model);
-                                }
-                            });
-                        if selected_model != self.model {
-                            self.model = selected_model;
+                    }
+                    if let Some(config) = self.core.provider_config(&self.provider_id) {
+                        if config.accounts.is_empty() {
+                            theme::pill(
+                                ui,
+                                "no account",
+                                theme::WARN,
+                                egui::Color32::from_rgb(48, 36, 20),
+                            );
                         }
-                    }
-
-                    if ui.small_button("⟳").on_hover_text("fetch models").clicked() {
-                        self.fetch_models();
-                    }
-
-                    if let Some(cfg) = self.core.provider_config(&self.provider_id) {
-                        let accounts = cfg.accounts.len();
-                        let (fg, bg) = if accounts == 0 {
-                            (theme::WARN, egui::Color32::from_rgb(48, 36, 20))
-                        } else {
-                            (theme::MUTED, theme::PANEL_ALT)
-                        };
-                        let label = if accounts == 1 {
-                            "1 account".to_string()
-                        } else {
-                            format!("{accounts} accounts")
-                        };
-                        theme::pill(ui, &label, fg, bg);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1957,6 +1963,9 @@ impl RushApp {
     }
 
     fn left_panel(&mut self, ctx: &egui::Context) {
+        if self.show_home {
+            return;
+        }
         egui::SidePanel::left("left")
             .resizable(true)
             .default_width(250.0)
@@ -2278,6 +2287,9 @@ impl RushApp {
     }
 
     fn chat_panel(&mut self, ctx: &egui::Context) {
+        if self.show_home {
+            return;
+        }
         // With no file open, the conversation gets the whole window instead of
         // a narrow dock (see `chat_main`).
         if self.active_file.is_none() {
@@ -2350,7 +2362,7 @@ impl RushApp {
             .show_inside(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .stick_to_bottom(true)
+                    .stick_to_bottom(false)
                     .show(ui, |ui| {
                         if history.is_empty() && !busy {
                             starter = render_empty_state(ui);
@@ -2457,39 +2469,50 @@ impl RushApp {
                         self.mode = mode.next();
                     }
 
-                    let model = short_model(&self.model);
-                    let label = format!("{model} · {}", self.effort.label());
-                    icons::icon(ui, icons::Icon::Sliders, 14.0, theme::MUTED);
-                    ui.menu_button(label, |ui| {
-                        ui.label(egui::RichText::new("EFFORT").color(theme::MUTED).size(10.0));
-                        for option in [Effort::Low, Effort::Medium, Effort::High] {
-                            if ui
-                                .selectable_label(self.effort == option, option.label())
-                                .clicked()
-                            {
-                                self.effort = option;
-                                ui.close_menu();
-                            }
+                    // Model selector: opens the expanded picker above the composer.
+                    let label = self.model_button_label(compact);
+                    let response = ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(label).size(11.5).color(theme::TEXT),
+                            )
+                            .fill(theme::PANEL)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(7))
+                            .min_size(egui::vec2(0.0, 26.0)),
+                        )
+                        .on_hover_text("Choose a model");
+                    self.model_button_rect = Some(response.rect);
+                    icons::icon(ui, icons::Icon::ChevronDown, 11.0, theme::MUTED);
+                    if response.clicked() {
+                        self.model_menu_open = !self.model_menu_open;
+                        if self.model_menu_open {
+                            self.model_query.clear();
                         }
-                        ui.separator();
-                        if self.models.is_empty() {
-                            if ui.button("Fetch models").clicked() {
-                                self.fetch_models();
-                                ui.close_menu();
-                            }
-                        } else {
-                            ui.label(egui::RichText::new("MODEL").color(theme::MUTED).size(10.0));
-                            for model in self.models.clone() {
+                    }
+
+                    // Effort selector.
+                    let effort_color = if self.effort == Effort::High {
+                        theme::ACCENT
+                    } else {
+                        theme::MUTED
+                    };
+                    ui.menu_button(
+                        egui::RichText::new(self.effort.label())
+                            .size(11.0)
+                            .color(effort_color),
+                        |ui| {
+                            for option in [Effort::Low, Effort::Medium, Effort::High] {
                                 if ui
-                                    .selectable_label(self.model == model, model.clone())
+                                    .selectable_label(self.effort == option, option.label())
                                     .clicked()
                                 {
-                                    self.model = model;
+                                    self.effort = option;
                                     ui.close_menu();
                                 }
                             }
-                        }
-                    });
+                        },
+                    );
 
                     theme::pill(
                         ui,
@@ -2530,6 +2553,204 @@ impl RushApp {
                     });
                 });
             });
+    }
+
+    fn model_button_label(&self, compact: bool) -> String {
+        let full = format!(
+            "{} / {}",
+            pretty_provider(&self.provider_id),
+            short_model(&self.model)
+        );
+        truncate_chars(&full, if compact { 30 } else { 48 })
+    }
+
+    /// Models to show for a provider: cached list for the active provider, else
+    /// the configured default (plus the current model).
+    fn provider_models(&self, provider: &str) -> Vec<String> {
+        let mut models = Vec::new();
+        if provider == self.provider_id {
+            models.extend(self.models.iter().cloned());
+            if !self.model.is_empty() && !models.contains(&self.model) {
+                models.insert(0, self.model.clone());
+            }
+        }
+        if let Some(config) = self.core.provider_config(provider) {
+            if let Some(default) = &config.default_model {
+                if !models.contains(default) {
+                    models.push(default.clone());
+                }
+            }
+        }
+        models
+    }
+
+    fn select_model(&mut self, provider: String, model: String) {
+        let changed = self.provider_id != provider;
+        self.provider_id = provider.clone();
+        self.model = model.clone();
+        self.settings_provider = provider.clone();
+        self.recent_models
+            .retain(|(candidate_provider, candidate_model)| {
+                !(candidate_provider == &provider && candidate_model == &model)
+            });
+        self.recent_models.insert(0, (provider, model));
+        self.recent_models.truncate(8);
+        if changed {
+            self.models.clear();
+            self.load_provider_edit();
+            self.fetch_models();
+        }
+        self.status = format!("model: {}", short_model(&self.model));
+    }
+
+    /// The expanded model picker, anchored just above the composer control.
+    fn model_menu(&mut self, ctx: &egui::Context) {
+        if !self.model_menu_open {
+            return;
+        }
+        let Some(anchor) = self.model_button_rect else {
+            return;
+        };
+        let screen = ctx.screen_rect();
+        let width = 620.0_f32.min(screen.width() - 24.0);
+        let height = 430.0_f32.min(screen.height() - 90.0);
+        let x = anchor
+            .left()
+            .clamp(12.0, (screen.right() - width - 12.0).max(12.0));
+        let above = anchor.top() - height - 8.0;
+        let y = if above >= 12.0 {
+            above
+        } else {
+            (anchor.bottom() + 8.0)
+                .min(screen.bottom() - height - 12.0)
+                .max(12.0)
+        };
+
+        let mut selected: Option<(String, String)> = None;
+        let mut close = false;
+        let mut connect = false;
+        let mut manage = false;
+
+        let area = egui::Area::new(egui::Id::new("rush-model-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x, y))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 12],
+                        blur: 36,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha(140),
+                    })
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 24.0);
+                        ui.horizontal(|ui| {
+                            icons::icon(ui, icons::Icon::Search, 14.0, theme::MUTED);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.model_query)
+                                    .frame(false)
+                                    .hint_text("Search models")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            if icons::icon_button(ui, icons::Icon::Plus, 22.0, theme::MUTED)
+                                .on_hover_text("Connect an integration")
+                                .clicked()
+                            {
+                                connect = true;
+                            }
+                            if icons::icon_button(ui, icons::Icon::Sliders, 22.0, theme::MUTED)
+                                .on_hover_text("Manage models")
+                                .clicked()
+                            {
+                                manage = true;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .max_height(height - 90.0)
+                            .show(ui, |ui| {
+                                let query = self.model_query.to_lowercase();
+                                let matches = |provider: &str, model: &str| {
+                                    query.is_empty()
+                                        || model.to_lowercase().contains(&query)
+                                        || provider.to_lowercase().contains(&query)
+                                        || pretty_provider(provider).to_lowercase().contains(&query)
+                                };
+                                let effort = self.effort.label();
+
+                                let recent: Vec<(String, String)> = self
+                                    .recent_models
+                                    .iter()
+                                    .filter(|(provider, model)| matches(provider, model))
+                                    .cloned()
+                                    .collect();
+                                if !recent.is_empty() {
+                                    theme::section_label(ui, "Recent");
+                                    for (provider, model) in recent {
+                                        let is_selected =
+                                            self.provider_id == provider && self.model == model;
+                                        if model_row(ui, &provider, &model, is_selected, effort) {
+                                            selected = Some((provider, model));
+                                        }
+                                    }
+                                    ui.add_space(8.0);
+                                }
+
+                                let providers = self.core.provider_ids();
+                                for provider in providers {
+                                    let models: Vec<String> = self
+                                        .provider_models(&provider)
+                                        .into_iter()
+                                        .filter(|model| matches(&provider, model))
+                                        .collect();
+                                    if models.is_empty() {
+                                        continue;
+                                    }
+                                    theme::section_label(ui, &pretty_provider(&provider));
+                                    for model in models {
+                                        let is_selected =
+                                            self.provider_id == provider && self.model == model;
+                                        if model_row(ui, &provider, &model, is_selected, effort) {
+                                            selected = Some((provider.clone(), model));
+                                        }
+                                    }
+                                    ui.add_space(8.0);
+                                }
+                            });
+                    });
+            });
+
+        if let Some(position) = ctx.input(|i| i.pointer.interact_pos()) {
+            if ctx.input(|i| i.pointer.any_click())
+                && !area.response.rect.contains(position)
+                && !anchor.contains(position)
+            {
+                close = true;
+            }
+        }
+
+        if let Some((provider, model)) = selected {
+            self.select_model(provider, model);
+            close = true;
+        }
+        if connect {
+            self.settings_provider = self.provider_id.clone();
+            self.load_provider_edit();
+            self.show_settings = true;
+            close = true;
+        }
+        if manage {
+            self.fetch_models();
+        }
+        if close {
+            self.model_menu_open = false;
+        }
     }
 
     /// Claude-style welcome shown when nothing is open and there is no history.
@@ -2612,8 +2833,324 @@ impl RushApp {
         });
     }
 
+    /// The Home surface: search, projects, and sessions.
+    fn home_dashboard(&mut self, ui: &mut egui::Ui) {
+        let available = ui.available_size();
+        let width = (available.x - 80.0).clamp(560.0, 1080.0);
+        let side = ((available.x - width) * 0.5).max(0.0);
+
+        ui.horizontal(|ui| {
+            ui.add_space(side);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, available.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.add_space(26.0);
+
+                    let search_width = (width * 0.62).min(640.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space((width - search_width) * 0.5);
+                        egui::Frame::NONE
+                            .fill(theme::PANEL)
+                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .corner_radius(egui::CornerRadius::same(9))
+                            .inner_margin(egui::Margin::symmetric(12, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(search_width - 24.0);
+                                ui.horizontal(|ui| {
+                                    icons::icon(ui, icons::Icon::Search, 14.0, theme::MUTED);
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.home_query)
+                                            .frame(false)
+                                            .hint_text("Search sessions")
+                                            .desired_width(f32::INFINITY),
+                                    );
+                                });
+                            });
+                    });
+
+                    ui.add_space(24.0);
+                    ui.horizontal_top(|ui| {
+                        // Projects.
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width * 0.36, 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.horizontal(|ui| {
+                                    icons::icon(ui, icons::Icon::Grid, 12.0, theme::MUTED);
+                                    ui.label(
+                                        egui::RichText::new("Projects")
+                                            .color(theme::MUTED)
+                                            .size(12.0),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if icons::icon_button(
+                                                ui,
+                                                icons::Icon::Edit,
+                                                20.0,
+                                                theme::MUTED,
+                                            )
+                                            .on_hover_text("Open a folder from the sidebar")
+                                            .clicked()
+                                            {
+                                                self.show_home = false;
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(4.0);
+
+                                let projects = self.core.config().projects.clone();
+                                let mut chosen = None;
+                                for project in projects {
+                                    let selected = self.active_project == Some(project.id);
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 30.0),
+                                        egui::Sense::click(),
+                                    );
+                                    if selected || response.hovered() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            egui::CornerRadius::same(7),
+                                            if selected {
+                                                theme::ELEVATED
+                                            } else {
+                                                theme::PANEL
+                                            },
+                                        );
+                                    }
+                                    let letter = project
+                                        .name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_uppercase().to_string())
+                                        .unwrap_or_else(|| "?".into());
+                                    let badge = egui::Rect::from_center_size(
+                                        egui::pos2(rect.left() + 16.0, rect.center().y),
+                                        egui::vec2(18.0, 18.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        badge,
+                                        egui::CornerRadius::same(5),
+                                        project_color(&project.name),
+                                    );
+                                    ui.painter().text(
+                                        badge.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        letter,
+                                        egui::FontId::proportional(10.0),
+                                        theme::BG,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 34.0, rect.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        &project.name,
+                                        egui::FontId::proportional(12.5),
+                                        theme::TEXT,
+                                    );
+                                    if response.clicked() {
+                                        chosen = Some(project.id);
+                                    }
+                                }
+                                if let Some(id) = chosen {
+                                    self.select_project(id);
+                                }
+
+                                ui.add_space(10.0);
+                                ui.separator();
+                                ui.add_space(6.0);
+                                if home_action(ui, icons::Icon::Gear, "Settings") {
+                                    self.settings_provider = self.provider_id.clone();
+                                    self.load_provider_edit();
+                                    self.show_settings = true;
+                                }
+                                if home_action(ui, icons::Icon::Help, "Help") {
+                                    self.show_help = true;
+                                }
+                            },
+                        );
+
+                        ui.add_space(40.0);
+
+                        // Sessions.
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), 0.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Today").color(theme::MUTED).size(12.0),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("New session").clicked() {
+                                                self.new_session_from_home();
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(6.0);
+
+                                let query = self.home_query.to_lowercase();
+                                let mut opened: Option<ide_core::Session> = None;
+                                if let Some(project_id) = self.active_project {
+                                    let sessions: Vec<ide_core::Session> = self
+                                        .core
+                                        .sessions(project_id)
+                                        .iter()
+                                        .filter(|session| {
+                                            query.is_empty()
+                                                || session.title.to_lowercase().contains(&query)
+                                        })
+                                        .cloned()
+                                        .collect();
+                                    if sessions.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new("No sessions yet")
+                                                .color(theme::MUTED)
+                                                .size(12.0),
+                                        );
+                                    }
+                                    for session in sessions {
+                                        let selected = self.session_id == Some(session.id);
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), 34.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if selected || response.hovered() {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                egui::CornerRadius::same(7),
+                                                if selected {
+                                                    theme::ELEVATED
+                                                } else {
+                                                    theme::PANEL
+                                                },
+                                            );
+                                        }
+                                        icons::paint(
+                                            ui.painter(),
+                                            egui::pos2(rect.left() + 14.0, rect.center().y),
+                                            13.0,
+                                            theme::MUTED,
+                                            icons::Icon::List,
+                                        );
+                                        ui.painter().text(
+                                            egui::pos2(rect.left() + 30.0, rect.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            truncate_chars(&session.title, 64),
+                                            egui::FontId::proportional(12.5),
+                                            theme::TEXT,
+                                        );
+                                        if response.clicked() {
+                                            opened = Some(session);
+                                        }
+                                    }
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new("Open a project to see its sessions")
+                                            .color(theme::MUTED)
+                                            .size(12.0),
+                                    );
+                                }
+                                if let Some(session) = opened {
+                                    self.resume_session(session);
+                                }
+                            },
+                        );
+                    });
+                },
+            );
+        });
+    }
+
+    fn select_project(&mut self, id: ProjectId) {
+        self.active_project = Some(id);
+        if let Some(project) = self.core.config().projects.iter().find(|p| p.id == id) {
+            self.project_path = project.path.display().to_string();
+        }
+        self.core.load_sessions(id);
+        self.refresh_git();
+        self.status = "project selected".into();
+    }
+
+    fn resume_session(&mut self, session: ide_core::Session) {
+        self.session_id = Some(session.id);
+        self.chat = session.messages;
+        self.status = format!("resumed “{}”", session.title);
+        self.show_home = false;
+    }
+
+    fn new_session_from_home(&mut self) {
+        let project = self.active_project.or_else(|| {
+            self.core
+                .config()
+                .projects
+                .iter()
+                .max_by_key(|project| project.last_opened_ms)
+                .map(|project| project.id)
+        });
+        let Some(project) = project else {
+            self.status = "open a project first".into();
+            return;
+        };
+        self.active_project = Some(project);
+        let session = self.core.create_session(project, "New session");
+        self.session_id = Some(session.id);
+        self.chat.clear();
+        self.show_home = false;
+        self.status = "new session".into();
+    }
+
+    fn help_window(&mut self, ctx: &egui::Context) {
+        if !self.show_help {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Help")
+            .open(&mut open)
+            .resizable(false)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("Rush IDE")
+                        .font(theme::serif(20.0))
+                        .color(theme::TEXT),
+                );
+                ui.add_space(4.0);
+                for (keys, action) in [
+                    ("Ctrl+P", "Command palette"),
+                    ("Ctrl+S", "Save file"),
+                    ("Ctrl+W", "Close tab"),
+                    ("Ctrl+Enter", "Send message"),
+                    ("Ctrl+`", "Toggle terminal"),
+                    ("Shift+Tab", "Cycle autonomy mode"),
+                    ("Esc", "Interrupt the agent"),
+                ] {
+                    ui.horizontal(|ui| {
+                        theme::pill(ui, keys, theme::MUTED, theme::PANEL_ALT);
+                        ui.label(egui::RichText::new(action).color(theme::TEXT).size(12.0));
+                    });
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("MIT licensed · v0.1")
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+            });
+        self.show_help = open;
+    }
+
     fn editor_panel(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.show_home {
+                self.home_dashboard(ui);
+                return;
+            }
             if self.active_file.is_none() {
                 if self.chat.is_empty() && !self.busy {
                     self.home_panel(ui);
@@ -3123,7 +3660,9 @@ impl eframe::App for RushApp {
         self.approval_window(ctx);
         self.git_window(ctx);
         self.review_window(ctx);
+        self.help_window(ctx);
         self.palette(ctx);
+        self.model_menu(ctx);
 
         // Poll the shell while the terminal is visible; egui otherwise sleeps
         // between input events and would never drain the PTY.
@@ -3451,6 +3990,183 @@ fn short_model(model: &str) -> String {
         return "model".to_string();
     }
     model.rsplit('/').next().unwrap_or(model).to_string()
+}
+
+/// Human-friendly provider name (`tokenharbor` → `Token Harbor`).
+fn pretty_provider(id: &str) -> String {
+    match id {
+        "tokenharbor" | "token_harbor" => "Token Harbor".into(),
+        "opencode" | "open_code" => "OpenCode".into(),
+        "openai" => "OpenAI".into(),
+        "anthropic" => "Anthropic".into(),
+        "openrouter" => "OpenRouter".into(),
+        "nvidia" => "Nvidia".into(),
+        "ollama" => "Ollama".into(),
+        "groq" => "Groq".into(),
+        "deepseek" => "DeepSeek".into(),
+        "lmstudio" | "lm_studio" => "LM Studio".into(),
+        "orcarouter" | "orca_router" => "OrcaRouter".into(),
+        other => other
+            .split(['-', '_'])
+            .map(|part| {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+fn is_free(provider: &str, model: &str) -> bool {
+    model.to_lowercase().contains("free") || provider == "opencode"
+}
+
+fn truncate_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(limit.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+/// One clickable row in the expanded model picker.
+fn model_row(ui: &mut egui::Ui, provider: &str, model: &str, selected: bool, effort: &str) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    let bg = if selected {
+        theme::ELEVATED
+    } else if response.hovered() {
+        theme::PANEL_ALT
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if bg != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(7), bg);
+    }
+
+    let painter = ui.painter();
+    let y = rect.center().y;
+    let mut x = rect.left() + 10.0;
+    if selected {
+        icons::paint(
+            painter,
+            egui::pos2(x + 6.0, y),
+            12.0,
+            theme::ACCENT,
+            icons::Icon::Check,
+        );
+        x += 20.0;
+    }
+
+    let name = short_model(model);
+    let name_galley = painter.layout_no_wrap(name, egui::FontId::proportional(12.5), theme::TEXT);
+    let name_size = name_galley.size();
+    painter.galley(
+        egui::pos2(x, y - name_size.y / 2.0),
+        name_galley,
+        theme::TEXT,
+    );
+    x += name_size.x + 10.0;
+
+    let provider_galley = painter.layout_no_wrap(
+        pretty_provider(provider),
+        egui::FontId::proportional(11.0),
+        theme::MUTED,
+    );
+    let provider_size = provider_galley.size();
+    painter.galley(
+        egui::pos2(x, y - provider_size.y / 2.0),
+        provider_galley,
+        theme::MUTED,
+    );
+    x += provider_size.x + 8.0;
+
+    if is_free(provider, model) {
+        let tag_galley = painter.layout_no_wrap(
+            "Free".to_string(),
+            egui::FontId::proportional(9.5),
+            theme::MUTED,
+        );
+        let tag_size = tag_galley.size();
+        let tag_rect =
+            egui::Rect::from_min_size(egui::pos2(x, y - 8.0), egui::vec2(tag_size.x + 10.0, 16.0));
+        painter.rect_filled(tag_rect, egui::CornerRadius::same(4), theme::PANEL_ALT);
+        painter.galley(
+            egui::pos2(x + 5.0, y - tag_size.y / 2.0),
+            tag_galley,
+            theme::MUTED,
+        );
+    }
+
+    if selected {
+        let chevron_x = rect.right() - 9.0;
+        icons::paint(
+            painter,
+            egui::pos2(chevron_x, y),
+            10.0,
+            theme::MUTED,
+            icons::Icon::ChevronRight,
+        );
+        let effort_galley = painter.layout_no_wrap(
+            effort.to_string(),
+            egui::FontId::proportional(11.0),
+            theme::MUTED,
+        );
+        let effort_size = effort_galley.size();
+        painter.galley(
+            egui::pos2(chevron_x - 8.0 - effort_size.x, y - effort_size.y / 2.0),
+            effort_galley,
+            theme::MUTED,
+        );
+    }
+
+    response.clicked()
+}
+
+/// A stable colour for a project avatar.
+fn project_color(name: &str) -> egui::Color32 {
+    const COLORS: [egui::Color32; 8] = [
+        egui::Color32::from_rgb(217, 119, 87),
+        egui::Color32::from_rgb(120, 160, 220),
+        egui::Color32::from_rgb(130, 190, 140),
+        egui::Color32::from_rgb(200, 170, 90),
+        egui::Color32::from_rgb(180, 130, 200),
+        egui::Color32::from_rgb(90, 180, 190),
+        egui::Color32::from_rgb(220, 140, 140),
+        egui::Color32::from_rgb(150, 150, 170),
+    ];
+    let sum: usize = name.chars().map(|c| c as usize).sum();
+    COLORS[sum % COLORS.len()]
+}
+
+/// A full-width icon + label row on the home surface.
+fn home_action(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(7), theme::PANEL);
+    }
+    icons::paint(
+        ui.painter(),
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        13.0,
+        theme::MUTED,
+        icon,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 30.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        theme::MUTED,
+    );
+    response.clicked()
 }
 
 /// Compact path for the terminal header (keep the last two components).

@@ -23,6 +23,14 @@ pub enum Icon {
     Terminal,
     Branch,
     Dot,
+    Home,
+    Search,
+    ChevronDown,
+    ChevronRight,
+    Gear,
+    Grid,
+    Edit,
+    Help,
 }
 
 /// Paint an icon centred at `center`, sized to a `size` x `size` box.
@@ -142,6 +150,67 @@ pub fn paint(painter: &Painter, center: Pos2, size: f32, color: Color32, icon: I
         }
         Icon::Dot => {
             painter.circle_filled(center, size * 0.22, color);
+        }
+        Icon::Home => {
+            poly(&[at(-0.5, 0.02), at(0.0, -0.44), at(0.5, 0.02)]);
+            poly(&[
+                at(-0.36, -0.04),
+                at(-0.36, 0.46),
+                at(0.36, 0.46),
+                at(0.36, -0.04),
+            ]);
+            poly(&[
+                at(-0.12, 0.46),
+                at(-0.12, 0.16),
+                at(0.12, 0.16),
+                at(0.12, 0.46),
+            ]);
+        }
+        Icon::Search => {
+            painter.circle_stroke(at(-0.1, -0.1), h * 0.34, stroke);
+            line(at(0.14, 0.14), at(0.44, 0.44));
+        }
+        Icon::ChevronDown => poly(&[at(-0.34, -0.14), at(0.0, 0.18), at(0.34, -0.14)]),
+        Icon::ChevronRight => poly(&[at(-0.14, -0.34), at(0.18, 0.0), at(-0.14, 0.34)]),
+        Icon::Gear => {
+            painter.circle_stroke(center, h * 0.28, stroke);
+            for step in 0..8 {
+                let angle = (step as f32) * std::f32::consts::TAU / 8.0;
+                let (sin, cos) = angle.sin_cos();
+                line(at(cos * 0.42, sin * 0.42), at(cos * 0.58, sin * 0.58));
+            }
+        }
+        Icon::Grid => {
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let center = at(x * 0.24, y * 0.24);
+                painter.rect_filled(
+                    Rect::from_center_size(center, Vec2::splat(h * 0.34)),
+                    CornerRadius::same(1),
+                    color,
+                );
+            }
+        }
+        Icon::Edit => {
+            poly(&[
+                at(-0.44, -0.44),
+                at(0.02, -0.44),
+                at(0.02, 0.44),
+                at(-0.44, 0.44),
+                at(-0.44, -0.44),
+            ]);
+            line(at(0.16, 0.24), at(0.44, -0.04));
+            poly(&[at(0.1, 0.3), at(0.22, 0.12), at(0.28, 0.34)]);
+        }
+        Icon::Help => {
+            painter.circle_stroke(center, h * 0.46, stroke);
+            poly(&[
+                at(-0.14, -0.14),
+                at(0.0, -0.28),
+                at(0.15, -0.14),
+                at(0.0, 0.02),
+                at(0.0, 0.1),
+            ]);
+            painter.circle_filled(at(0.0, 0.3), width * 0.95, color);
         }
     }
 }

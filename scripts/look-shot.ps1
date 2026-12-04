@@ -101,5 +101,15 @@ $env:RUSH_DEMO_SEARCH = '1'
 Capture-Rush -Arguments @() -Out 'shot-search.png'
 Remove-Item Env:RUSH_DEMO_SEARCH
 
+# Expanded model picker.
+$env:RUSH_DEMO_MODEL = '1'
+Capture-Rush -Arguments @() -Out 'shot-model.png'
+Remove-Item Env:RUSH_DEMO_MODEL
+
+# Home dashboard (projects + sessions).
+$env:RUSH_DEMO_HOME = '1'
+Capture-Rush -Arguments @() -Out 'shot-dashboard.png'
+Remove-Item Env:RUSH_DEMO_HOME
+
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured shot-home.png, shot-wide.png, shot.png, shot-review.png, shot-terminal.png and shot-search.png"
+Write-Host "captured home, wide, editor, review, terminal, search, model and dashboard shots"
