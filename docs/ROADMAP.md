@@ -19,7 +19,8 @@ Pulled forward from later milestones and verified by tests:
 - M7 (partial) — multi-file tabs, syntax highlighting, Markdown chat, command
   palette, Git status/diff/stage/commit, provider/MCP settings, a full sensory
   pass (warm dark theme, hand-drawn icon set, Claude-style home + composer,
-  breadcrumb, status line), and an integrated **PTY terminal** with a VT screen.
+  breadcrumb, status line), an integrated **PTY terminal** with a VT screen, and
+  **find in files** with click-to-line results.
 - M8 (partial) — release profile, `scripts/package.ps1`, license, changelog.
 
 Still open: custom rope editor widget, LSP, daemon socket, installer/signing.

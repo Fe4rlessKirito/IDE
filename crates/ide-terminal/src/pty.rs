@@ -256,7 +256,11 @@ mod tests {
                 break;
             }
         }
-        assert!(found, "shell output never appeared:\n{}", screen_text(&terminal));
+        assert!(
+            found,
+            "shell output never appeared:\n{}",
+            screen_text(&terminal)
+        );
         terminal.kill();
     }
 }

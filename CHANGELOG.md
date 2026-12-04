@@ -44,6 +44,10 @@ First usable release. A native Rust desktop IDE centered on a headless core.
   automatic replies to ConPTY's device-status queries. Toggle with
   `Ctrl+\`` or the toolbar icon; click to focus and type. New `ide-terminal`
   crate (9 screen tests + 1 live-PTY test).
+- **Find in files** — a sidebar search over the project with a case toggle,
+  skipping `.git`/`target`/`node_modules` and other heavy dirs (capped at 400
+  hits). Results show `path:line  preview`; clicking one opens the file and
+  jumps to the line (scroll offset + cursor placement).
 - **Theme** — warm dark palette (near-black browns, terracotta accent), serif
   display face for headings, hand-drawn vector icon set (no icon font, no
   Unicode glyph fallbacks), rounded cards/pills, and a tuned scroll bar.
@@ -57,10 +61,11 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
-- `cargo test --workspace` — 58 tests.
+- `cargo test --workspace` — 60 tests.
 - `scripts/package.ps1` — release build + zip under `dist/`.
 - `scripts/look-shot.ps1` — `PrintWindow` screenshots of the running app
-  (home, wide conversation, editor+agent, review, terminal) for visual checks.
+  (home, wide conversation, editor+agent, review, terminal, search) for visual
+  checks.
 
 ### Known gaps
 

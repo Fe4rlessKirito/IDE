@@ -96,5 +96,10 @@ $env:RUSH_DEMO_TERM = '1'
 Capture-Rush -Arguments @() -Out 'shot-terminal.png'
 Remove-Item Env:RUSH_DEMO_TERM
 
+# Find-in-files results in the sidebar.
+$env:RUSH_DEMO_SEARCH = '1'
+Capture-Rush -Arguments @() -Out 'shot-search.png'
+Remove-Item Env:RUSH_DEMO_SEARCH
+
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured shot-home.png, shot-wide.png, shot.png, shot-review.png and shot-terminal.png"
+Write-Host "captured shot-home.png, shot-wide.png, shot.png, shot-review.png, shot-terminal.png and shot-search.png"

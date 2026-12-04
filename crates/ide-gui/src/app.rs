@@ -40,6 +40,13 @@ struct OpenFile {
     dirty: bool,
 }
 
+/// One line that matched a find-in-files query.
+struct SearchHit {
+    path: PathBuf,
+    line: usize,
+    preview: String,
+}
+
 /// A live tool-call row shown while a turn is running.
 struct Activity {
     id: String,
@@ -183,6 +190,12 @@ pub struct RushApp {
     active_file: Option<usize>,
     /// Cursor position in the active file, 1-based `(line, column)`.
     cursor: (usize, usize),
+    /// Jump target after opening a search hit (1-based line).
+    pending_goto_line: Option<usize>,
+
+    search_query: String,
+    search_case: bool,
+    search_results: Vec<SearchHit>,
 
     chat: Vec<Message>,
     input: String,
@@ -301,6 +314,11 @@ impl RushApp {
             files: Vec::new(),
             active_file: None,
             cursor: (1, 1),
+            pending_goto_line: None,
+
+            search_query: String::new(),
+            search_case: false,
+            search_results: Vec::new(),
             chat: Vec::new(),
             input: String::new(),
             streaming: String::new(),
@@ -386,6 +404,10 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_REVIEW").is_some() {
             app.seed_demo_review();
+        }
+        if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
+            app.search_query = "ApprovalGate".into();
+            app.run_search();
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.show_terminal = true;
@@ -1598,6 +1620,28 @@ impl RushApp {
         self.status = format!("saved {saved} file(s)");
     }
 
+    /// Scan the project for lines containing `search_query`.
+    fn run_search(&mut self) {
+        let query = self.search_query.trim().to_string();
+        if query.chars().count() < 2 {
+            self.search_results.clear();
+            self.status = "search needs at least 2 characters".into();
+            return;
+        }
+        let root = self.active_project_path();
+        self.search_results = collect_hits(&root, &query, self.search_case, 400);
+        self.status = format!("{} hit(s) across the project", self.search_results.len());
+    }
+
+    fn open_search_hit(&mut self, index: usize) {
+        let Some(hit) = self.search_results.get(index) else {
+            return;
+        };
+        let (path, line) = (hit.path.clone(), hit.line);
+        self.pending_goto_line = Some(line);
+        self.open_file(path);
+    }
+
     /// Seed a synthetic diff so the review surface can be inspected without a
     /// live agent (`RUSH_DEMO_REVIEW=1`).
     fn seed_demo_review(&mut self) {
@@ -2039,6 +2083,69 @@ impl RushApp {
                                     });
                                 }
                             });
+
+                        ui.add_space(8.0);
+                        theme::section(ui, "Search");
+                        let mut run_search = false;
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.search_query)
+                                .hint_text("find in files…")
+                                .desired_width(f32::INFINITY),
+                        );
+                        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            run_search = true;
+                        }
+                        ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.search_case, "Aa");
+                            if ui.small_button("Find").clicked() {
+                                run_search = true;
+                            }
+                            if !self.search_results.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} hits",
+                                        self.search_results.len()
+                                    ))
+                                    .color(theme::MUTED)
+                                    .size(10.5),
+                                );
+                            }
+                        });
+                        if run_search {
+                            self.run_search();
+                        }
+                        if !self.search_results.is_empty() {
+                            let root = self.active_project_path();
+                            let mut goto = None;
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .max_height(180.0)
+                                .show(ui, |ui| {
+                                    for (index, hit) in self.search_results.iter().enumerate() {
+                                        let relative = hit
+                                            .path
+                                            .strip_prefix(&root)
+                                            .unwrap_or(&hit.path)
+                                            .display()
+                                            .to_string()
+                                            .replace('\\', "/");
+                                        let label =
+                                            format!("{relative}:{}  {}", hit.line, hit.preview);
+                                        if ui
+                                            .selectable_label(
+                                                false,
+                                                egui::RichText::new(label).size(11.0),
+                                            )
+                                            .clicked()
+                                        {
+                                            goto = Some(index);
+                                        }
+                                    }
+                                });
+                            if let Some(index) = goto {
+                                self.open_search_hit(index);
+                            }
+                        }
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -2583,40 +2690,64 @@ impl RushApp {
             };
 
             let language = Language::from_path(&self.files[index].path);
+            let goto_line = self.pending_goto_line.take();
             let mut changed = false;
             let mut cursor = self.cursor;
             {
                 let text = &mut self.files[index].text;
+                let goto_index = goto_line.map(|line| {
+                    let mut index = 0usize;
+                    for (i, part) in text.split('\n').enumerate() {
+                        if i + 1 >= line {
+                            break;
+                        }
+                        index += part.chars().count() + 1;
+                    }
+                    index
+                });
                 let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
                     let mut job = highlight::highlight(string, language);
                     job.wrap.max_width = wrap_width;
                     ui.fonts(|fonts| fonts.layout_job(job))
                 };
 
-                egui::ScrollArea::both()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let output = egui::TextEdit::multiline(text)
-                            .font(egui::TextStyle::Monospace)
-                            .code_editor()
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(30)
-                            .layouter(&mut layouter)
-                            .show(ui);
-                        changed = output.response.changed();
-                        if let Some(range) = output.cursor_range {
-                            let prefix: String =
-                                text.chars().take(range.primary.ccursor.index).collect();
-                            let line = prefix.matches('\n').count() + 1;
-                            let column = prefix
-                                .rsplit('\n')
-                                .next()
-                                .map(|line| line.chars().count())
-                                .unwrap_or(0)
-                                + 1;
-                            cursor = (line, column);
-                        }
-                    });
+                let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+                if let Some(line) = goto_line {
+                    let row_height =
+                        ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
+                    area = area.vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
+                }
+                area.show(ui, |ui| {
+                    let output = egui::TextEdit::multiline(text)
+                        .font(egui::TextStyle::Monospace)
+                        .code_editor()
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(30)
+                        .layouter(&mut layouter)
+                        .show(ui);
+                    changed = output.response.changed();
+                    if let Some(index) = goto_index {
+                        let mut state = output.state.clone();
+                        let position = egui::text::CCursor::new(index.min(text.chars().count()));
+                        state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(position)));
+                        state.store(ui.ctx(), output.response.id);
+                        output.response.request_focus();
+                    }
+                    if let Some(range) = output.cursor_range {
+                        let prefix: String =
+                            text.chars().take(range.primary.ccursor.index).collect();
+                        let line = prefix.matches('\n').count() + 1;
+                        let column = prefix
+                            .rsplit('\n')
+                            .next()
+                            .map(|line| line.chars().count())
+                            .unwrap_or(0)
+                            + 1;
+                        cursor = (line, column);
+                    }
+                });
             }
             self.cursor = cursor;
             if changed {
@@ -3629,6 +3760,109 @@ const IGNORED_DIRS: &[&str] = &[
     "venv",
 ];
 
+/// Cheap filter so find-in-files does not try to read binaries.
+fn is_text_file(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    !matches!(
+        extension.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "bmp"
+            | "ico"
+            | "pdf"
+            | "zip"
+            | "gz"
+            | "7z"
+            | "rar"
+            | "tar"
+            | "exe"
+            | "dll"
+            | "so"
+            | "dylib"
+            | "bin"
+            | "obj"
+            | "lib"
+            | "pdb"
+            | "wasm"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
+            | "mp3"
+            | "mp4"
+            | "mov"
+            | "avi"
+            | "wav"
+            | "webp"
+    )
+}
+
+/// Walk `root` and collect lines that contain `query`.
+fn collect_hits(root: &Path, query: &str, case_sensitive: bool, max: usize) -> Vec<SearchHit> {
+    let needle = if case_sensitive {
+        query.to_string()
+    } else {
+        query.to_lowercase()
+    };
+    let mut hits = Vec::new();
+    let mut scanned = 0usize;
+    let mut stack = vec![root.to_path_buf()];
+
+    'outer: while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if IGNORED_DIRS.iter().any(|ignored| name == *ignored) {
+                    continue;
+                }
+                stack.push(path);
+            } else if file_type.is_file() && is_text_file(&path) {
+                scanned += 1;
+                if scanned > 5_000 {
+                    break 'outer;
+                }
+                if entry.metadata().map(|meta| meta.len()).unwrap_or(0) > 2_000_000 {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                for (index, line) in text.lines().enumerate() {
+                    let matched = if case_sensitive {
+                        line.contains(&needle)
+                    } else {
+                        line.to_lowercase().contains(&needle)
+                    };
+                    if matched {
+                        hits.push(SearchHit {
+                            path: path.clone(),
+                            line: index + 1,
+                            preview: line.trim().chars().take(160).collect(),
+                        });
+                        if hits.len() >= max {
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    hits
+}
+
 fn list_files(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     walk(root, root, 0, &mut out);
@@ -3702,4 +3936,38 @@ fn spawn_mcp_connect(configs: Vec<McpServerConfig>) -> Receiver<McpResult> {
         let _ = tx.send(message);
     });
     rx
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_file_filter_skips_binaries() {
+        assert!(is_text_file(Path::new("src/main.rs")));
+        assert!(is_text_file(Path::new("Cargo.lock")));
+        assert!(!is_text_file(Path::new("logo.png")));
+        assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn collect_hits_finds_lines_and_skips_ignored_dirs() {
+        let root = std::env::temp_dir().join(format!("rush-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "alpha\nBeta\nbeta\n").unwrap();
+        std::fs::write(root.join("target/skip.rs"), "beta\n").unwrap();
+
+        let hits = collect_hits(&root, "beta", false, 100);
+        assert_eq!(hits.len(), 2, "case-insensitive match in src only");
+        assert_eq!(hits[0].line, 2);
+        assert!(hits
+            .iter()
+            .all(|hit| !hit.path.to_string_lossy().contains("target")));
+
+        let exact = collect_hits(&root, "Beta", true, 100);
+        assert_eq!(exact.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

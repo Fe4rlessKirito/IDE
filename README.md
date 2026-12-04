@@ -51,6 +51,8 @@ desktop GUI (and later a TUI or daemon) can share.
   highlighting for Rust, JSON, TOML and Markdown; rope buffer + inverse-edit
   undo/redo underneath. The status bar shows cursor `Ln, Col`, language, char
   count and estimated tokens.
+- **Find in files** — sidebar search with a case toggle; results show
+  `path:line preview`, and clicking one opens the file and jumps to the line.
 - **Skills** — `SKILL.md` discovery with frontmatter.
 - **MCP** — JSON-RPC over **stdio and Streamable HTTP**: initialize, list tools,
   call tool. Connected servers are namespaced (`server__tool`).
@@ -69,13 +71,13 @@ desktop GUI (and later a TUI or daemon) can share.
 cargo test --workspace
 ```
 
-58 tests cover account rotation (including a real SSE socket, a mid-stream
+60 tests cover account rotation (including a real SSE socket, a mid-stream
 restart, and a `/models` probe), OpenAI message mapping, the agent tool loop,
 approval gating, MCP over stdio and HTTP, session persistence, Git
 status/stage/commit, rope undo/redo, path confinement, syntax highlighting,
 markdown rendering, skill parsing, the Myers line diff and hunk apply/revert
-model, the change ledger that backs per-hunk review, the VT screen, and a live
-PTY round-trip.
+model, the change ledger that backs per-hunk review, the VT screen, a live PTY
+round-trip, and find-in-files (ignore rules + case sensitivity).
 
 ## Build & run
 
