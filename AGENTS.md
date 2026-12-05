@@ -157,6 +157,12 @@ redirects the config dir (the harness uses a temp one).
   `Deny`. `Agent::with_mode` sets it; the GUI maps its autonomy mode in
   `start_turn`. This closed the hole where Plan could run mutating MCP tools
   because `Allow` tools never consulted the gate.
+- **Token usage**: the agent emits `AgentEvent::Usage(TokenUsage)` per request
+  (was dropped); the GUI accumulates it into `turn_usage` and shows a compact
+  `1.2k in · 318 out` line in the agent header (`last_usage`, reset on chat
+  switch). `RequestEstimate::of` logs a rough system/conversation/tool-schema
+  split at debug — the baseline for deciding whether discovery (M9 step 5) is
+  worth it.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.

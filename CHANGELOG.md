@@ -18,6 +18,11 @@
   sub-agent shares the workspace root, approval gate and change ledger, but gets
   no `task` tool of its own, so it cannot recurse. Its final report is returned
   as the tool result.
+- **Token usage readout** — the agent now captures provider usage (input/output
+  plus cache read/write) per turn instead of discarding it, and shows a compact
+  `1.2k in · 318 out` line in the agent header. Each request also logs a rough
+  size estimate split into system / conversation / tool-schema tokens, as the
+  baseline for the context-economy work.
 
 ### Fixed
 

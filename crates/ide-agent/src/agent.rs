@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use ide_core::message::{ContentBlock, Message, Role};
 use ide_core::ToolCallId;
-use ide_provider::{ChatEvent, ChatRequest, ProviderError, RotatingProvider};
+use ide_provider::{ChatEvent, ChatRequest, ProviderError, RotatingProvider, TokenUsage};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::tools::{PermissionMode, ToolContext, ToolRegistry};
@@ -38,6 +38,8 @@ pub enum AgentEvent {
         output: String,
         is_error: bool,
     },
+    /// Provider-reported token usage for one request (there is one per step).
+    Usage(TokenUsage),
     TurnDone,
     Error(String),
 }
@@ -154,6 +156,14 @@ impl Agent {
                 temperature: None,
             };
 
+            let estimate = RequestEstimate::of(&request);
+            tracing::debug!(
+                system_tokens = estimate.system,
+                conversation_tokens = estimate.conversation,
+                tool_tokens = estimate.tools,
+                "request token estimate"
+            );
+
             let mut events = self.provider.stream_chat(request);
             let mut text = String::new();
             let mut calls: Vec<(String, String, serde_json::Value)> = Vec::new();
@@ -206,7 +216,9 @@ impl Agent {
                         );
                         calls.push((id, name, input));
                     }
-                    ChatEvent::Usage(_) => {}
+                    ChatEvent::Usage(usage) => {
+                        emit(&tx, AgentEvent::Usage(usage));
+                    }
                     ChatEvent::Done { .. } => {}
                 }
             }
@@ -296,4 +308,40 @@ fn emit(tx: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
     if let Some(tx) = tx {
         let _ = tx.send(event);
     }
+}
+
+/// Rough size of one request, split by source (~4 chars per token). Used to
+/// compare composition — e.g. to decide whether tool schemas are a meaningful
+/// share of the input, which gates the per-server discovery work.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RequestEstimate {
+    pub system: u64,
+    pub conversation: u64,
+    pub tools: u64,
+}
+
+impl RequestEstimate {
+    pub fn of(request: &ChatRequest) -> Self {
+        Self {
+            system: estimate_tokens(request.system.as_deref().unwrap_or("")),
+            conversation: request
+                .messages
+                .iter()
+                .map(|message| estimate_tokens(&serde_json::to_string(message).unwrap_or_default()))
+                .sum(),
+            tools: request
+                .tools
+                .iter()
+                .map(|tool| estimate_tokens(&serde_json::to_string(tool).unwrap_or_default()))
+                .sum(),
+        }
+    }
+
+    pub fn total(&self) -> u64 {
+        self.system + self.conversation + self.tools
+    }
+}
+
+fn estimate_tokens(text: &str) -> u64 {
+    (text.chars().count() as u64 + 3) / 4
 }

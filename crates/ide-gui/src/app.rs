@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use ide_agent::{
     approval_channel, AgentEvent, ApprovalRequest, ChangeLedger, PermissionMode, TaskStatus,
-    TodoItem, Tool,
+    TodoItem, TokenUsage, Tool,
 };
 use ide_app::Core;
 use ide_core::config::{
@@ -366,6 +366,10 @@ pub struct RushApp {
     reasoning: String,
     activity: Vec<Activity>,
     turn_started: Option<Instant>,
+    /// Token usage accumulated across the steps of the current turn.
+    turn_usage: TokenUsage,
+    /// Token usage from the last finished turn, shown in the agent header.
+    last_usage: Option<TokenUsage>,
     mode: AgentMode,
     effort: Effort,
     cancel: Arc<AtomicBool>,
@@ -557,6 +561,8 @@ impl RushApp {
             reasoning: String::new(),
             activity: Vec::new(),
             turn_started: None,
+            turn_usage: TokenUsage::default(),
+            last_usage: None,
             mode: AgentMode::Ask,
             effort: Effort::Medium,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -664,6 +670,11 @@ impl RushApp {
 
         if std::env::var_os("RUSH_DEMO").is_some() {
             app.chat = demo_transcript();
+            app.last_usage = Some(TokenUsage {
+                input_tokens: 1240,
+                output_tokens: 318,
+                ..Default::default()
+            });
             // Give the top strip a couple of open chats to show.
             let project = app
                 .active_project
@@ -1108,6 +1119,7 @@ impl RushApp {
         self.streaming.clear();
         self.reasoning.clear();
         self.activity.clear();
+        self.turn_usage = TokenUsage::default();
         self.turn_started = Some(Instant::now());
         self.busy = true;
         self.status = format!("running · {} mode", self.mode.label());
@@ -1195,6 +1207,12 @@ impl RushApp {
                         self.activity.clear();
                         self.status = format!("rotating key: {reason}");
                     }
+                    AgentEvent::Usage(usage) => {
+                        self.turn_usage.input_tokens += usage.input_tokens;
+                        self.turn_usage.output_tokens += usage.output_tokens;
+                        self.turn_usage.cache_read_tokens += usage.cache_read_tokens;
+                        self.turn_usage.cache_write_tokens += usage.cache_write_tokens;
+                    }
                     AgentEvent::TurnDone => {}
                     AgentEvent::Error(err) => self.report_error(format!("agent error: {err}")),
                 },
@@ -1206,6 +1224,7 @@ impl RushApp {
                     self.reasoning.clear();
                     self.activity.clear();
                     self.turn_started = None;
+                    self.last_usage = Some(self.turn_usage);
 
                     let stopped = matches!(&result, Err(err) if err.contains("stopped"));
 
@@ -3058,6 +3077,20 @@ impl RushApp {
                 } else {
                     theme::pill(ui, "idle", theme::MUTED, theme::PANEL_ALT);
                 }
+                if let Some(usage) = self.last_usage {
+                    if usage.input_tokens + usage.output_tokens > 0 {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} in · {} out",
+                                fmt_tokens(usage.input_tokens),
+                                fmt_tokens(usage.output_tokens)
+                            ))
+                            .color(theme::MUTED)
+                            .size(10.5),
+                        );
+                        ui.add_space(4.0);
+                    }
+                }
             });
         });
         ui.add_space(2.0);
@@ -4039,6 +4072,8 @@ impl RushApp {
             }
         }
         self.session_id = Some(id);
+        // Token usage is per turn; don't show another chat's numbers.
+        self.last_usage = None;
         let workspace = self
             .workspaces
             .remove(&id)
@@ -6024,6 +6059,15 @@ fn truncate_chars(text: &str, limit: usize) -> String {
 /// A cubic ease-out for the side-panel slide.
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
+}
+
+/// Compact token count for the agent header ("1.2k", "842").
+fn fmt_tokens(n: u64) -> String {
+    if n >= 1000 {
+        format!("{:.1}k", n as f64 / 1000.0)
+    } else {
+        n.to_string()
+    }
 }
 
 /// One clickable row in the expanded model picker.

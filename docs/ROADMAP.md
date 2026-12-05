@@ -22,12 +22,14 @@ Pulled forward from later milestones and verified by tests:
   breadcrumb, status line), an integrated **PTY terminal** with a VT screen, and
   **find in files** with click-to-line results.
 - M8 (partial) — release profile, `scripts/package.ps1`, license, changelog.
-- M9 (step 1) — mode-aware tool policy at the call boundary: unknown and MCP
+- M9 (steps 1–2) — mode-aware tool policy at the call boundary (unknown and MCP
   tools default to `Ask`, Plan runs only `Allow` tools, sub-agents inherit the
-  caller's mode; tests cover Plan/Ask/Auto and the unclassified-tool case.
+  caller's mode; tests cover Plan/Ask/Auto and the unclassified-tool case); and a
+  usage baseline (provider token usage captured per turn, shown in the header,
+  with a system/conversation/tool-schema size estimate logged per request).
 
-Still open: M9 steps 2–6 (usage baseline, result capping, context bounding,
-per-server discovery), custom rope editor widget, LSP, daemon socket,
+Still open: M9 steps 3–6 (tool-result capping, context bounding, per-server
+discovery, comparison), custom rope editor widget, LSP, daemon socket,
 installer/signing.
 
 ## M0 — Skeleton ✅ (this commit)

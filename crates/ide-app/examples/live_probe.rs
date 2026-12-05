@@ -126,6 +126,10 @@ async fn main() {
                     println!("\n[tool result: {name} error={is_error}]")
                 }
                 AgentEvent::Restart { reason } => println!("\n[restart: {reason}]"),
+                AgentEvent::Usage(usage) => println!(
+                    "\n[usage: {} in / {} out]",
+                    usage.input_tokens, usage.output_tokens
+                ),
                 AgentEvent::TurnDone => println!("\n[turn done]"),
                 AgentEvent::Error(err) => println!("\n[error: {err}]"),
             }

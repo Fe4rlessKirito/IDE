@@ -9,8 +9,9 @@ pub mod mcp;
 pub mod plan;
 pub mod tools;
 
-pub use agent::{Agent, AgentError, AgentEvent};
+pub use agent::{Agent, AgentError, AgentEvent, RequestEstimate};
 pub use changes::{ChangeLedger, FileChange};
+pub use ide_provider::TokenUsage;
 pub use mcp::{connect_servers, McpToolAdapter};
 pub use plan::{parse_todos, summarize as summarize_plan, TaskStatus, TodoItem};
 pub use tools::{
