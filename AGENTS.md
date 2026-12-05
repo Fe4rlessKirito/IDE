@@ -92,6 +92,11 @@ redirects the config dir (the harness uses a temp one).
   clears it. The composer itself is `PANEL_ALT` on top. Same card + tray on the
   welcome screen. The agent header ("Agent" / idle pill) lives inside the card.
 - **Extras panel card fills the full window height.**
+- **Rounded window.** The borderless window is rounded on Windows 11 via DWM
+  (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`, set once in `RushApp::new`
+  using the HWND from `cc.window_handle()`). DWM draws smooth corners and shows
+  the desktop through; a maximized/fullscreen window is square automatically.
+  The content itself stays square and is clipped by DWM.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".
@@ -140,6 +145,10 @@ redirects the config dir (the harness uses a temp one).
 - **2px icon strokes** — thinned to 1.5.
 - **Hairline separators** around the top bar / composer / tools panel and the
   divider by home — removed.
+- **Transparent window + drawn rounded background** — tried and rejected: on this
+  Vulkan/wgpu setup the "transparent" corners composite as **black**, not the
+  desktop (even though the surface reports `PreMultiplied`). Use DWM corner
+  rounding instead; don't reintroduce `with_transparent(true)` for this.
 
 ## 9. Gotchas
 
@@ -156,3 +165,9 @@ redirects the config dir (the harness uses a temp one).
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom
   crop**, not just a full screenshot.
+- Window corner rounding is DWM (`dwmapi.dll`, attribute 33), not egui. The
+  screenshot harness uses `PrintWindow`, which shows **square** corners; verify
+  rounding with a real screen grab (`CopyFromScreen`) plus a margin, and compare
+  the corner pixel to the desktop just outside the window.
+- `Area` is movable by default and panels paint a separator hairline by default —
+  both need explicit opt-outs (see above).

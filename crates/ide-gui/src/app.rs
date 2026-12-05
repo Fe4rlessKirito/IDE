@@ -405,6 +405,7 @@ pub struct RushApp {
 impl RushApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
         theme::apply(&cc.egui_ctx);
+        round_window_corners(cc);
 
         let core = Core::boot().unwrap_or_else(|err| {
             tracing::error!(error = %err, "core boot failed, using defaults");
@@ -4070,6 +4071,49 @@ impl eframe::App for RushApp {
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
+    }
+}
+
+/// Ask the desktop window manager to round the window's corners (Windows 11).
+/// A maximized window keeps square corners automatically, so this only shows
+/// while the window is floating.
+fn round_window_corners(cc: &eframe::CreationContext<'_>) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        if let Ok(handle) = cc.window_handle() {
+            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+                dwm_round_corners(win32.hwnd.get());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = cc;
+}
+
+#[cfg(windows)]
+fn dwm_round_corners(hwnd: isize) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            attribute: u32,
+            value: *const core::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+    // DWMWA_WINDOW_CORNER_PREFERENCE / DWMWCP_ROUND (Windows 11 22000+).
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    let preference: u32 = DWMWCP_ROUND;
+    // Best-effort: older Windows just returns an error we ignore.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &preference as *const u32 as *const core::ffi::c_void,
+            core::mem::size_of::<u32>() as u32,
+        );
     }
 }
 

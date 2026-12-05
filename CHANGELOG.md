@@ -27,6 +27,10 @@
   used on the welcome screen.
 - **Full-height tools panel** — the tools panel card runs the full height of the
   window instead of stopping after its content.
+- **Rounded window** — the borderless window now has rounded corners on Windows
+  11, applied through the DWM `DWMWA_WINDOW_CORNER_PREFERENCE` attribute (so the
+  corners are smooth and the desktop shows through). A maximized or fullscreen
+  window keeps square corners automatically.
 - **Text is not selectable on controls** — labels inside clickable buttons and
   tabs no longer start a text selection (globally). The agent conversation is the
   one exception, where transcript text stays selectable to copy.

@@ -1265,6 +1265,7 @@ dependencies = [
  "ide-editor",
  "ide-terminal",
  "ide-vcs",
+ "raw-window-handle",
  "serde_json",
  "tokio",
  "tracing",
