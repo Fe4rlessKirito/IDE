@@ -3596,6 +3596,12 @@ impl RushApp {
                                 .code_editor()
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(30)
+                                .margin(egui::Margin {
+                                    left: 50,
+                                    right: 8,
+                                    top: 4,
+                                    bottom: 4,
+                                })
                                 .layouter(&mut layouter)
                                 .show(ui);
                             changed = output.response.changed();
@@ -3621,6 +3627,13 @@ impl RushApp {
                                     + 1;
                                 cursor = (line, column);
                             }
+                            paint_editor_gutter(
+                                ui,
+                                &output,
+                                cursor.0.saturating_sub(1),
+                                &error_lines,
+                                &warn_lines,
+                            );
                         });
                         scroll_offset = out.state.offset.y;
                         viewport_height = out.inner_rect.height();
@@ -7322,6 +7335,64 @@ fn completion_row(ui: &mut egui::Ui, label: &str) -> bool {
         theme::TEXT,
     );
     response.clicked()
+}
+
+/// Line numbers and problem dots in the editor's left gutter, plus a subtle
+/// highlight on the cursor's line. Uses the text galley's rows so wrapped lines
+/// stay aligned (only the first row of a logical line is numbered).
+fn paint_editor_gutter(
+    ui: &egui::Ui,
+    output: &egui::text_edit::TextEditOutput,
+    cursor_line: usize,
+    error_lines: &HashSet<usize>,
+    warn_lines: &HashSet<usize>,
+) {
+    let painter = ui.painter();
+    let origin = output.galley_pos;
+    let clip = output.text_clip_rect;
+    let mut line = 0usize;
+    let mut starts_line = true;
+
+    for row in &output.galley.rows {
+        let y = origin.y + row.rect.top();
+        if y > clip.bottom() {
+            break;
+        }
+        if starts_line {
+            let visible = y + row.rect.height() >= clip.top();
+            if visible {
+                if line == cursor_line {
+                    painter.rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(origin.x - 50.0, y),
+                            egui::pos2(clip.right(), y + row.rect.height()),
+                        ),
+                        egui::CornerRadius::same(0),
+                        egui::Color32::from_white_alpha(6),
+                    );
+                }
+                let problem = if error_lines.contains(&line) {
+                    Some(theme::DANGER)
+                } else if warn_lines.contains(&line) {
+                    Some(theme::WARN)
+                } else {
+                    None
+                };
+                painter.text(
+                    egui::pos2(origin.x - 10.0, y),
+                    egui::Align2::RIGHT_TOP,
+                    (line + 1).to_string(),
+                    egui::FontId::monospace(10.5),
+                    problem.unwrap_or(theme::MUTED),
+                );
+                if let Some(color) = problem {
+                    painter.circle_filled(egui::pos2(origin.x - 44.0, y + 6.0), 2.0, color);
+                }
+            }
+            line += 1;
+        }
+        starts_line = row.ends_with_newline;
+    }
 }
 
 /// A scaled-down overview of the file, with problem lines tinted and a viewport

@@ -170,6 +170,15 @@ redirects the config dir (the harness uses a temp one).
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
   equal rows = context) rendered in two `ui.columns`.
+- **Editor gutter**: `paint_editor_gutter` adds a left margin to the `TextEdit`
+  and paints line numbers from `output.galley.rows` (a row is numbered only when
+  it starts a logical line, so wrapped lines number once), an error/warning dot
+  from `diagnostics`, and a faint current-line highlight. All in the scroll
+  content's coordinate space, so it scrolls with the text.
+- **Multi-cursor core (`ide-editor::MultiCursor`)**: primary `Selection` plus
+  secondaries; `insert`/`backspace`/`delete` apply at every caret (high-to-low,
+  dedup/overlap-safe) and recompute carets; `add_below`/`add_above`/`remove_last`
+  manage cursors. Tested. Not yet wired to a widget.
 - **Editor minimap**: `draw_minimap` renders a scaled overview in a ~70px strip
   beside the `TextEdit` (inside a `horizontal_top` with the scroll area). One
   bar per line (width ∝ line length), a viewport box from

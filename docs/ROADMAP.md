@@ -191,8 +191,10 @@ are not a meaningful share of input.
    Languages editor; and an end-to-end test against a fake server process.)**
 2. Integrated terminal via `portable-pty` with ANSI rendering.
 3. Custom rope editor widget: multi-cursor, inline diagnostics, minimap.
-   **(Partial: minimap with diagnostic markers landed; the rope-backed widget,
-   multi-cursor and click-to-scroll are still to do.)**
+   **(Partial: minimap with diagnostic markers + click-scroll; line-number
+   gutter with diagnostic dots and current-line highlight; and a tested
+   rope-backed `MultiCursor` engine. Still to do: the custom widget that renders
+   multiple carets and feeds input through `MultiCursor`.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach. **(Transport foundation landed: named-pipe JSON-RPC
    request/response with a round-trip test. Still to do: route `Core` behind it

@@ -49,6 +49,13 @@
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.
+- **Editor gutter** — line numbers in a left margin, aligned via the text
+  galley's rows (wrapped lines are numbered once), with a coloured dot on lines
+  that have an LSP error/warning and a subtle highlight on the cursor's line.
+- **Multi-cursor engine** (`ide-editor::MultiCursor`) — a rope-backed model that
+  edits at several carets/selections at once (insert, backspace, delete,
+  add/remove cursors), with edits applied high-to-low and carets recomputed.
+  Unit-tested; wiring it into a custom widget is the next step.
 - **Editor minimap** — a scaled overview of the file in a strip beside the code:
   one bar per line, a viewport box showing what is scrolled into view, and
   error/warning lines tinted red/amber from the LSP diagnostics.

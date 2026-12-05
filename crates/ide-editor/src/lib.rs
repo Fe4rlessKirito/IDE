@@ -5,6 +5,8 @@
 
 pub mod buffer;
 pub mod cursor;
+pub mod multicursor;
 
 pub use buffer::{Edit, TextBuffer};
 pub use cursor::{Cursor, Selection};
+pub use multicursor::MultiCursor;
