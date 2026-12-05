@@ -1,0 +1,157 @@
+# AGENTS.md
+
+Working notes for any agent (human or model) editing **Rush IDE**. This file is a
+**living document**: update it as part of every change — it is where ideas,
+"what's next", open questions, and **rejected ideas** live so we don't relitigate
+them. If a change alters a decision below, edit the relevant section in the same
+commit.
+
+Last updated: 2026-12-05.
+
+---
+
+## 1. What we're building
+
+A fast, native, **Windows-first** coding IDE in Rust with its **own rope editor
+core**, a GUI-first shell (eframe/egui on wgpu), and a **balanced AI-agent +
+editor** surface. No accounts: the product just connects the user's own
+providers, MCP servers and skills.
+
+Definition of done for the current push: **"solid v0.1, gaps documented."**
+
+## 2. Hard constraints (do not violate)
+
+- **Made in Rust.** Windows first; own rope-based editing core; GUI first.
+- **Claude-like *style* only**: warm dark palette, serif display face, centered
+  composer, hand-drawn vector icons. **No brand or logo of any kind.**
+- Icons are hand-authored on a **24×24 grid**, rasterized on a **≥128px canvas**
+  and box-downsampled. They must **not look oversized**. Shared stroke is
+  **1.5 units** (thinner than the Lucide 2.0 default) — see `icons.rs`.
+- **Errors** appear as a dismissible **error pill bottom-left**. Success/info stay
+  silent (no toasts).
+- **Anything circled/boxed in yellow in a user screenshot is a problem → delete
+  it.**
+- Boxes/windows are **readable, not movable**. Dropdowns get a mild scrim;
+  dialogs get a full scrim.
+- **No logo/brand cluster; no right-side text buttons.** The top bar is exactly:
+  home · chat tabs · tools-panel toggle · classic 3 window buttons.
+  **No footer/status bar.**
+- **Agent chat is the main surface** (centre). The right side panel is
+  **per-chat** and **must not stay open on Home**.
+- The AI may drive the extras tabs but **must never steal focus**.
+- Text is **not selectable on controls** (globally); the **agent conversation is
+  the one exception**.
+
+## 3. Commands
+
+```powershell
+cargo run -p ide-gui                       # open the window
+cargo fmt --all                            # always before building
+cargo build --release -p ide-gui           # fast UI iteration build
+cargo test --workspace                     # 27 suites; must stay green
+cargo check --workspace                    # type-check everything
+
+powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
+```
+
+Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
+`shot-tabs.png`, `shot-icons.png`, …) and are gitignored (`shot*.png`,
+`crop-*.png`). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
+`RUSH_DEMO_TERM`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
+`RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`. `RUSH_CONFIG_DIR`
+redirects the config dir (the harness uses a temp one).
+
+## 4. The loop we work in
+
+1. Kill any running `rush` (Windows exe lock) → `Get-Process rush | Stop-Process`.
+2. Edit → `cargo fmt --all` → build.
+3. Run `scripts/look-shot.ps1` and **actually look at the shots**; crop/zoom with
+   `System.Drawing` when a seam or radius is in question.
+4. `cargo test --workspace` stays green.
+5. Update `CHANGELOG.md` (Unreleased → Changed) **and this file**.
+6. Commit (`git -c core.autocrlf=false commit`) and push `main`.
+
+## 5. Current UI decisions (living)
+
+- **Chat-first layout.** The agent conversation is the centre column (max 880px).
+  The top strip is **one tab per recent chat** plus a bare `+` for a new chat.
+- **Extras panel** = right-hand side panel with **browser-style tabs**
+  (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
+  `+` **opens a blank tab**; that blank tab's canvas *is* the options page —
+  **Review · Browser · Terminal · Open file** (each with its shortcut). Choosing
+  one turns the blank tab into that tool. A chat no longer starts on Files.
+- **Panels are rounded, flat cards** on the app background: top bar (`PANEL`),
+  extras panel (`PANEL`), composer (`PANEL_ALT`). All hairline separators are
+  gone (`.show_separator_line(false)` on the panels; no divider by home; no
+  composer outline).
+- **Floating composer tray.** An opaque rounded `PANEL` tray is pinned to the
+  bottom of the conversation; the transcript scrolls **behind** it, with bottom
+  padding so the last message clears it. Same tray on the welcome screen.
+- **Extras panel card fills the full window height.**
+- **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
+- Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
+  "Project files", "Search in files", "Source control", "Skills & MCP".
+- Per-chat state lives in `ChatWorkspace` (`extra_tabs`, `active_extra`, files,
+  cursor, search, terminal scroll) + `terminals: HashMap<SessionId, Terminal>`;
+  swapped on chat switch.
+
+## 6. Open questions (awaiting the user)
+
+- **Composer tray width.** Implemented as the **conversation column width** (same
+  as the messages/composer). The user's "yes the width of it" could also mean the
+  *side panel* should be wider, or the tray should span the whole chat area
+  edge-to-edge. Ask before changing.
+- Should the main chat surface itself become a distinct rounded card, or stay
+  flat on the background?
+
+## 7. Ideas / what's next
+
+- **Agent drives the extras tabs without stealing focus** — flash/pulse the tab
+  rather than switching to it.
+- **Per-file Editor tabs** (one tab per open file) instead of the single Editor
+  tab with file pills.
+- Add **Files / Git / Search** rows to the blank-tab options page if the user
+  wants more than the four.
+- v0.2 roadmap gaps (not started): **LSP client**, **custom rope editor widget**
+  (multi-cursor, inline diagnostics, minimap), **`rushd` socket transport** so
+  the GUI can run out-of-process and reattach, **installer / code signing**.
+- Token budget / context compaction, structured plans (todo list), subagents
+  (see `docs/ROADMAP.md`).
+
+## 8. Rejected (do not re-propose)
+
+- **Brand mark / logo / "Rush" text in the chrome** — pulled out. No branding at
+  all.
+- **Right-side text buttons** (`Ctrl+P`, Save, Settings) in the top bar — removed;
+  the palette and hover affordances cover them.
+- **A footer / status bar** — gone.
+- **Movable windows** — Settings/Review/Approval/Help/git-diff/palette are
+  centered, non-movable modals over a scrim.
+- **The `+` as a dropdown menu in a box** — rejected. The `+` opens a **blank
+  tab**, and the blank tab's canvas is the options page.
+- **Files as the default tab** for a new chat — rejected.
+- **Copyable text on clickable controls** — rejected globally; only the agent
+  conversation keeps selectable text.
+- **"New tab" / "Choose what this tab should show" heading** on the blank tab —
+  removed; it shows only the four options.
+- **Welcome heading + subtitle + quick-action chips** — removed; the welcome
+  shows only the composer.
+- **2px icon strokes** — thinned to 1.5.
+- **Hairline separators** around the top bar / composer / tools panel and the
+  divider by home — removed.
+
+## 9. Gotchas
+
+- egui 0.31: `CornerRadius::same(u8)`, `Margin::same(i8)`, `Frame::NONE`,
+  `StrokeKind::Inside`, `Area::new(id).order(Order::Foreground).pivot(..).fixed_pos(..)`
+  (**`Area` defaults to `movable: true` — call `.movable(false)`**),
+  `show_separator_line(false)` to kill panel hairlines.
+- Icon texture key is `(icon as u8, px)`; `MIN_CANVAS = 128`; `GLYPH = 18.0`.
+- Windows/PowerShell: `cargo` writes progress to stderr, which yields a spurious
+  non-zero exit code — pipe to a file and `Select-String` instead of trusting
+  `$LASTEXITCODE`. `git push` also prints to stderr → spurious exit 1.
+- Kill the running `rush` exe before rebuilding (file lock).
+- Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
+  overrides it.
+- Icons/panels are the most detail-sensitive spots — **always verify with a zoom
+  crop**, not just a full screenshot.
