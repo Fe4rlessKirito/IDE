@@ -49,6 +49,13 @@
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.
+- **Custom multi-cursor editor** (opt-in via `RUSH_CUSTOM_EDITOR`) — a custom
+  editor surface that renders the syntax-highlighted galley with its own
+  scrolling and a line-number/diagnostic gutter, plus multiple carets and
+  selections. Typing, enter/tab, backspace/delete, arrows/home/end, word
+  motions, shift-selection, Ctrl+A and **Ctrl+Alt+Down/Up** (add cursor) all
+  apply at every caret. The egui `TextEdit` path remains the default until this
+  is verified; the flag is off unless set.
 - **Editor gutter** — line numbers in a left margin, aligned via the text
   galley's rows (wrapped lines are numbered once), with a coloured dot on lines
   that have an LSP error/warning and a subtle highlight on the cursor's line.

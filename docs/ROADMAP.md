@@ -193,8 +193,11 @@ are not a meaningful share of input.
 3. Custom rope editor widget: multi-cursor, inline diagnostics, minimap.
    **(Partial: minimap with diagnostic markers + click-scroll; line-number
    gutter with diagnostic dots and current-line highlight; and a tested
-   rope-backed `MultiCursor` engine. Still to do: the custom widget that renders
-   multiple carets and feeds input through `MultiCursor`.)**
+   rope-backed `MultiCursor` engine. A custom multi-cursor widget now exists
+   (`ide-gui/src/editor.rs`, opt-in via `RUSH_CUSTOM_EDITOR`) with internal
+   scrolling, multiple carets/selections and edits at every caret. Still to do:
+   make it the default after verification, add selection painting polish, and
+   back `OpenFile` with the rope buffer.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach. **(Transport foundation landed: named-pipe JSON-RPC
    request/response with a round-trip test. Still to do: route `Core` behind it

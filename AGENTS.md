@@ -69,7 +69,8 @@ connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
 (Problems tab with sample diagnostics), `RUSH_DEMO_OUTLINE` (Outline tab with
 sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
-diagnostics). `RUSH_CONFIG_DIR`
+diagnostics). `RUSH_CUSTOM_EDITOR` switches the editor to the custom
+multi-cursor widget. `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -170,6 +171,14 @@ redirects the config dir (the harness uses a temp one).
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
   equal rows = context) rendered in two `ui.columns`.
+- **Custom editor (opt-in)**: `crates/ide-gui/src/editor.rs` is a custom
+  multi-cursor editor that renders the same highlighter galley with internal
+  scrolling, its own line-number/diagnostic gutter, multiple carets/selections,
+  and edits at every caret. Enabled by `custom_editor` (set from
+  `RUSH_CUSTOM_EDITOR`); the `TextEdit` path stays the default until it is
+  verified. Keys: typing/enter/tab, backspace/delete, arrows/home/end, word
+  motions (Ctrl), shift-selection, Ctrl+A, Ctrl+Alt+Down/Up add cursors, Esc
+  collapses. Per-file state in `editor_states: HashMap<path_key, EditorState>`.
 - **Editor gutter**: `paint_editor_gutter` adds a left margin to the `TextEdit`
   and paints line numbers from `output.galley.rows` (a row is numbered only when
   it starts a logical line, so wrapped lines number once), an error/warning dot

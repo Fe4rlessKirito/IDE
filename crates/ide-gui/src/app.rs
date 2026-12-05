@@ -372,6 +372,10 @@ pub struct RushApp {
     completion_items: Vec<ide_lsp::CompletionItem>,
     /// Screen rect of the editor body, for positioning the completion popup.
     editor_rect: Option<egui::Rect>,
+    /// Use the custom multi-cursor editor instead of `egui::TextEdit`.
+    custom_editor: bool,
+    /// Per-file custom-editor cursor state.
+    editor_states: HashMap<String, crate::editor::EditorState>,
     /// A minimap click asked to scroll to this fraction of the file.
     pending_scroll_frac: Option<f32>,
     /// Last measured editor content height (for minimap scrolling).
@@ -606,6 +610,8 @@ impl RushApp {
             hover_text: None,
             completion_items: Vec::new(),
             editor_rect: None,
+            custom_editor: std::env::var_os("RUSH_CUSTOM_EDITOR").is_some(),
+            editor_states: HashMap::new(),
             pending_scroll_frac: None,
             editor_content_height: 0.0,
             pending_caret: None,
@@ -3544,6 +3550,64 @@ impl RushApp {
             }
         }
 
+        if self.custom_editor {
+            let mut state = self.editor_states.remove(&active_key).unwrap_or_default();
+            if let Some(caret) = goto_caret {
+                let len = self.files[index].text.chars().count();
+                state.reset(caret.min(len));
+            } else if let Some(line) = goto_line {
+                let caret = char_index(&self.files[index].text, (line, 1));
+                state.reset(caret);
+            }
+
+            let available = ui.available_size();
+            let minimap_width = 70.0;
+            let body_width = (available.x - minimap_width - 8.0).max(120.0);
+            let mut scroll_y = 0.0;
+            let mut content_height = 0.0;
+            let mut viewport_height = 0.0;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(body_width, available.y),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let out = crate::editor::show(
+                            ui,
+                            &mut self.files[index].text,
+                            language,
+                            &mut state,
+                            &error_lines,
+                            &warn_lines,
+                        );
+                        changed = out.changed;
+                        cursor = out.cursor;
+                        scroll_y = out.scroll_y;
+                        content_height = out.content_height;
+                        viewport_height = out.viewport_height;
+                    },
+                );
+                ui.add_space(4.0);
+                let _ = draw_minimap(
+                    ui,
+                    self.files[index].text.as_str(),
+                    egui::vec2(minimap_width, available.y),
+                    scroll_y,
+                    viewport_height,
+                    content_height,
+                    &error_lines,
+                    &warn_lines,
+                );
+            });
+
+            self.editor_states.insert(active_key.clone(), state);
+            self.cursor = cursor;
+            if changed {
+                self.files[index].dirty = true;
+                self.lsp_dirty_at = Some(Instant::now());
+            }
+            return;
+        }
+
         let pending_scroll = self.pending_scroll_frac.take();
         let editor_content_height = self.editor_content_height;
         let mut minimap_click: Option<f32> = None;
@@ -5973,6 +6037,8 @@ impl RushApp {
             ("Ctrl+Shift+Space", "Signature help"),
             ("F2", "Rename symbol"),
             ("Shift+Alt+F", "Format document"),
+            ("Ctrl+Alt+Down", "Add cursor below"),
+            ("Ctrl+Alt+Up", "Add cursor above"),
             ("Ctrl+Enter", "Send the message"),
             ("Shift+Tab", "Cycle Plan / Ask / Auto"),
             ("Esc", "Stop the running turn / dismiss"),
