@@ -162,7 +162,9 @@ redirects the config dir (the harness uses a temp one).
   `1.2k in · 318 out` line in the agent header (`last_usage`, reset on chat
   switch). `RequestEstimate::of` logs a rough system/conversation/tool-schema
   split at debug — the baseline for deciding whether discovery (M9 step 5) is
-  worth it.
+  worth it. Oversized tool results are capped (`MAX_TOOL_RESULT_CHARS`, 24k) in
+  `request_messages` **only** — the saved history keeps the full text, so the
+  transcript is never truncated.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.

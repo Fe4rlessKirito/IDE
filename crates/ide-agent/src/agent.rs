@@ -147,10 +147,12 @@ impl Agent {
                 return Err(AgentError::Other(message));
             }
 
+            // Build a request view that caps oversized tool results; the saved
+            // history keeps the full text for display and recovery.
             let request = ChatRequest {
                 model: self.model.clone(),
                 system: self.system.clone(),
-                messages: messages.clone(),
+                messages: request_messages(&messages),
                 tools: self.registry.schemas(),
                 max_tokens: self.max_tokens,
                 temperature: None,
@@ -344,4 +346,94 @@ impl RequestEstimate {
 
 fn estimate_tokens(text: &str) -> u64 {
     (text.chars().count() as u64 + 3) / 4
+}
+
+/// Cap on a single tool result inside the request view. One large file read or
+/// MCP dump should not dominate the context; the full text stays in the saved
+/// history (which is what the transcript renders).
+const MAX_TOOL_RESULT_CHARS: usize = 24_000;
+
+/// Clone the history into a request-specific view, truncating oversized tool
+/// results. The original messages are left untouched.
+fn request_messages(messages: &[Message]) -> Vec<Message> {
+    messages
+        .iter()
+        .map(|message| Message {
+            role: message.role,
+            content: message
+                .content
+                .iter()
+                .map(|block| match block {
+                    ContentBlock::ToolResult {
+                        id,
+                        content,
+                        is_error,
+                    } => ContentBlock::ToolResult {
+                        id: id.clone(),
+                        content: cap_tool_result(content),
+                        is_error: *is_error,
+                    },
+                    other => other.clone(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn cap_tool_result(content: &str) -> String {
+    let count = content.chars().count();
+    if count <= MAX_TOOL_RESULT_CHARS {
+        return content.to_string();
+    }
+    let head: String = content.chars().take(MAX_TOOL_RESULT_CHARS).collect();
+    format!(
+        "{head}\n… [truncated {} chars]",
+        count - MAX_TOOL_RESULT_CHARS
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool_message(content: &str) -> Message {
+        Message {
+            role: Role::Tool,
+            content: vec![ContentBlock::ToolResult {
+                id: ToolCallId("t".into()),
+                content: content.to_string(),
+                is_error: false,
+            }],
+        }
+    }
+
+    fn result_text(message: &Message) -> &str {
+        match &message.content[0] {
+            ContentBlock::ToolResult { content, .. } => content,
+            _ => panic!("expected a tool result"),
+        }
+    }
+
+    #[test]
+    fn caps_oversized_tool_results_in_the_request_view_only() {
+        let long = "x".repeat(MAX_TOOL_RESULT_CHARS + 50);
+        let messages = vec![tool_message(&long)];
+
+        let view = request_messages(&messages);
+        let capped = result_text(&view[0]);
+        assert!(capped.contains("truncated"), "marker present");
+        assert!(capped.chars().count() < long.chars().count());
+        // The stored history is untouched.
+        assert_eq!(
+            result_text(&messages[0]).chars().count(),
+            long.chars().count()
+        );
+    }
+
+    #[test]
+    fn leaves_short_tool_results_alone() {
+        let messages = vec![tool_message("ok")];
+        let view = request_messages(&messages);
+        assert_eq!(result_text(&view[0]), "ok");
+    }
 }

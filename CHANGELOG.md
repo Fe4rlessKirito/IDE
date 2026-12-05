@@ -47,6 +47,9 @@
 
 ### Changed
 
+- **Context** — oversized tool results are capped (~24k chars) in the
+  request view only; the saved history and transcript keep the full text. This
+  stops one large file read or MCP dump from dominating a turn.
 - **Home** — reworked to match the reference layout: the search bar sits above
   the columns (placeholder `Search sessions in <folder>`), a projects rail on the
   left with a **folder-plus** in its header for creating a project, and the
