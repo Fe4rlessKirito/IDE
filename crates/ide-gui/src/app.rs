@@ -316,6 +316,9 @@ pub struct RushApp {
     extra_tabs: Vec<ToolTab>,
     active_extra: Option<usize>,
     show_open_project: bool,
+    /// Measured height of the composer tray, used as bottom padding in the
+    /// transcript so the last message can scroll clear of the floating tray.
+    composer_tray_height: f32,
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
     show_home: bool,
@@ -477,6 +480,7 @@ impl RushApp {
             extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
             show_open_project: false,
+            composer_tray_height: 132.0,
 
             show_home: false,
             home_query: String::new(),
@@ -2147,6 +2151,9 @@ impl RushApp {
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
+                        // Fill the whole panel height so the card runs to the
+                        // bottom edge instead of stopping after its content.
+                        ui.set_min_height(ui.available_height());
                         ui.add_space(1.0);
                         ui.horizontal_wrapped(|ui| {
                             // One uniform gap between every control in the strip.
@@ -2651,33 +2658,10 @@ impl RushApp {
         let busy = self.busy;
         let mut starter: Option<String> = None;
 
-        // Dock the composer to the bottom so it can never be clipped by
-        // the transcript, and let the transcript take the rest.
-        egui::TopBottomPanel::bottom("agent-dock")
-            .show_separator_line(false)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: 6,
-                bottom: 2,
-            }))
-            .show_inside(ui, |ui| {
-                let mut remove_queue = None;
-                for (index, queued) in self.queued.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        icons::icon(ui, icons::Icon::List, 13.0, theme::MUTED);
-                        ui.label(egui::RichText::new(queued).color(theme::MUTED).size(11.5));
-                        if icons::icon_button(ui, icons::Icon::Close, 18.0, theme::MUTED).clicked()
-                        {
-                            remove_queue = Some(index);
-                        }
-                    });
-                }
-                if let Some(index) = remove_queue {
-                    self.queued.remove(index);
-                }
-                self.composer(ui, true);
-            });
+        // The transcript fills the whole column; the composer floats on an
+        // opaque rounded tray pinned to the bottom, so messages slide behind it.
+        let area = ui.available_rect_before_wrap();
+        let tray_height = self.composer_tray_height;
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -2695,8 +2679,13 @@ impl RushApp {
                         if busy || !streaming.is_empty() {
                             render_live(ui, &reasoning, &streaming, &activity, elapsed);
                         }
+                        // Leave room so the last message can scroll clear of
+                        // the tray instead of hiding behind it forever.
+                        ui.add_space(tray_height + 8.0);
                     });
             });
+
+        self.composer_tray_height = self.composer_tray(ui.ctx(), area);
 
         self.activity = activity;
         self.streaming = streaming;
@@ -2704,6 +2693,52 @@ impl RushApp {
         if let Some(chosen) = starter {
             self.input = chosen;
         }
+    }
+
+    /// The composer's floating tray: a rounded, opaque panel pinned to the
+    /// bottom of the conversation column that the transcript scrolls behind.
+    /// Returns its measured height so the transcript can pad for it.
+    fn composer_tray(&mut self, ctx: &egui::Context, area: egui::Rect) -> f32 {
+        let width = area.width();
+        let response = egui::Area::new(egui::Id::new("agent-composer-tray"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(area.left_bottom())
+            .show(ctx, |ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .inner_margin(egui::Margin {
+                        left: 6,
+                        right: 6,
+                        top: 12,
+                        bottom: 8,
+                    })
+                    .show(ui, |ui| {
+                        let mut remove_queue = None;
+                        for (index, queued) in self.queued.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                icons::icon(ui, icons::Icon::List, 13.0, theme::MUTED);
+                                ui.label(
+                                    egui::RichText::new(queued).color(theme::MUTED).size(11.5),
+                                );
+                                if icons::icon_button(ui, icons::Icon::Close, 18.0, theme::MUTED)
+                                    .clicked()
+                                {
+                                    remove_queue = Some(index);
+                                }
+                            });
+                        }
+                        if let Some(index) = remove_queue {
+                            self.queued.remove(index);
+                        }
+                        self.composer(ui, true);
+                    });
+            });
+        response.response.rect.height()
     }
 
     /// A conversation with no file open: centred column, Claude-style.
@@ -3093,25 +3128,28 @@ impl RushApp {
     /// Claude-style welcome shown when nothing is open and there is no history.
     /// The empty chat's welcome: just the composer, docked near the bottom.
     fn home_panel(&mut self, ui: &mut egui::Ui) {
-        let width = (ui.available_width() - 32.0).clamp(320.0, 720.0);
-        egui::TopBottomPanel::bottom("welcome-composer")
-            .show_separator_line(false)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: 6,
-                bottom: 14,
-            }))
-            .show_inside(ui, |ui| {
-                let side = ((ui.available_width() - width) * 0.5).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(side);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(width, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| self.composer(ui, false),
-                    );
-                });
+        let area = ui.available_rect_before_wrap();
+        let width = (area.width() - 32.0).clamp(320.0, 720.0);
+        egui::Area::new(egui::Id::new("welcome-composer-tray"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(area.center().x, area.bottom() - 12.0))
+            .show(ui.ctx(), |ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .inner_margin(egui::Margin {
+                        left: 6,
+                        right: 6,
+                        top: 12,
+                        bottom: 8,
+                    })
+                    .show(ui, |ui| {
+                        self.composer(ui, false);
+                    });
             });
     }
 
