@@ -901,6 +901,30 @@ impl RushApp {
             app.lsp_status = Some("rust-analyzer ready".into());
             app.open_tool_tab(SidebarTab::Diagnostics);
         }
+        if std::env::var_os("RUSH_DEMO_OUTLINE").is_some() {
+            let path =
+                std::path::PathBuf::from("C:/Users/marko/Downloads/IDE/crates/ide-gui/src/app.rs");
+            app.files.push(OpenFile {
+                path: path.clone(),
+                text: String::new(),
+                dirty: false,
+            });
+            app.active_file = Some(0);
+            let symbol = |name: &str, kind: u32, line: u32| ide_lsp::Symbol {
+                name: name.into(),
+                kind,
+                line,
+            };
+            app.symbols = vec![
+                symbol("struct RushApp", 23, 318),
+                symbol("impl RushApp", 23, 420),
+                symbol("fn new", 12, 421),
+                symbol("fn settings_page", 12, 460),
+                symbol("fn editor_content", 12, 1010),
+            ];
+            app.symbols_path = Some(path);
+            app.open_tool_tab(SidebarTab::Outline);
+        }
         if std::env::var_os("RUSH_DEMO_INTEGRATIONS").is_some() {
             app.show_integrations = true;
         }

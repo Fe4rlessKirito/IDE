@@ -66,7 +66,8 @@ picks the pane),
 `RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
 connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
-(Problems tab with sample diagnostics). `RUSH_CONFIG_DIR`
+(Problems tab with sample diagnostics), `RUSH_DEMO_OUTLINE` (Outline tab with
+sample symbols). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
