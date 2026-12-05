@@ -179,3 +179,23 @@ redirects the config dir (the harness uses a temp one).
   the corner pixel to the desktop just outside the window.
 - `Area` is movable by default and panels paint a separator hairline by default —
   both need explicit opt-outs (see above).
+
+## 10. Live provider testing
+
+- **`agent-test/` is the gitignored scratch area.** Put credentials (`.env`),
+  generated configs, logs and throwaway scripts there. Nothing in it is committed,
+  so leave test artifacts in place instead of deleting them.
+- `agent-test/.env` holds `OPENROUTER_API_KEY` (a free, no-credit key). Load it into
+  the environment for tests; never write keys into `config.json` (use
+  `api_key_env` so the secret stays in the env).
+- `cargo run -p ide-app --example live_probe` lists OpenRouter models and streams
+  one completion through the real `Core` → agent → provider path.
+  `agent-test/run-live-probe.ps1 [-Model <id>]` loads `.env` and runs it.
+- Free models verified streaming: `liquid/lfm-3-1.7b:free`,
+  `particle-ai/particle-1:free`, `recursive/flint-v1.1:free`.
+  `scaledown/toolcall:free` exercises the tool-call path.
+- Free models share an upstream pool and often return **429**. With a single
+  account the pool cools down and the turn fails with "no healthy accounts
+  available" — that is the rotation working, not a bug.
+- The committed `live_probe` example is dev tooling; keep it compiling with
+  `cargo test --workspace` (which builds examples).

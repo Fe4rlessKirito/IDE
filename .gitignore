@@ -8,3 +8,5 @@
 shot.png
 shot-*.png
 crop-*.png
+# Agent scratch space: credentials, generated configs, live-test scripts.
+/agent-test
