@@ -167,6 +167,38 @@ pub struct Config {
     /// `provider/model` keys the user hid from the normal model selector.
     #[serde(default)]
     pub hidden_models: Vec<String>,
+    /// General app preferences (theme, controls, startup).
+    #[serde(default)]
+    pub ui: UiPrefs,
+}
+
+/// Persisted, user-facing app preferences (the Settings → General/Appearance
+/// sections). Provider/model configuration does not live here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiPrefs {
+    /// Reopen the most recently used project on launch.
+    #[serde(default = "default_true")]
+    pub reopen_last_project: bool,
+    /// Show the right-hand side panel on startup.
+    #[serde(default = "default_true")]
+    pub show_side_panel: bool,
+    /// Default autonomy mode: `plan`, `ask` or `auto` (empty = ask).
+    #[serde(default)]
+    pub default_mode: String,
+    /// Disable the side-panel slide animation.
+    #[serde(default)]
+    pub reduce_motion: bool,
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self {
+            reopen_last_project: true,
+            show_side_panel: true,
+            default_mode: String::new(),
+            reduce_motion: false,
+        }
+    }
 }
 
 impl Config {
@@ -251,6 +283,7 @@ impl Config {
             skills_dirs: vec![Self::default_skills_dir()],
             mcp_servers: Vec::new(),
             hidden_models: Vec::new(),
+            ui: UiPrefs::default(),
         }
     }
 

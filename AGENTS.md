@@ -60,7 +60,9 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 `RUSH_DEMO_TERM`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
 `RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
-`RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open),
+`RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open;
+`RUSH_SETTINGS_SECTION=general|appearance|controls|extensions|skills|about`
+picks the pane),
 `RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
 connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog). `RUSH_CONFIG_DIR`
@@ -146,6 +148,18 @@ redirects the config dir (the harness uses a temp one).
   worker thread (the result is polled), then `new_project_modal` names the
   project (defaults to the folder name; renamable via `Config::set_project_name`)
   and opens it.
+- **Settings is a full-window two-pane page** (`settings_page`), rendered in the
+  main area with a left nav (General · Appearance · Controls · Extensions ·
+  Skills · About) and a `Back to app` row. **General-only**: no providers,
+  models or API keys — those live in the model picker's Integrations manager.
+  Preferences persist in `Config.ui` (`UiPrefs`). MCP servers and skills are
+  their own nav sections. The old `settings_window` modal and its `add_account`
+  UI are gone; the advanced provider fields (base URL / default model /
+  rotation / Test connection) moved into the Integrations connect view.
+- **Side panel slides**: `panel_anim` (0..1) eases the extras panel's width in
+  and out (~150 ms, ease-out); `panel_open_width` tracks the user's resize.
+  `reduce_motion` (Settings → Appearance) snaps instead. The toggle only shows
+  once the panel has fully closed.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".

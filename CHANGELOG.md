@@ -29,8 +29,19 @@
 
 ### Changed
 
-- **Integrations manager** — the model picker's `+` and a new **Manage
-  integrations** button in Settings open a catalog of connectable services
+- **Settings** — now a full-window, two-pane page (left nav · content) with
+  **General, Appearance, Controls, Extensions, Skills, About**. It is
+  general-only: providers, models and API keys no longer live here (they are in
+  the model picker's Integrations manager). MCP servers and skills moved to
+  their own nav sections. Preferences persist in `Config.ui`: reopen last
+  project, show the side panel, default autonomy mode, reduce motion. The old
+  provider-editing dialog is gone; base URL, default model, rotation and **Test
+  connection** now live in the Integrations connect view.
+- **Side panel** — opening and closing the tools panel slides it in and out
+  (~150 ms ease), animating its width instead of snapping. **Reduce motion** in
+  Settings → Appearance disables it.
+- **Integrations manager** — the model picker's `+` opens a catalog of
+  connectable services
   (Anthropic, OpenAI, OpenRouter, Google Gemini, GitHub Copilot, Ollama, Nvidia,
   Baseten, Together, Groq, DeepSeek, Fireworks, xAI, Mistral, Cerebras,
   Perplexity). Search filters the list; connecting one adds its provider + the
