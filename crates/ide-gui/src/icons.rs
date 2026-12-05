@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use egui::{Color32, Painter, Pos2, Rect, Vec2};
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// The one glyph size every icon is drawn at, so nothing ever looks off-size.
 pub const GLYPH: f32 = 18.0;
@@ -31,6 +31,7 @@ pub enum Icon {
     Close,
     Refresh,
     Folder,
+    FolderPlus,
     File,
     Check,
     List,
@@ -57,7 +58,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 29] = [
+    pub const ALL: [Icon; 30] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
@@ -65,6 +66,7 @@ impl Icon {
         Icon::Close,
         Icon::Refresh,
         Icon::Folder,
+        Icon::FolderPlus,
         Icon::File,
         Icon::Check,
         Icon::List,
@@ -99,6 +101,7 @@ impl Icon {
             Icon::Close => "close",
             Icon::Refresh => "refresh",
             Icon::Folder => "folder",
+            Icon::FolderPlus => "folder-plus",
             Icon::File => "file",
             Icon::Check => "check",
             Icon::List => "list",
@@ -201,6 +204,23 @@ fn primitives(icon: Icon) -> Vec<Prim> {
             ],
             false,
         )],
+        Icon::FolderPlus => vec![
+            Stroke(
+                vec![
+                    (3.0, 19.0),
+                    (3.0, 5.5),
+                    (10.0, 5.5),
+                    (12.0, 8.0),
+                    (21.0, 8.0),
+                    (21.0, 19.0),
+                    (3.0, 19.0),
+                ],
+                false,
+            ),
+            // A plus inside the folder body: "add to / create".
+            Stroke(vec![(15.0, 13.5), (15.0, 17.5)], false),
+            Stroke(vec![(13.0, 15.5), (17.0, 15.5)], false),
+        ],
         Icon::File => vec![
             Stroke(
                 vec![
@@ -276,28 +296,22 @@ fn primitives(icon: Icon) -> Vec<Prim> {
         Icon::ChevronDown => vec![Stroke(vec![(6.0, 9.5), (12.0, 15.5), (18.0, 9.5)], false)],
         Icon::ChevronRight => vec![Stroke(vec![(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)], false)],
         Icon::Gear => {
-            // A cog: a toothed outline plus a centre hub.
-            let teeth = 8.0_f32;
-            let outer = 9.6_f32;
-            let inner = 5.6_f32;
-            let steps = (teeth as usize) * 24;
-            let mut outline = Vec::with_capacity(steps);
-            for step in 0..steps {
-                let theta = (step as f32) / (steps as f32) * TAU;
-                // Position within one tooth period, tooth centred at 0.5.
-                let x = (theta / (TAU / teeth)).fract();
-                let d = (x - 0.5).abs();
-                let tooth = if d < 0.16 {
-                    1.0
-                } else if d < 0.31 {
-                    1.0 - (d - 0.16) / 0.15
-                } else {
-                    0.0
-                };
-                let r = inner + (outer - inner) * tooth;
-                outline.push((12.0 + r * theta.cos(), 12.0 + r * theta.sin()));
+            // A clean cog: an outer ring, eight short radial teeth and a hub.
+            let mut prims = vec![Ring((12.0, 12.0), 6.5)];
+            let teeth = 8;
+            for index in 0..teeth {
+                let angle = (index as f32) / (teeth as f32) * TAU;
+                let (sin, cos) = angle.sin_cos();
+                prims.push(Stroke(
+                    vec![
+                        (12.0 + cos * 6.2, 12.0 + sin * 6.2),
+                        (12.0 + cos * 9.6, 12.0 + sin * 9.6),
+                    ],
+                    false,
+                ));
             }
-            vec![Stroke(outline, true), Ring((12.0, 12.0), 2.5)]
+            prims.push(Ring((12.0, 12.0), 2.5));
+            prims
         }
         Icon::Grid => vec![
             Fill(rect(5.0, 5.0, 10.0, 10.0)),
@@ -324,18 +338,11 @@ fn primitives(icon: Icon) -> Vec<Prim> {
             Stroke(vec![(14.6, 6.0), (18.0, 9.4)], false),
         ],
         Icon::Help => vec![
-            Ring((12.0, 12.0), 8.5),
-            Stroke(
-                vec![
-                    (9.5, 9.5),
-                    (12.0, 7.0),
-                    (14.5, 9.5),
-                    (12.0, 12.0),
-                    (12.0, 13.0),
-                ],
-                false,
-            ),
-            Disc((12.0, 16.5), 0.85),
+            Ring((12.0, 12.0), 8.6),
+            // The "?" hook: over the top, then down to a dot.
+            Arc((12.0, 9.6), 3.0, PI, TAU),
+            Stroke(vec![(15.0, 9.6), (12.0, 12.4), (12.0, 13.2)], false),
+            Disc((12.0, 16.3), 0.95),
         ],
         Icon::Alert => vec![
             Stroke(

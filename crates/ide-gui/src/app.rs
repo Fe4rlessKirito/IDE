@@ -379,6 +379,12 @@ pub struct RushApp {
     /// The agent's task plan for the active chat (from `todo_write`).
     plan: Vec<TodoItem>,
 
+    /// A folder picker running off the UI thread for "New project".
+    folder_rx: Option<Receiver<Option<PathBuf>>>,
+    /// The folder chosen for a new project, awaiting a name.
+    pending_project: Option<PathBuf>,
+    rename_project_name: String,
+
     /// Per-chat tools-side state, parked while another conversation is active.
     workspaces: HashMap<SessionId, ChatWorkspace>,
     /// Per-chat terminal shells, parked alongside the workspaces.
@@ -543,6 +549,9 @@ impl RushApp {
             show_extras: true,
             terminal_scroll: 0,
             plan: Vec::new(),
+            folder_rx: None,
+            pending_project: None,
+            rename_project_name: String::new(),
 
             workspaces: HashMap::new(),
             terminals: HashMap::new(),
@@ -661,6 +670,12 @@ impl RushApp {
             app.show_model_manager = true;
             app.fetch_all_models();
         }
+        if std::env::var_os("RUSH_DEMO_NEWPROJECT").is_some() {
+            app.pending_project = Some(std::path::PathBuf::from(
+                "C:/Users/marko/Projects/refactor-parser",
+            ));
+            app.rename_project_name = "refactor-parser".into();
+        }
         if std::env::var_os("RUSH_DEMO_PLAN").is_some() {
             app.chat = demo_transcript();
             app.plan = vec![
@@ -703,6 +718,105 @@ impl RushApp {
             .find(|p| p.id == id)
             .map(|p| p.path.clone())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
+    /// Open a native folder picker off the UI thread so the user can create and
+    /// choose a folder for a new project. On Windows the dialog offers "New
+    /// folder", so the folder can be named right there.
+    fn new_project(&mut self) {
+        if self.folder_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Choose or create a project folder")
+                .pick_folder();
+            let _ = tx.send(picked);
+        });
+        self.folder_rx = Some(rx);
+        self.status = "choosing a project folder…".into();
+    }
+
+    /// Poll the folder picker; when a folder arrives, open the naming dialog.
+    fn poll_folder_picker(&mut self) {
+        let picked = match &self.folder_rx {
+            Some(rx) => match rx.try_recv() {
+                Ok(value) => value,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+            },
+            None => return,
+        };
+        self.folder_rx = None;
+        if let Some(path) = picked {
+            self.rename_project_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            self.pending_project = Some(path);
+        }
+    }
+
+    /// Confirm a chosen folder: add it as a project (optionally renamed) and open it.
+    fn new_project_modal(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.pending_project.clone() else {
+            return;
+        };
+        let mut create = false;
+        let mut cancel = false;
+        let closed = modal(ctx, "new-project", "New project", 460.0, |ui| {
+            ui.label(
+                egui::RichText::new("The project folder")
+                    .color(theme::MUTED)
+                    .size(11.5),
+            );
+            ui.label(
+                egui::RichText::new(path.display().to_string())
+                    .monospace()
+                    .size(11.5)
+                    .color(theme::TEXT),
+            );
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new("Project name").strong().size(12.5));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.rename_project_name)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.label(
+                egui::RichText::new("Defaults to the folder name.")
+                    .color(theme::MUTED)
+                    .size(10.5),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::primary_button(ui, "Create project").clicked() {
+                        create = true;
+                    }
+                });
+            });
+        });
+
+        if create {
+            let name = self.rename_project_name.trim().to_string();
+            let id = self.core.open_project(path.clone());
+            if !name.is_empty() {
+                self.core.config_mut().set_project_name(id, &name);
+                let _ = self.core.save();
+            }
+            self.active_project = Some(id);
+            self.project_path = path.display().to_string();
+            self.resume_newest_session(id);
+            self.show_home = false;
+            self.status = format!("created project “{name}”");
+            self.pending_project = None;
+        } else if cancel || closed {
+            self.pending_project = None;
+        }
     }
 
     fn open_project(&mut self) {
@@ -3450,30 +3564,46 @@ impl RushApp {
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.horizontal(|ui| {
-                                    icons::icon(ui, icons::Icon::Grid, 12.0, theme::MUTED);
+                                    icons::icon(ui, icons::Icon::Folder, 13.0, theme::MUTED);
                                     ui.label(
                                         egui::RichText::new("Projects")
                                             .color(theme::MUTED)
                                             .size(12.0),
                                     );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if icons::icon_button(
-                                                ui,
-                                                icons::Icon::Edit,
-                                                20.0,
-                                                theme::MUTED,
-                                            )
-                                            .on_hover_text("Open a folder from the sidebar")
-                                            .clicked()
-                                            {
-                                                self.show_home = false;
-                                            }
-                                        },
-                                    );
                                 });
                                 ui.add_space(4.0);
+
+                                // A clear "New project" affordance, styled like a
+                                // project row so it is easy to find.
+                                let (new_rect, new_response) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 30.0),
+                                    egui::Sense::click(),
+                                );
+                                if new_response.hovered() {
+                                    ui.painter().rect_filled(
+                                        new_rect,
+                                        egui::CornerRadius::same(7),
+                                        theme::PANEL,
+                                    );
+                                }
+                                icons::paint(
+                                    ui.painter(),
+                                    egui::pos2(new_rect.left() + 16.0, new_rect.center().y),
+                                    14.0,
+                                    theme::ACCENT,
+                                    icons::Icon::FolderPlus,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(new_rect.left() + 34.0, new_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    "New project",
+                                    egui::FontId::proportional(12.5),
+                                    theme::ACCENT,
+                                );
+                                if new_response.clicked() {
+                                    self.new_project();
+                                }
+                                ui.add_space(2.0);
 
                                 let projects = self.core.config().projects.clone();
                                 let mut chosen = None;
@@ -4584,6 +4714,7 @@ impl eframe::App for RushApp {
         self.poll_approval();
         self.poll_probe();
         self.poll_models();
+        self.poll_folder_picker();
         // Keep polling while model lists load (the manager updates live).
         if !self.models_fetching.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -4646,6 +4777,7 @@ impl eframe::App for RushApp {
         self.settings_window(ctx);
         self.integrations_modal(ctx);
         self.model_manager_modal(ctx);
+        self.new_project_modal(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);
         self.review_window(ctx);
@@ -5765,7 +5897,7 @@ fn home_action(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
     icons::paint(
         ui.painter(),
         egui::pos2(rect.left() + 14.0, rect.center().y),
-        13.0,
+        15.0,
         theme::MUTED,
         icon,
     );

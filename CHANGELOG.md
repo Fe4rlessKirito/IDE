@@ -4,6 +4,10 @@
 
 ### Added
 
+- **New project** — a clear **New project** row on Home opens the native folder
+  dialog (create + name the folder there), then a small dialog adds it as a
+  project named after the folder, with an optional rename. Adds the `rfd`
+  dependency for native file dialogs.
 - **Task plans** — the agent can call a new `todo_write` tool to keep a
   structured plan (pending / in_progress / completed, with a present-tense
   `active_form`). The plan renders as a checklist card above the conversation,

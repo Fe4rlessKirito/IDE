@@ -190,7 +190,10 @@ async fn task_tool_runs_a_focused_subagent() {
         .expect("sub-agent runs");
 
     assert!(report.contains("Probe"), "report keeps the label: {report}");
-    assert!(report.contains("all done"), "report carries the summary: {report}");
+    assert!(
+        report.contains("all done"),
+        "report carries the summary: {report}"
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

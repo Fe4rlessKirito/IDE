@@ -63,7 +63,7 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 `RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open),
 `RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
 connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
-plan card). `RUSH_CONFIG_DIR`
+plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -138,6 +138,14 @@ redirects the config dir (the harness uses a temp one).
   steps, same root/approval gate/ledger). `Core::agent` clones the base tool
   registry, registers `TaskTool` for the top level only, and hands the *base*
   registry to sub-agents so they cannot recurse. `ide-agent::TaskTool`.
+- **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
+  were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
+  glyph. The Home dashboard's Projects section header uses `Folder`, and a
+  first-class **New project** row sits at the top of the project list.
+- **New project**: `new_project()` opens the native folder dialog (`rfd`) on a
+  worker thread (the result is polled), then `new_project_modal` names the
+  project (defaults to the folder name; renamable via `Config::set_project_name`)
+  and opens it.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".

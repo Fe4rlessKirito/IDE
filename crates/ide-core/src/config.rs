@@ -283,6 +283,13 @@ impl Config {
         }
     }
 
+    /// Rename a project for display (the path stays the source of truth).
+    pub fn set_project_name(&mut self, id: crate::ids::ProjectId, name: &str) {
+        if let Some(project) = self.projects.iter_mut().find(|p| p.id == id) {
+            project.name = name.to_string();
+        }
+    }
+
     /// Remember (or refresh) a project by path without duplicating it.
     pub fn remember_project(&mut self, path: impl AsRef<Path>) -> crate::ids::ProjectId {
         let path = path.as_ref();
