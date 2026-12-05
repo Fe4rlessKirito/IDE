@@ -148,6 +148,13 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **LSP foundation (`ide-lsp`)**: a minimal stdio JSON-RPC client. `framing.rs`
+  does `Content-Length` encode/read; `client.rs` spawns a server, awaits the
+  `initialize` reply (15s timeout), sends `initialized`, syncs a document
+  (`didOpen`/`didChange`, full sync) and streams `publishDiagnostics` as
+  `LspEvent`. Server-initiated requests are answered with `null` so it never
+  blocks. Unit-tested; **not yet wired into the editor** (next slice: server
+  config + a per-workspace manager + a diagnostics surface).
 - **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
   at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
   server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`

@@ -1,0 +1,90 @@
+//! The subset of LSP types the client exposes.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub line: u32,
+    pub character: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Range {
+    pub start: Position,
+    pub end: Position,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+    Information,
+    Hint,
+}
+
+impl Severity {
+    /// LSP severities are 1..=4; anything missing/unknown is a hint.
+    pub fn from_lsp(value: Option<u8>) -> Self {
+        match value {
+            Some(1) => Severity::Error,
+            Some(2) => Severity::Warning,
+            Some(3) => Severity::Information,
+            _ => Severity::Hint,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Diagnostic {
+    pub range: Range,
+    #[serde(default)]
+    pub severity: Option<u8>,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn severity(&self) -> Severity {
+        Severity::from_lsp(self.severity)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PublishDiagnosticsParams {
+    pub uri: String,
+    #[serde(default)]
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_publish_diagnostics() {
+        let raw = serde_json::json!({
+            "uri": "file:///a.rs",
+            "diagnostics": [
+                {
+                    "range": { "start": { "line": 1, "character": 2 }, "end": { "line": 1, "character": 5 } },
+                    "severity": 1,
+                    "message": "boom",
+                    "source": "rustc"
+                }
+            ]
+        });
+        let params: PublishDiagnosticsParams = serde_json::from_value(raw).unwrap();
+        assert_eq!(params.uri, "file:///a.rs");
+        assert_eq!(params.diagnostics.len(), 1);
+        assert_eq!(params.diagnostics[0].severity(), Severity::Error);
+        assert_eq!(params.diagnostics[0].message, "boom");
+    }
+
+    #[test]
+    fn missing_severity_is_a_hint() {
+        assert_eq!(Severity::from_lsp(None), Severity::Hint);
+        assert_eq!(Severity::from_lsp(Some(2)), Severity::Warning);
+    }
+}

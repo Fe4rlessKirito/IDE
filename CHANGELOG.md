@@ -18,6 +18,11 @@
   sub-agent shares the workspace root, approval gate and change ledger, but gets
   no `task` tool of its own, so it cannot recurse. Its final report is returned
   as the tool result.
+- **LSP foundation** — new `ide-lsp` crate: a minimal stdio JSON-RPC client
+  (`Content-Length` framing, request/response id correlation, replies to
+  server-initiated requests), the `initialize`/`initialized` handshake,
+  `didOpen`/`didChange` full-document sync, and a `publishDiagnostics` stream
+  typed as `Diagnostic`/`Severity`. Editor wiring is the next step.
 - **MCP tool discovery** — MCP servers with more than 12 tools are now hidden
   behind three meta-tools (`search_mcp_tools`, `describe_mcp_tool`,
   `call_mcp_tool`) backed by an in-memory catalog captured at connect time, so

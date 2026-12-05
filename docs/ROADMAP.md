@@ -34,8 +34,9 @@ Pulled forward from later milestones and verified by tests:
   discovery (`connect_with_discovery`) that hides large MCP catalogs behind
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 
-Still open: M9 step 6 (compare input tokens/latency against the baseline), custom
-rope editor widget, LSP, daemon socket, installer/signing.
+Still open: M9 step 6 (compare input tokens/latency against the baseline), the
+custom rope editor widget, LSP editor wiring (`ide-lsp` foundation landed),
+daemon socket, installer/signing.
 
 ## M0 — Skeleton ✅ (this commit)
 
@@ -182,7 +183,9 @@ are not a meaningful share of input.
 ## Next (v0.2)
 
 1. Generic LSP client: spawn servers, sync documents, diagnostics panel,
-   go-to-definition, completion.
+   go-to-definition, completion. **(Foundation landed: `ide-lsp` crate — stdio
+   JSON-RPC framing, initialize/didOpen/didChange, publishDiagnostics stream.
+   Still to do: server config, a per-workspace manager, and editor UI.)**
 2. Integrated terminal via `portable-pty` with ANSI rendering.
 3. Custom rope editor widget: multi-cursor, inline diagnostics, minimap.
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
