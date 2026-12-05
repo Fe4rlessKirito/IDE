@@ -49,6 +49,12 @@ struct PendingCall {
     args: String,
 }
 
+/// Default cap on the input we assemble for one request, before trimming old
+/// turns. Conservative: leaves room for the response on large-context models and
+/// keeps small-context ones from erroring. Override with
+/// [`Agent::with_input_budget`].
+pub const DEFAULT_INPUT_BUDGET_TOKENS: u64 = 48_000;
+
 pub struct Agent {
     provider: Arc<RotatingProvider>,
     registry: Arc<ToolRegistry>,
@@ -56,6 +62,8 @@ pub struct Agent {
     system: Option<String>,
     max_steps: usize,
     max_tokens: Option<u32>,
+    /// Cap on system + tools + conversation tokens for one request.
+    input_budget: u64,
     context: ToolContext,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -74,6 +82,7 @@ impl Agent {
             system: None,
             max_steps: 24,
             max_tokens: None,
+            input_budget: DEFAULT_INPUT_BUDGET_TOKENS,
             context: ToolContext {
                 root: root.into(),
                 approvals: None,
@@ -118,6 +127,14 @@ impl Agent {
         self
     }
 
+    /// Cap the input assembled for one request. Older turns are dropped (at a
+    /// user boundary) when the history would exceed it; the saved history is
+    /// untouched.
+    pub fn with_input_budget(mut self, tokens: u64) -> Self {
+        self.input_budget = tokens.max(1_000);
+        self
+    }
+
     /// Record pre-edit file contents so a frontend can offer per-hunk review.
     pub fn with_ledger(mut self, ledger: crate::changes::ChangeLedger) -> Self {
         self.context.ledger = Some(ledger);
@@ -147,13 +164,20 @@ impl Agent {
                 return Err(AgentError::Other(message));
             }
 
-            // Build a request view that caps oversized tool results; the saved
-            // history keeps the full text for display and recovery.
+            // Build a request view: cap oversized tool results and trim old turns
+            // to fit the input budget. The saved history keeps everything.
+            let tools = self.registry.schemas();
+            let overhead = estimate_tokens(self.system.as_deref().unwrap_or(""))
+                + tools
+                    .iter()
+                    .map(|tool| estimate_tokens(&serde_json::to_string(tool).unwrap_or_default()))
+                    .sum::<u64>();
+            let conversation_budget = self.input_budget.saturating_sub(overhead);
             let request = ChatRequest {
                 model: self.model.clone(),
                 system: self.system.clone(),
-                messages: request_messages(&messages),
-                tools: self.registry.schemas(),
+                messages: budgeted_messages(&messages, conversation_budget),
+                tools,
                 max_tokens: self.max_tokens,
                 temperature: None,
             };
@@ -392,6 +416,57 @@ fn cap_tool_result(content: &str) -> String {
     )
 }
 
+fn message_tokens(message: &Message) -> u64 {
+    estimate_tokens(&serde_json::to_string(message).unwrap_or_default())
+}
+
+/// Cap tool results, then drop the oldest turns until the request fits
+/// `budget_tokens`. Trimming only happens at a `User` boundary, so a
+/// `ToolUse`/`ToolResult` pair is never split. The dropped span is replaced by
+/// a short note so the model knows history was elided.
+fn budgeted_messages(messages: &[Message], budget_tokens: u64) -> Vec<Message> {
+    let capped = request_messages(messages);
+    let tokens: Vec<u64> = capped.iter().map(message_tokens).collect();
+    if tokens.iter().sum::<u64>() <= budget_tokens {
+        return capped;
+    }
+
+    // Walk back from the newest message; remember the earliest user boundary
+    // that still fits.
+    let mut acc = 0u64;
+    let mut best: Option<usize> = None;
+    for index in (0..capped.len()).rev() {
+        acc += tokens[index];
+        if acc > budget_tokens {
+            break;
+        }
+        if capped[index].role == Role::User {
+            best = Some(index);
+        }
+    }
+    // If even the last turn is over budget, keep it anyway (never split a turn).
+    let start = best
+        .or_else(|| {
+            capped
+                .iter()
+                .rposition(|message| message.role == Role::User)
+        })
+        .unwrap_or(0);
+
+    let mut out: Vec<Message> = capped[start..].to_vec();
+    if start > 0 {
+        let note =
+            format!("[Earlier conversation omitted to fit the context window: {start} messages]");
+        match out.first_mut() {
+            Some(first) if first.role == Role::User => {
+                first.content.insert(0, ContentBlock::Text { text: note });
+            }
+            _ => out.insert(0, Message::user(note)),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +510,47 @@ mod tests {
         let messages = vec![tool_message("ok")];
         let view = request_messages(&messages);
         assert_eq!(result_text(&view[0]), "ok");
+    }
+
+    fn user(text: &str) -> Message {
+        Message::user(text.to_string())
+    }
+
+    #[test]
+    fn trims_old_turns_at_a_user_boundary() {
+        // 40 turns of "user + assistant" with small text.
+        let mut messages = Vec::new();
+        for i in 0..40 {
+            messages.push(user(&format!("question {i} {}", "x".repeat(200))));
+            messages.push(Message::assistant(format!(
+                "answer {i} {}",
+                "y".repeat(200)
+            )));
+        }
+        let original_len = messages.len();
+
+        // A budget far below the whole conversation keeps only the newest turns.
+        let view = budgeted_messages(&messages, 300);
+        assert!(view.len() < original_len, "old turns dropped");
+        assert_eq!(
+            view[0].role,
+            Role::User,
+            "first kept message is a user turn"
+        );
+        // History is untouched.
+        assert_eq!(messages.len(), original_len);
+        // The last message is still the newest assistant turn.
+        assert_eq!(
+            view.last().unwrap().text_content().split(' ').nth(1),
+            Some("39")
+        );
+    }
+
+    #[test]
+    fn keeps_everything_when_under_budget() {
+        let messages = vec![user("hi"), Message::assistant("hello")];
+        let view = budgeted_messages(&messages, 10_000);
+        assert_eq!(view.len(), 2);
+        assert!(!view[0].text_content().contains("omitted"));
     }
 }

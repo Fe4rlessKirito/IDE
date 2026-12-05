@@ -164,7 +164,11 @@ redirects the config dir (the harness uses a temp one).
   split at debug — the baseline for deciding whether discovery (M9 step 5) is
   worth it. Oversized tool results are capped (`MAX_TOOL_RESULT_CHARS`, 24k) in
   `request_messages` **only** — the saved history keeps the full text, so the
-  transcript is never truncated.
+  transcript is never truncated. `budgeted_messages` then drops the oldest turns
+  (only at a `Role::User` boundary, so a `ToolUse`/`ToolResult` pair is never
+  split) until the request fits `DEFAULT_INPUT_BUDGET_TOKENS` (48k, override with
+  `Agent::with_input_budget`), prepending an "earlier conversation omitted" note.
+  Again the saved history is untouched.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.

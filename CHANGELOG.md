@@ -50,6 +50,11 @@
 - **Context** — oversized tool results are capped (~24k chars) in the
   request view only; the saved history and transcript keep the full text. This
   stops one large file read or MCP dump from dominating a turn.
+- **Input budget** — the agent assembles each request within a token budget
+  (`DEFAULT_INPUT_BUDGET_TOKENS`, 48k): when history exceeds it, the oldest turns
+  are dropped at a user boundary (never splitting a tool call/result) and a short
+  "earlier conversation omitted" note is prepended. The saved conversation is
+  untouched, so long sessions keep working without losing the transcript.
 - **Home** — reworked to match the reference layout: the search bar sits above
   the columns (placeholder `Search sessions in <folder>`), a projects rail on the
   left with a **folder-plus** in its header for creating a project, and the
