@@ -1596,6 +1596,8 @@ version = "0.1.0"
 dependencies = [
  "ide-app",
  "ide-core",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",

@@ -151,6 +151,14 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **`rushd` transport (`ide-server`)**: a `transport` module with
+  newline-delimited JSON-RPC over a Windows named pipe (`DEFAULT_PIPE =
+  \\.\pipe\rushd`): `Request { id, method, params }`, `Response { id, result,
+  error }`, `windows::Server::accept` + `serve_one`, and a retrying
+  `windows::Client::connect` + `call`. Tested with a real pipe round-trip
+  (`#[cfg(all(test, windows))]`). The `rushd` bin still boots `Core` in-process;
+  routing `Core` behind the transport and adding a `CoreClient` is the next
+  slice.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,

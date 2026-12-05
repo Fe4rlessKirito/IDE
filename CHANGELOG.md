@@ -35,6 +35,12 @@
   list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
   **Settings → Languages** lets you enable/edit/add/remove language servers and
   reload them.
+- **`rushd` transport foundation** — new `ide-server` library with a minimal
+  newline-delimited JSON-RPC transport over a Windows named pipe
+  (`transport::{Request, Response}`; `windows::Server::accept` + `serve_one`,
+  retrying `Client::connect` + `call`), plus a round-trip test. The `rushd`
+  binary still boots `Core` in-process; pointing the GUI at the daemon is the
+  next slice.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.
