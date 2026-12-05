@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use ide_core::config::LspServerConfig;
-use ide_lsp::{Diagnostic, LspClient, LspEvent};
+use ide_lsp::{CompletionItem, Diagnostic, Location, LspClient, LspEvent, Position};
 
 /// A message from the manager thread to the UI.
 pub enum LspUpdate {
@@ -20,6 +20,18 @@ pub enum LspUpdate {
     Diagnostics {
         path: PathBuf,
         items: Vec<Diagnostic>,
+    },
+    Hover {
+        id: u64,
+        text: Option<String>,
+    },
+    Definition {
+        id: u64,
+        locations: Vec<Location>,
+    },
+    Completion {
+        id: u64,
+        items: Vec<CompletionItem>,
     },
 }
 
@@ -35,6 +47,21 @@ enum LspCommand {
     },
     Close {
         path: PathBuf,
+    },
+    Hover {
+        id: u64,
+        path: PathBuf,
+        position: Position,
+    },
+    Definition {
+        id: u64,
+        path: PathBuf,
+        position: Position,
+    },
+    Completion {
+        id: u64,
+        path: PathBuf,
+        position: Position,
     },
     Shutdown,
 }
@@ -76,6 +103,30 @@ impl LspManager {
     pub fn close(&self, path: &Path) {
         let _ = self.commands.send(LspCommand::Close {
             path: path.to_path_buf(),
+        });
+    }
+
+    pub fn hover(&self, id: u64, path: &Path, position: Position) {
+        let _ = self.commands.send(LspCommand::Hover {
+            id,
+            path: path.to_path_buf(),
+            position,
+        });
+    }
+
+    pub fn definition(&self, id: u64, path: &Path, position: Position) {
+        let _ = self.commands.send(LspCommand::Definition {
+            id,
+            path: path.to_path_buf(),
+            position,
+        });
+    }
+
+    pub fn completion(&self, id: u64, path: &Path, position: Position) {
+        let _ = self.commands.send(LspCommand::Completion {
+            id,
+            path: path.to_path_buf(),
+            position,
         });
     }
 
@@ -203,6 +254,40 @@ fn run(
                             let _ = active.client.did_close(&path_to_uri(&path)).await;
                             versions.remove(&path_key(&path));
                         }
+                    }
+                    Ok(LspCommand::Hover { id, path, position }) => {
+                        let text = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .hover(&path_to_uri(&path), position)
+                                .await
+                                .ok()
+                                .flatten(),
+                            None => None,
+                        };
+                        let _ = updates.send(LspUpdate::Hover { id, text });
+                    }
+                    Ok(LspCommand::Definition { id, path, position }) => {
+                        let locations = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .definition(&path_to_uri(&path), position)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::Definition { id, locations });
+                    }
+                    Ok(LspCommand::Completion { id, path, position }) => {
+                        let items = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .completion(&path_to_uri(&path), position)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::Completion { id, items });
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {

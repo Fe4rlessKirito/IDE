@@ -1,0 +1,79 @@
+//! End-to-end test: spawn the fake language server as a real child process and
+//! drive it through the public `LspClient` API.
+
+use std::time::Duration;
+
+use ide_lsp::{LspClient, LspEvent, Position, Severity};
+
+#[tokio::test]
+async fn talks_to_a_real_server_process() {
+    let exe = env!("CARGO_BIN_EXE_fake-lsp");
+    let mut client = LspClient::spawn(exe, &[], "file:///fake")
+        .await
+        .expect("spawn fake server");
+
+    // didOpen triggers a publishDiagnostics notification.
+    client
+        .did_open("file:///fake/a.rs", "rust", 1, "fn main() {}")
+        .await
+        .unwrap();
+
+    let mut diagnostics = None;
+    for _ in 0..300 {
+        if let Some(LspEvent::Diagnostics {
+            uri,
+            diagnostics: items,
+        }) = client.try_recv()
+        {
+            diagnostics = Some((uri, items));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let (uri, items) = diagnostics.expect("diagnostics arrived");
+    assert_eq!(uri, "file:///fake/a.rs");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].severity(), Severity::Error);
+    assert_eq!(items[0].message, "fake error");
+
+    // Request/response round trips.
+    let hover = client
+        .hover(
+            "file:///fake/a.rs",
+            Position {
+                line: 0,
+                character: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(hover.as_deref(), Some("fake hover"));
+
+    let definitions = client
+        .definition(
+            "file:///fake/a.rs",
+            Position {
+                line: 0,
+                character: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(definitions.len(), 1);
+    assert_eq!(definitions[0].uri, "file:///fake/target.rs");
+    assert_eq!(definitions[0].range.start.line, 3);
+
+    let completions = client
+        .completion(
+            "file:///fake/a.rs",
+            Position {
+                line: 0,
+                character: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(completions.iter().any(|item| item.label == "println!"));
+
+    client.shutdown().await;
+}

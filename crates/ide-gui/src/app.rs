@@ -11,8 +11,8 @@ use ide_agent::{
 };
 use ide_app::Core;
 use ide_core::config::{
-    AccountConfig, Config, McpServerConfig, McpTransportKind, ProviderConfig, ProviderKind,
-    RotationStrategy, UiPrefs,
+    AccountConfig, Config, LspServerConfig, McpServerConfig, McpTransportKind, ProviderConfig,
+    ProviderKind, RotationStrategy, UiPrefs,
 };
 use ide_core::diff::{apply, diff_hunks, render_hunk, DiffLine, Hunk};
 use ide_core::ids::{ProjectId, SessionId};
@@ -206,16 +206,18 @@ enum SettingsSection {
     Appearance,
     Controls,
     Extensions,
+    Languages,
     Skills,
     About,
 }
 
 impl SettingsSection {
-    const ALL: [SettingsSection; 6] = [
+    const ALL: [SettingsSection; 7] = [
         SettingsSection::General,
         SettingsSection::Appearance,
         SettingsSection::Controls,
         SettingsSection::Extensions,
+        SettingsSection::Languages,
         SettingsSection::Skills,
         SettingsSection::About,
     ];
@@ -226,6 +228,7 @@ impl SettingsSection {
             SettingsSection::Appearance => "Appearance",
             SettingsSection::Controls => "Controls",
             SettingsSection::Extensions => "Extensions",
+            SettingsSection::Languages => "Languages",
             SettingsSection::Skills => "Skills",
             SettingsSection::About => "About",
         }
@@ -357,6 +360,17 @@ pub struct RushApp {
     lsp_dirty_at: Option<Instant>,
     /// Files already sent to the server with `didOpen`.
     lsp_opened: HashSet<String>,
+    /// Monotonic id for LSP requests.
+    lsp_request_id: u64,
+    hover_request: Option<u64>,
+    definition_request: Option<u64>,
+    completion_request: Option<u64>,
+    hover_text: Option<String>,
+    completion_items: Vec<ide_lsp::CompletionItem>,
+    /// Screen rect of the editor body, for positioning the completion popup.
+    editor_rect: Option<egui::Rect>,
+    /// Exact caret (char index) to restore after inserting a completion.
+    pending_caret: Option<usize>,
 
     search_query: String,
     search_case: bool,
@@ -567,6 +581,14 @@ impl RushApp {
             lsp_status: None,
             lsp_dirty_at: None,
             lsp_opened: HashSet::new(),
+            lsp_request_id: 0,
+            hover_request: None,
+            definition_request: None,
+            completion_request: None,
+            hover_text: None,
+            completion_items: Vec::new(),
+            editor_rect: None,
+            pending_caret: None,
 
             search_query: String::new(),
             search_case: false,
@@ -816,6 +838,7 @@ impl RushApp {
                     "appearance" => SettingsSection::Appearance,
                     "controls" => SettingsSection::Controls,
                     "extensions" => SettingsSection::Extensions,
+                    "languages" => SettingsSection::Languages,
                     "skills" => SettingsSection::Skills,
                     "about" => SettingsSection::About,
                     _ => SettingsSection::General,
@@ -1124,10 +1147,11 @@ impl RushApp {
     }
 
     fn poll_lsp(&mut self) {
-        let Some(lsp) = self.lsp.as_ref() else {
-            return;
+        let updates = match self.lsp.as_ref() {
+            Some(lsp) => lsp.poll(),
+            None => return,
         };
-        for update in lsp.poll() {
+        for update in updates {
             match update {
                 LspUpdate::Diagnostics { path, items } => {
                     self.diagnostics
@@ -1137,7 +1161,163 @@ impl RushApp {
                 LspUpdate::Failed { language, message } => {
                     self.lsp_status = Some(format!("{language}: {message}"));
                 }
+                LspUpdate::Hover { id, text } => {
+                    if self.hover_request == Some(id) {
+                        self.hover_request = None;
+                        self.hover_text = text;
+                    }
+                }
+                LspUpdate::Definition { id, locations } => {
+                    if self.definition_request == Some(id) {
+                        self.definition_request = None;
+                        match locations.first().and_then(|location| {
+                            crate::lsp::uri_to_path(&location.uri)
+                                .map(|path| (path, location.range.start.line + 1))
+                        }) {
+                            Some((path, line)) => {
+                                self.open_file(path);
+                                self.pending_goto_line = Some(line as usize);
+                            }
+                            None => self.status = "no definition found".into(),
+                        }
+                    }
+                }
+                LspUpdate::Completion { id, items } => {
+                    if self.completion_request == Some(id) {
+                        self.completion_request = None;
+                        if items.is_empty() {
+                            self.status = "no completions".into();
+                        }
+                        self.completion_items = items;
+                    }
+                }
             }
+        }
+    }
+
+    /// The LSP position for the editor cursor (0-based line/character).
+    fn lsp_position(&self) -> ide_lsp::Position {
+        ide_lsp::Position {
+            line: self.cursor.0.saturating_sub(1) as u32,
+            character: self.cursor.1.saturating_sub(1) as u32,
+        }
+    }
+
+    fn request_hover(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.hover_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.hover(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_definition(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.definition_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.definition(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_completion(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.completion_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.completion(id, &path, self.lsp_position());
+        }
+    }
+
+    /// Insert a completion at the cursor.
+    fn apply_completion(&mut self, insert: &str) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(file) = self.files.get_mut(index) else {
+            return;
+        };
+        let caret = char_index(&file.text, self.cursor);
+        let Some(byte) = file
+            .text
+            .char_indices()
+            .nth(caret)
+            .map(|(offset, _)| offset)
+        else {
+            return;
+        };
+        file.text.insert_str(byte, insert);
+        file.dirty = true;
+        let new_caret = caret + insert.chars().count();
+        self.cursor = line_col_from_index(&file.text, new_caret);
+        self.pending_caret = Some(new_caret);
+        self.completion_items.clear();
+        self.completion_request = None;
+        self.lsp_dirty_at = Some(Instant::now());
+    }
+
+    /// Floating completion list anchored near the editor.
+    fn completion_popup(&mut self, ctx: &egui::Context) {
+        if self.completion_items.is_empty() {
+            return;
+        }
+        let Some(rect) = self.editor_rect else {
+            return;
+        };
+        let pos = rect.left_top() + egui::vec2(28.0, 24.0);
+        let mut chosen: Option<usize> = None;
+        let mut dismiss = false;
+        egui::Area::new(egui::Id::new("completion-popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_min_width(220.0);
+                        ui.set_max_height(260.0);
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for (index, item) in self.completion_items.iter().enumerate() {
+                                if completion_row(ui, &item.label) {
+                                    chosen = Some(index);
+                                }
+                            }
+                        });
+                    });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    dismiss = true;
+                }
+            });
+        if let Some(index) = chosen {
+            let insert = self.completion_items[index].insert_text.clone();
+            self.apply_completion(&insert);
+        }
+        if dismiss {
+            self.completion_items.clear();
+            self.completion_request = None;
         }
     }
 
@@ -2935,21 +3115,53 @@ impl RushApp {
         });
         ui.separator();
 
+        if let Some(text) = self.hover_text.clone() {
+            let mut close = false;
+            egui::Frame::NONE
+                .fill(theme::PANEL_ALT)
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.label(
+                            egui::RichText::new(text)
+                                .color(theme::TEXT)
+                                .size(11.5)
+                                .monospace(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if icons::icon_button(ui, icons::Icon::Close, 16.0, theme::MUTED)
+                                .clicked()
+                            {
+                                close = true;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+            if close {
+                self.hover_text = None;
+            }
+        }
+
         let language = Language::from_path(&self.files[index].path);
         let goto_line = self.pending_goto_line.take();
+        let goto_caret = self.pending_caret.take();
         let mut changed = false;
         let mut cursor = self.cursor;
         {
             let text = &mut self.files[index].text;
-            let goto_index = goto_line.map(|line| {
-                let mut index = 0usize;
-                for (i, part) in text.split('\n').enumerate() {
-                    if i + 1 >= line {
-                        break;
+            let goto_index = goto_caret.or_else(|| {
+                goto_line.map(|line| {
+                    let mut index = 0usize;
+                    for (i, part) in text.split('\n').enumerate() {
+                        if i + 1 >= line {
+                            break;
+                        }
+                        index += part.chars().count() + 1;
                     }
-                    index += part.chars().count() + 1;
-                }
-                index
+                    index
+                })
             });
             let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
                 let mut job = highlight::highlight(string, language);
@@ -2957,6 +3169,7 @@ impl RushApp {
                 ui.fonts(|fonts| fonts.layout_job(job))
             };
 
+            self.editor_rect = Some(ui.available_rect_before_wrap());
             let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
             if let Some(line) = goto_line {
                 let row_height = ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
@@ -5068,6 +5281,7 @@ impl RushApp {
                                 }
                                 SettingsSection::Controls => self.settings_controls(ui),
                                 SettingsSection::Extensions => self.settings_extensions(ui),
+                                SettingsSection::Languages => self.settings_languages(ui),
                                 SettingsSection::Skills => self.settings_skills(ui),
                                 SettingsSection::About => self.settings_about(ui),
                             }
@@ -5209,9 +5423,12 @@ impl RushApp {
             ("Ctrl+Alt+R", "Review the last changes"),
             ("Ctrl+Alt+B", "Toggle the browser tab"),
             ("Ctrl+Alt+T", "Toggle the terminal tab"),
+            ("Ctrl+Alt+H", "Hover at the cursor"),
+            ("F12", "Go to definition"),
+            ("Ctrl+Space", "Completion"),
             ("Ctrl+Enter", "Send the message"),
             ("Shift+Tab", "Cycle Plan / Ask / Auto"),
-            ("Esc", "Stop the running turn"),
+            ("Esc", "Stop the running turn / dismiss"),
         ];
         egui::Grid::new("settings-shortcuts")
             .num_columns(2)
@@ -5312,6 +5529,120 @@ impl RushApp {
                     .size(11.5),
             );
         });
+    }
+
+    fn settings_languages(&mut self, ui: &mut egui::Ui) {
+        self.settings_heading(
+            ui,
+            "Languages",
+            "Language servers for diagnostics and navigation",
+        );
+
+        let mut servers = self.core.config().lsp_servers.clone();
+        let mut remove: Option<usize> = None;
+        let mut add = false;
+        let mut changed = false;
+
+        if servers.is_empty() {
+            ui.label(
+                egui::RichText::new("No language servers configured.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            ui.add_space(6.0);
+        }
+
+        for (index, server) in servers.iter_mut().enumerate() {
+            egui::Frame::NONE
+                .fill(theme::PANEL)
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if toggle_switch(ui, server.enabled) {
+                            server.enabled = !server.enabled;
+                            changed = true;
+                        }
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut server.language)
+                                    .hint_text("language id")
+                                    .desired_width(120.0),
+                            )
+                            .changed();
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut server.command)
+                                    .hint_text("command")
+                                    .desired_width(240.0),
+                            )
+                            .changed();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if icons::icon_button(ui, icons::Icon::Close, 18.0, theme::MUTED)
+                                .on_hover_text("Remove")
+                                .clicked()
+                            {
+                                remove = Some(index);
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("args").color(theme::MUTED).size(10.5));
+                        let mut args = server.args.join(" ");
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut args)
+                                    .hint_text("--stdio")
+                                    .desired_width(320.0),
+                            )
+                            .changed()
+                        {
+                            server.args = args.split_whitespace().map(str::to_string).collect();
+                            changed = true;
+                        }
+                    });
+                });
+            ui.add_space(6.0);
+        }
+
+        if theme::ghost_button(ui, "Add language server").clicked() {
+            add = true;
+        }
+        let reload = theme::ghost_button(ui, "Reload servers").clicked();
+
+        if let Some(index) = remove {
+            servers.remove(index);
+            changed = true;
+        }
+        if add {
+            servers.push(LspServerConfig {
+                language: String::new(),
+                command: String::new(),
+                args: Vec::new(),
+                enabled: true,
+            });
+            changed = true;
+        }
+        if changed {
+            self.core.config_mut().lsp_servers = servers;
+            let _ = self.core.save();
+        }
+        if reload {
+            self.lsp = None;
+            self.ensure_lsp();
+        }
+
+        ui.add_space(10.0);
+        if let Some(status) = &self.lsp_status {
+            ui.label(egui::RichText::new(status).color(theme::MUTED).size(11.0));
+        }
+        ui.label(
+            egui::RichText::new(
+                "Servers are launched on demand and must be on PATH. Changes take effect on reload.",
+            )
+            .color(theme::MUTED)
+            .size(10.5),
+        );
     }
 
     fn settings_skills(&mut self, ui: &mut egui::Ui) {
@@ -5449,6 +5780,21 @@ impl eframe::App for RushApp {
             self.palette_query.clear();
             self.palette_index = 0;
         }
+        // Language-server actions.
+        if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
+            self.request_definition();
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Space)) {
+            self.request_completion();
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::H)) {
+            self.request_hover();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.hover_text = None;
+            self.completion_items.clear();
+            self.completion_request = None;
+        }
         // Quick actions that mirror the welcome buttons and the tools panel.
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::R)) {
             if self.review.is_empty() {
@@ -5492,6 +5838,7 @@ impl eframe::App for RushApp {
         self.palette(ctx);
         self.model_menu(ctx);
         self.effort_menu(ctx);
+        self.completion_popup(ctx);
         self.error_pill(ctx);
 
         // Poll the shell while the terminal tab is visible; egui otherwise
@@ -6379,6 +6726,55 @@ fn fmt_tokens(n: u64) -> String {
     } else {
         n.to_string()
     }
+}
+
+/// Char index for a 1-based (line, column) cursor.
+fn char_index(text: &str, (line, column): (usize, usize)) -> usize {
+    let mut index = 0;
+    for (i, part) in text.split('\n').enumerate() {
+        if i + 1 == line {
+            return index + (column.saturating_sub(1)).min(part.chars().count());
+        }
+        index += part.chars().count() + 1;
+    }
+    text.chars().count()
+}
+
+/// 1-based (line, column) for a char index.
+fn line_col_from_index(text: &str, char_index: usize) -> (usize, usize) {
+    let mut remaining = char_index;
+    for (i, part) in text.split('\n').enumerate() {
+        let len = part.chars().count();
+        if remaining <= len {
+            return (i + 1, remaining + 1);
+        }
+        remaining -= len + 1;
+    }
+    let line = text.split('\n').count();
+    let column = text
+        .rsplit('\n')
+        .next()
+        .map(|part| part.chars().count())
+        .unwrap_or(0);
+    (line, column + 1)
+}
+
+/// One row in the completion popup.
+fn completion_row(ui: &mut egui::Ui, label: &str) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(5), theme::ELEVATED);
+    }
+    ui.painter().text(
+        egui::pos2(rect.left() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::monospace(12.0),
+        theme::TEXT,
+    );
+    response.clicked()
 }
 
 /// `(errors, warnings)` for the editor's Problems summary.

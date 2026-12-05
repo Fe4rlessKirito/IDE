@@ -13,7 +13,9 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use crate::framing;
-use crate::types::{Diagnostic, PublishDiagnosticsParams};
+use crate::types::{
+    CompletionItem, Diagnostic, Location, Position, PublishDiagnosticsParams, Range,
+};
 
 #[derive(Debug, Clone)]
 pub enum LspEvent {
@@ -147,7 +149,12 @@ impl LspClient {
                     "clientInfo": { "name": "Rush IDE" },
                     "rootUri": root_uri,
                     "capabilities": {
-                        "textDocument": { "publishDiagnostics": { "relatedInformation": false } }
+                        "textDocument": {
+                            "publishDiagnostics": { "relatedInformation": false },
+                            "hover": { "contentFormat": ["plaintext"] },
+                            "definition": { "linkSupport": true },
+                            "completion": { "completionItem": { "snippetSupport": false } }
+                        }
                     }
                 }),
             )
@@ -237,6 +244,51 @@ impl LspClient {
         .await
     }
 
+    /// Hover text at a position, if the server has any.
+    pub async fn hover(
+        &mut self,
+        uri: &str,
+        position: Position,
+    ) -> Result<Option<String>, LspError> {
+        let result = self
+            .request(
+                "textDocument/hover",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(hover_text(&result))
+    }
+
+    /// Definition location(s) for the symbol at a position.
+    pub async fn definition(
+        &mut self,
+        uri: &str,
+        position: Position,
+    ) -> Result<Vec<Location>, LspError> {
+        let result = self
+            .request(
+                "textDocument/definition",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(parse_locations(&result))
+    }
+
+    /// Completion candidates at a position.
+    pub async fn completion(
+        &mut self,
+        uri: &str,
+        position: Position,
+    ) -> Result<Vec<CompletionItem>, LspError> {
+        let result = self
+            .request(
+                "textDocument/completion",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(parse_completions(&result))
+    }
+
     /// Non-blocking poll of the event stream (diagnostics, logs, exit).
     pub fn try_recv(&mut self) -> Option<LspEvent> {
         self.events.try_recv().ok()
@@ -260,6 +312,78 @@ impl Drop for LspClient {
         self.reader.abort();
         let _ = self.child.start_kill();
     }
+}
+
+fn hover_text(value: &Value) -> Option<String> {
+    let contents = value.get("contents")?;
+    let text = match contents {
+        Value::String(text) => text.clone(),
+        Value::Object(object) => object
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| match item {
+                Value::String(text) => text.clone(),
+                Value::Object(object) => object
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                _ => String::new(),
+            })
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
+}
+
+fn parse_locations(value: &Value) -> Vec<Location> {
+    let items: Vec<&Value> = match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(_) => vec![value],
+        _ => return Vec::new(),
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            // `Location` uses uri/range; `LocationLink` uses targetUri/targetRange.
+            let uri = item
+                .get("uri")
+                .or_else(|| item.get("targetUri"))?
+                .as_str()?
+                .to_string();
+            let raw = item
+                .get("range")
+                .or_else(|| item.get("targetSelectionRange"))
+                .or_else(|| item.get("targetRange"))?;
+            let range: Range = serde_json::from_value(raw.clone()).ok()?;
+            Some(Location { uri, range })
+        })
+        .collect()
+}
+
+fn parse_completions(value: &Value) -> Vec<CompletionItem> {
+    let items = value.get("items").unwrap_or(value);
+    let Some(array) = items.as_array() else {
+        return Vec::new();
+    };
+    array
+        .iter()
+        .filter_map(|item| {
+            let label = item.get("label")?.as_str()?.to_string();
+            let insert_text = item
+                .get("insertText")
+                .and_then(Value::as_str)
+                .unwrap_or(&label)
+                .to_string();
+            Some(CompletionItem { label, insert_text })
+        })
+        .collect()
 }
 
 #[cfg(test)]

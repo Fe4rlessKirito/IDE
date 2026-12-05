@@ -151,7 +151,7 @@ pub struct McpServerConfig {
 }
 
 /// A language server the editor can launch.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LspServerConfig {
     /// LSP language id this server handles (e.g. `rust`, `typescript`).
     pub language: String,

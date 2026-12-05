@@ -29,6 +29,15 @@
   switching by file language. Open files are synced on open, debounced edits,
   save and close. A new **Problems** tools tab lists diagnostics by file with
   click-to-jump, and the editor toolbar shows per-file error/warning counts.
+- **LSP navigation** — hover, go-to-definition and completion requests
+  (`textDocument/hover|definition|completion`) with matching client capabilities.
+  Editor shortcuts: **F12** definition, **Ctrl+Space** completion (a floating
+  list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
+  **Settings → Languages** lets you enable/edit/add/remove language servers and
+  reload them.
+- **LSP end-to-end test** — a tiny fake language-server binary is spawned as a
+  real child process by an integration test that drives the client through
+  `initialize`, diagnostics, hover, definition, completion and shutdown.
 - **MCP tool discovery** — MCP servers with more than 12 tools are now hidden
   behind three meta-tools (`search_mcp_tools`, `describe_mcp_tool`,
   `call_mcp_tool`) backed by an in-memory catalog captured at connect time, so

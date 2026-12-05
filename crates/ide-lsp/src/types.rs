@@ -58,6 +58,20 @@ pub struct PublishDiagnosticsParams {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// A location returned by `textDocument/definition`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub uri: String,
+    pub range: Range,
+}
+
+/// A completion candidate (label shown, `insert_text` inserted).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionItem {
+    pub label: String,
+    pub insert_text: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

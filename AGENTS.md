@@ -152,15 +152,22 @@ redirects the config dir (the harness uses a temp one).
 - **LSP (`ide-lsp` + `ide-gui/lsp.rs`)**: `framing.rs` does `Content-Length`
   encode/read; `client.rs` spawns a server, awaits `initialize` (15s timeout),
   sends `initialized`, syncs a document (`didOpen`/`didChange`/`didClose`, full
-  sync) and streams `publishDiagnostics`. Server-initiated requests are answered
-  with `null`. The GUI's `LspManager` runs one server on a background thread
-  (polling every 60 ms), switching by file language; `ensure_lsp` (re)starts it
-  per project root. Files sync on open, debounced edits (`lsp_dirty_at`), save and
-  close. Servers come from `Config::lsp_servers` (defaults: rust-analyzer,
-  typescript-language-server, pyright-langserver, gopls). Diagnostics land in
-  `diagnostics` (keyed by `path_key`) and show as the **Problems** tools tab plus
-  per-file counts in the editor toolbar. `RUSH_DEMO_PROBLEMS` seeds the pane.
-  Next: hover / go-to-definition / completion (requests + capabilities).
+  sync), streams `publishDiagnostics`, and issues `hover`/`definition`/
+  `completion` requests. Server-initiated requests are answered with `null`. The
+  GUI's `LspManager` runs one server on a background thread driving a
+  current-thread runtime (20 ms tick so reader events flow while idle), switching
+  by file language; `ensure_lsp` (re)starts it per project root. Files sync on
+  open, debounced edits (`lsp_dirty_at`), save and close. Servers come from
+  `Config::lsp_servers` (defaults: rust-analyzer, typescript-language-server,
+  pyright-langserver, gopls), editable in **Settings → Languages** (enable / edit
+  / add / remove + reload). Diagnostics land in `diagnostics` (keyed by
+  `path_key`) and show as the **Problems** tools tab plus per-file counts in the
+  editor toolbar. `RUSH_DEMO_PROBLEMS` seeds the pane. Navigation keys: **F12**
+  go-to-definition (opens the target file + line), **Ctrl+Space** completion
+  (floating list anchored to `editor_rect`, inserts at the cursor, restores the
+  caret via `pending_caret`), **Ctrl+Alt+H** hover (inline card, Esc dismisses).
+  `ide-lsp` ships a `fake-lsp` bin and an end-to-end integration test that spawns
+  it as a real process.
 - **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
   at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
   server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`

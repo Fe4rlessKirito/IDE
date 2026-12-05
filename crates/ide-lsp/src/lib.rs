@@ -10,4 +10,6 @@ pub mod framing;
 pub mod types;
 
 pub use client::{LspClient, LspError, LspEvent};
-pub use types::{Diagnostic, Position, PublishDiagnosticsParams, Range, Severity};
+pub use types::{
+    CompletionItem, Diagnostic, Location, Position, PublishDiagnosticsParams, Range, Severity,
+};
