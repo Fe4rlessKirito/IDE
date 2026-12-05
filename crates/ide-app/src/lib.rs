@@ -306,7 +306,9 @@ impl Core {
 
         let mut system = String::from(
             "You are a coding agent inside Rush IDE. Use the provided tools to inspect and edit \
-             the workspace. Prefer small, verifiable changes and explain what you did.",
+             the workspace. Prefer small, verifiable changes and explain what you did. For \
+             multi-step work, first record a plan with the `todo_write` tool (one step \
+             in_progress at a time) and update it as you complete each step.",
         );
         if !self.skills.is_empty() {
             system.push_str("\n\nAvailable skills:\n");

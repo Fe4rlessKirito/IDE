@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ide_agent::{
-    approval_channel, AgentEvent, ApprovalGate, ApprovalPrompt, ApprovalRequest, ChangeLedger, Tool,
+    approval_channel, AgentEvent, ApprovalGate, ApprovalPrompt, ApprovalRequest, ChangeLedger,
+    TaskStatus, TodoItem, Tool,
 };
 use ide_app::Core;
 use ide_core::config::{
@@ -66,6 +67,8 @@ struct ChatWorkspace {
     search_case: bool,
     search_results: Vec<SearchHit>,
     terminal_scroll: usize,
+    /// The agent's task plan for this chat (from `todo_write`).
+    plan: Vec<TodoItem>,
 }
 
 impl ChatWorkspace {
@@ -83,6 +86,7 @@ impl ChatWorkspace {
             search_case: false,
             search_results: Vec::new(),
             terminal_scroll: 0,
+            plan: Vec::new(),
         }
     }
 }
@@ -372,6 +376,8 @@ pub struct RushApp {
     /// Whether the right-hand "extras" panel (tools) is expanded.
     show_extras: bool,
     terminal_scroll: usize,
+    /// The agent's task plan for the active chat (from `todo_write`).
+    plan: Vec<TodoItem>,
 
     /// Per-chat tools-side state, parked while another conversation is active.
     workspaces: HashMap<SessionId, ChatWorkspace>,
@@ -536,6 +542,7 @@ impl RushApp {
             terminal: None,
             show_extras: true,
             terminal_scroll: 0,
+            plan: Vec::new(),
 
             workspaces: HashMap::new(),
             terminals: HashMap::new(),
@@ -653,6 +660,19 @@ impl RushApp {
         if std::env::var_os("RUSH_DEMO_MODELS").is_some() {
             app.show_model_manager = true;
             app.fetch_all_models();
+        }
+        if std::env::var_os("RUSH_DEMO_PLAN").is_some() {
+            app.chat = demo_transcript();
+            app.plan = vec![
+                TodoItem::new("Read the provider config", TaskStatus::Completed),
+                TodoItem::new("Add the GitHub integration", TaskStatus::Completed),
+                TodoItem {
+                    content: "Wire the model visibility toggle".into(),
+                    status: TaskStatus::InProgress,
+                    active_form: Some("Wiring the model visibility toggle".into()),
+                },
+                TodoItem::new("Run the workspace tests", TaskStatus::Pending),
+            ];
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
@@ -915,6 +935,11 @@ impl RushApp {
                     AgentEvent::TextDelta(delta) => self.streaming.push_str(&delta),
                     AgentEvent::ReasoningDelta(delta) => self.reasoning.push_str(&delta),
                     AgentEvent::ToolCall { id, name, input } => {
+                        if name == "todo_write" {
+                            if let Ok(todos) = ide_agent::parse_todos(&input) {
+                                self.plan = todos;
+                            }
+                        }
                         let (verb, target) = describe_tool(&name, &input);
                         self.activity.push(Activity {
                             id,
@@ -2811,6 +2836,7 @@ impl RushApp {
         let activity = std::mem::take(&mut self.activity);
         let streaming = std::mem::take(&mut self.streaming);
         let reasoning = std::mem::take(&mut self.reasoning);
+        let plan = self.plan.clone();
         let busy = self.busy;
         let mut starter: Option<String> = None;
 
@@ -2831,6 +2857,9 @@ impl RushApp {
                         }
                         // The conversation is the one place text is selectable.
                         ui.style_mut().interaction.selectable_labels = true;
+                        if !plan.is_empty() {
+                            render_plan(ui, &plan);
+                        }
                         render_chat(ui, &history);
                         if busy || !streaming.is_empty() {
                             render_live(ui, &reasoning, &streaming, &activity, elapsed);
@@ -3635,6 +3664,7 @@ impl RushApp {
             search_case: self.search_case,
             search_results: self.search_results.clone(),
             terminal_scroll: self.terminal_scroll,
+            plan: self.plan.clone(),
         }
     }
 
@@ -3650,6 +3680,7 @@ impl RushApp {
         self.search_case = workspace.search_case;
         self.search_results = workspace.search_results;
         self.terminal_scroll = workspace.terminal_scroll;
+        self.plan = workspace.plan;
     }
 
     /// The kind of the active tools tab, if any.
@@ -3721,6 +3752,7 @@ impl RushApp {
 
     fn resume_session(&mut self, session: ide_core::Session) {
         self.switch_to_session(session.id);
+        self.plan = plan_from_history(&session.messages);
         self.chat = session.messages;
         self.status = format!("resumed “{}”", session.title);
         self.show_home = false;
@@ -5039,10 +5071,90 @@ fn modal_at(
     close
 }
 
+/// Rebuild the latest plan recorded in a conversation (used when resuming a
+/// persisted session, whose `todo_write` calls are in the message history).
+fn plan_from_history(messages: &[Message]) -> Vec<TodoItem> {
+    let mut plan = Vec::new();
+    for message in messages {
+        for block in &message.content {
+            if let ContentBlock::ToolUse { name, input, .. } = block {
+                if name == "todo_write" {
+                    if let Ok(todos) = ide_agent::parse_todos(input) {
+                        plan = todos;
+                    }
+                }
+            }
+        }
+    }
+    plan
+}
+
+/// The agent's task plan, shown as a checklist above the transcript.
+fn render_plan(ui: &mut egui::Ui, plan: &[TodoItem]) {
+    let done = plan
+        .iter()
+        .filter(|item| item.status == TaskStatus::Completed)
+        .count();
+    theme::card(theme::PANEL_ALT).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::List, 13.0, theme::MUTED);
+            ui.label(
+                egui::RichText::new("Plan")
+                    .strong()
+                    .size(12.0)
+                    .color(theme::TEXT),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{done}/{}", plan.len()))
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+            });
+        });
+        ui.add_space(2.0);
+        for item in plan {
+            ui.horizontal(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 16.0), egui::Sense::hover());
+                let center = rect.center();
+                match item.status {
+                    TaskStatus::Completed => {
+                        icons::paint(ui.painter(), center, 13.0, theme::MUTED, icons::Icon::Check)
+                    }
+                    TaskStatus::InProgress => {
+                        ui.painter().circle_filled(center, 4.0, theme::ACCENT);
+                    }
+                    TaskStatus::Pending => {
+                        ui.painter().circle_stroke(
+                            center,
+                            4.0,
+                            egui::Stroke::new(1.2, theme::BORDER),
+                        );
+                    }
+                }
+                let color = match item.status {
+                    TaskStatus::Completed => theme::MUTED,
+                    TaskStatus::InProgress => theme::TEXT,
+                    TaskStatus::Pending => theme::MUTED,
+                };
+                let mut text = egui::RichText::new(item.display()).size(12.5).color(color);
+                if item.status == TaskStatus::Completed {
+                    text = text.strikethrough();
+                }
+                ui.label(text);
+            });
+        }
+    });
+    ui.add_space(5.0);
+}
+
 /// Render the full conversation: user/assistant cards plus one collapsible
 /// tool-call card per tool invocation, paired with its result.
 fn render_chat(ui: &mut egui::Ui, messages: &[Message]) {
     let mut results: HashMap<String, (String, bool)> = HashMap::new();
+
     for message in messages {
         for block in &message.content {
             if let ContentBlock::ToolResult {
@@ -5081,6 +5193,10 @@ fn render_chat(ui: &mut egui::Ui, messages: &[Message]) {
 
                 for block in &message.content {
                     if let ContentBlock::ToolUse { id, name, input } = block {
+                        // The plan has its own card; don't also list it as a tool row.
+                        if name == "todo_write" {
+                            continue;
+                        }
                         let result = results
                             .get(&id.0)
                             .map(|(content, is_error)| (content.as_str(), *is_error));
@@ -5339,6 +5455,7 @@ fn describe_tool(name: &str, input: &serde_json::Value) -> (String, String) {
             },
         ),
         "replace_in_file" => ("Edited".into(), path.into()),
+        "todo_write" => ("Planned".into(), String::new()),
         _ => match name.split_once("__") {
             Some((server, tool)) => (server.to_string(), tool.to_string()),
             None => (name.to_string(), path.to_string()),

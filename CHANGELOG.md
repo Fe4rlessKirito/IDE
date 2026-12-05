@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Task plans** — the agent can call a new `todo_write` tool to keep a
+  structured plan (pending / in_progress / completed, with a present-tense
+  `active_form`). The plan renders as a checklist card above the conversation,
+  with a done/total count; completed steps are struck through, the running step
+  is accented. Per chat, and rebuilt from history when a session is resumed.
+
 ### Fixed
 
 - **Newer OpenAI models** — the OpenAI-compatible client now adapts to the

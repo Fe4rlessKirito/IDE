@@ -120,6 +120,7 @@ impl ToolRegistry {
         registry.register(Arc::new(WriteFileTool));
         registry.register(Arc::new(ListDirTool));
         registry.register(Arc::new(ReplaceInFileTool));
+        registry.register(Arc::new(TodoWriteTool));
         registry.set_permission("write_file", Permission::Ask);
         registry.set_permission("replace_in_file", Permission::Ask);
         registry
@@ -442,6 +443,52 @@ impl Tool for ReplaceInFileTool {
     }
 }
 
+// ---------------------------------------------------------------------------
+// todo_write
+// ---------------------------------------------------------------------------
+
+/// Records the agent's task plan. The plan lives in the conversation (as this
+/// tool call), so it needs no shared state — the frontend reads the input.
+pub struct TodoWriteTool;
+
+#[async_trait]
+impl Tool for TodoWriteTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "todo_write".into(),
+            description:
+                "Record or update the task plan for multi-step work. Pass the full list every \
+                 time; each item has `content`, a `status` (pending / in_progress / completed) \
+                 and an optional present-tense `active_form` shown while it runs. Keep exactly \
+                 one task in_progress."
+                    .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "todos": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "content": { "type": "string", "description": "Imperative task, e.g. \"Add the parser\"." },
+                                "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] },
+                                "active_form": { "type": "string", "description": "Present-continuous form, e.g. \"Adding the parser\"." }
+                            },
+                            "required": ["content", "status"]
+                        }
+                    }
+                },
+                "required": ["todos"]
+            }),
+        }
+    }
+
+    async fn run(&self, _ctx: &ToolContext, input: Value) -> ToolOutput {
+        let todos = crate::plan::parse_todos(&input).map_err(ToolError::InvalidInput)?;
+        Ok(crate::plan::summarize(&todos))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +499,42 @@ mod tests {
         assert!(safe_path(&root, "../secret").is_err());
         assert!(safe_path(&root, "src/main.rs").is_ok());
         assert!(safe_path(&root, "").is_err());
+    }
+
+    #[test]
+    fn todo_write_accepts_a_plan_and_rejects_garbage() {
+        let root = std::env::temp_dir().join("rush-tools-todo-test");
+        std::fs::create_dir_all(&root).unwrap();
+        let ctx = ToolContext {
+            root: root.clone(),
+            approvals: None,
+            ledger: None,
+        };
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let ok = TodoWriteTool
+                .run(
+                    &ctx,
+                    json!({ "todos": [ { "content": "step", "status": "in_progress" } ] }),
+                )
+                .await
+                .unwrap();
+            assert!(ok.contains("step"));
+
+            let bad = TodoWriteTool
+                .run(
+                    &ctx,
+                    json!({ "todos": [ { "content": "", "status": "pending" } ] }),
+                )
+                .await;
+            assert!(bad.is_err());
+        });
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

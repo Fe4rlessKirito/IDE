@@ -62,7 +62,8 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
 `RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open),
 `RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
-connect sub-view), `RUSH_DEMO_MODELS` (Manage models). `RUSH_CONFIG_DIR`
+connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
+plan card). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -127,6 +128,12 @@ redirects the config dir (the harness uses a temp one).
   each with an on/off switch that persists a `provider/model` key in
   `Config::hidden_models`; hidden models never appear in the normal selector.
   Manage models proactively fetches model lists for all connected providers.
+- **Task plans**: the agent maintains a plan with the `todo_write` tool (full
+  list each call; statuses pending / in_progress / completed; optional
+  `active_form`). `ide-agent::plan` owns the types and parsing; the GUI shows a
+  **Plan** card at the top of the transcript (done/total, struck-through
+  completed steps, accented running step) and never lists `todo_write` as a tool
+  row. The plan is per chat and rebuilt from history on resume.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".
@@ -151,8 +158,9 @@ redirects the config dir (the harness uses a temp one).
 - v0.2 roadmap gaps (not started): **LSP client**, **custom rope editor widget**
   (multi-cursor, inline diagnostics, minimap), **`rushd` socket transport** so
   the GUI can run out-of-process and reattach, **installer / code signing**.
-- Token budget / context compaction, structured plans (todo list), subagents
-  (see `docs/ROADMAP.md`).
+- Token budget / context compaction, subagents (see `docs/ROADMAP.md`).
+  Structured plans (todo list) are **done** — see the `todo_write` tool and the
+  Plan card above.
 
 ## 8. Rejected (do not re-propose)
 
