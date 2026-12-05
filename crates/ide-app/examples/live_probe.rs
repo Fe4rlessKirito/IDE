@@ -1,74 +1,109 @@
-//! Live provider probe: list OpenRouter models and stream one completion through
-//! the real `Core` -> agent -> provider path.
+//! Live provider probe: list models and stream one completion through the real
+//! `Core` -> agent -> provider path.
 //!
 //! Usage (credentials live in the gitignored `agent-test/.env`):
 //!
 //! ```powershell
-//! $env:OPENROUTER_API_KEY = "..."           # or load agent-test/.env
-//! $env:TEST_MODEL = "liquid/lfm-3-1.7b:free" # optional; defaults to a free model
+//! $env:OPENROUTER_API_KEY = "..."            # or OPENAI_API_KEY for TEST_PROVIDER=openai
+//! $env:TEST_PROVIDER = "openai"              # optional; default "openrouter"
+//! $env:TEST_MODEL = "gpt-..."                # optional; defaults sensibly
+//! $env:TEST_LIST_ONLY = "1"                  # list models and exit
 //! cargo run -p ide-app --example live_probe
 //! ```
 //!
-//! It is a developer tool, not part of the shipped app. It prints the free-model
-//! catalog, then streams a one-sentence reply and reports the tool calls it saw.
+//! It is a developer tool, not part of the shipped app.
 
 use std::time::Duration;
 
 use ide_agent::AgentEvent;
 use ide_app::Core;
-use ide_core::config::{AccountConfig, Config, RotationStrategy};
+use ide_core::config::{AccountConfig, Config, ProviderConfig, ProviderKind, RotationStrategy};
 use ide_core::message::Message;
 
 #[tokio::main]
 async fn main() {
+    let provider_id = std::env::var("TEST_PROVIDER").unwrap_or_else(|_| "openrouter".into());
     let model_env = std::env::var("TEST_MODEL").ok();
+    let list_only = std::env::var_os("TEST_LIST_ONLY").is_some();
 
     let mut config = Config::with_defaults();
+    if !config.providers.iter().any(|p| p.id == provider_id) {
+        let mut provider = ProviderConfig::new(provider_id.clone(), ProviderKind::OpenAiCompatible);
+        provider.base_url = Some("https://api.openai.com/v1".into());
+        provider.rotation = RotationStrategy::Sticky;
+        config.providers.push(provider);
+    }
+    let key_env = match provider_id.as_str() {
+        "openai" => "OPENAI_API_KEY",
+        _ => "OPENROUTER_API_KEY",
+    };
     {
         let provider = config
             .providers
             .iter_mut()
-            .find(|p| p.id == "openrouter")
-            .expect("openrouter provider");
-        provider.accounts = vec![AccountConfig::new("free", "OPENROUTER_API_KEY")];
+            .find(|p| p.id == provider_id)
+            .expect("provider present");
+        provider.accounts = vec![AccountConfig::new("test", key_env)];
         provider.rotation = RotationStrategy::Sticky;
         if let Some(model) = &model_env {
             provider.default_model = Some(model.clone());
         }
     }
 
-    let core = Core::from_config_with_root(
-        config,
-        std::env::temp_dir().join("rush-live-sessions"),
-    );
+    let core = Core::from_config_with_root(config, std::env::temp_dir().join("rush-live-sessions"));
 
-    let models = match core.list_models("openrouter").await {
+    println!("provider: {provider_id}  (api key env: {key_env})");
+    let models = match core.list_models(&provider_id).await {
         Ok(models) => models,
         Err(err) => {
             println!("list_models failed: {err}");
             return;
         }
     };
-    let free: Vec<String> = models
-        .iter()
-        .filter(|m| m.contains(":free"))
-        .cloned()
-        .collect();
-    println!("{} models total, {} free", models.len(), free.len());
-    for model in free.iter().take(15) {
+    let is_openrouter = provider_id == "openrouter";
+    let candidates: Vec<String> = if is_openrouter {
+        models
+            .iter()
+            .filter(|m| m.contains(":free"))
+            .cloned()
+            .collect()
+    } else {
+        models.clone()
+    };
+    println!(
+        "{} models total, {} candidates",
+        models.len(),
+        candidates.len()
+    );
+    let shown = if list_only { candidates.len() } else { 20 };
+    for model in candidates.iter().take(shown) {
         println!("  {model}");
     }
 
+    if list_only {
+        return;
+    }
+
     let model = model_env
-        .or_else(|| free.iter().find(|m| m.contains("llama-3.3")).cloned())
-        .or_else(|| free.first().cloned());
+        .or_else(|| {
+            candidates
+                .iter()
+                .find(|m| m.to_ascii_lowercase().contains("luna"))
+                .cloned()
+        })
+        .or_else(|| {
+            is_openrouter
+                .then(|| candidates.iter().find(|m| m.contains("llama-3.3")).cloned())
+                .flatten()
+        })
+        .or_else(|| candidates.first().cloned());
     let Some(model) = model else {
-        println!("no free model available");
+        println!("no model available");
         return;
     };
     println!("\n>>> streaming from: {model}\n");
 
-    let Some(agent) = core.agent("openrouter", model.clone(), std::env::temp_dir()) else {
+    let Some(agent) = core.agent(&provider_id, model.clone(), std::env::temp_dir()) else {
         println!("no agent for provider");
         return;
     };

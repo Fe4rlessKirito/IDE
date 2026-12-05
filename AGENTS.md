@@ -197,5 +197,12 @@ redirects the config dir (the harness uses a temp one).
 - Free models share an upstream pool and often return **429**. With a single
   account the pool cools down and the turn fails with "no healthy accounts
   available" — that is the rotation working, not a bug.
+- **OpenAI** (`TEST_PROVIDER=openai`, `OPENAI_API_KEY` in `.env`) is verified live
+  with `gpt-6-luna` and `gpt-4o-mini`. Newer GPT‑6/o-series models diverge from
+  the classic Chat Completions wire; the client already handles the documented
+  400s: swap `max_tokens` → `max_completion_tokens`, and send
+  `reasoning_effort: "none"` when function tools are present (otherwise GPT‑6
+  models refuse tools on `/v1/chat/completions`). Models like GPT‑6 Astra / 6.1 /
+  6.2 reject `none` entirely and need the **Responses API** — not implemented yet.
 - The committed `live_probe` example is dev tooling; keep it compiling with
   `cargo test --workspace` (which builds examples).

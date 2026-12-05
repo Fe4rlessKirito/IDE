@@ -17,7 +17,7 @@ use ide_core::ids::AccountId;
 use ide_core::message::Message;
 use ide_provider::{
     Account, AccountPool, ChatEvent, ChatRequest, ChatStream, Credentials, OpenAiProvider,
-    Provider, ProviderError, RotatingProvider,
+    Provider, ProviderError, RotatingProvider, ToolSchema,
 };
 use tokio::sync::Mutex;
 
@@ -243,4 +243,105 @@ async fn openai_probe_reports_model_count() {
         .expect("probe succeeds");
 
     assert!(message.contains('2'), "unexpected probe message: {message}");
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Read one complete HTTP request (headers + Content-Length body).
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    let mut data = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&buf[..n]);
+        if let Some(pos) = find_subslice(&data, b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&data[..pos]).to_ascii_lowercase();
+            let len = head
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("content-length:")
+                        .map(|value| value.trim().parse::<usize>().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            if data.len() >= pos + 4 + len {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&data).into_owned()
+}
+
+/// GPT-6 / newer OpenAI models want `max_completion_tokens`, and function tools
+/// on Chat Completions only work with `reasoning_effort: "none"`. The client
+/// should learn both from the 400s and retry, not fail.
+#[tokio::test]
+async fn adapts_to_newer_openai_model_parameters() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = std::thread::spawn(move || {
+        for _ in 0..5 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let request = read_http_request(&mut stream);
+            let body = request.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+
+            let response = if body.contains("\"max_tokens\"")
+                && !body.contains("max_completion_tokens")
+            {
+                status_response(
+                    400,
+                    "Bad Request",
+                    r#"{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead."}}"#,
+                )
+            } else if body.contains("\"tools\"") && !body.contains("reasoning_effort") {
+                status_response(
+                    400,
+                    "Bad Request",
+                    r#"{"error":{"message":"Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'."}}"#,
+                )
+            } else {
+                let ok = sse_response(&[TEXT_HE, TEXT_LLO, FINISH, "[DONE]"]);
+                let _ = stream.write_all(ok.as_bytes());
+                let _ = stream.flush();
+                return;
+            };
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let provider = OpenAiProvider::new("mock", format!("http://{addr}/v1"));
+    let mut request = ChatRequest::new("gpt-6-luna", vec![Message::user("hi")]);
+    request.max_tokens = Some(16);
+    request.tools = vec![ToolSchema {
+        name: "read_file".into(),
+        description: "read a file".into(),
+        input_schema: serde_json::json!({ "type": "object" }),
+    }];
+
+    let mut stream = provider
+        .stream_chat(
+            &Credentials {
+                api_key: Some("k".into()),
+                base_url: None,
+            },
+            request,
+        )
+        .await
+        .expect("stream starts");
+
+    let mut text = String::new();
+    while let Some(event) = stream.next().await {
+        if let ChatEvent::TextDelta(delta) = event.expect("event ok") {
+            text.push_str(&delta);
+        }
+    }
+    assert_eq!(text, "hello");
+    let _ = server;
 }

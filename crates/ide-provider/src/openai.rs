@@ -34,6 +34,20 @@ impl OpenAiProvider {
             .trim_end_matches('/');
         format!("{base}/chat/completions")
     }
+
+    /// POST a chat body with bearer auth, returning the raw response so the
+    /// caller can inspect a 400 and retry with a different token field.
+    async fn send(
+        &self,
+        creds: &Credentials,
+        body: &Value,
+    ) -> Result<reqwest::Response, ProviderError> {
+        let mut http = self.http.post(self.endpoint(creds)).json(body);
+        if let Some(key) = &creds.api_key {
+            http = http.bearer_auth(key);
+        }
+        Ok(http.send().await?)
+    }
 }
 
 #[async_trait]
@@ -47,17 +61,39 @@ impl Provider for OpenAiProvider {
         creds: &Credentials,
         request: ChatRequest,
     ) -> Result<ChatStream, ProviderError> {
-        let body = openai_request_body(&request);
-        let mut http = self.http.post(self.endpoint(creds)).json(&body);
-        if let Some(key) = &creds.api_key {
-            http = http.bearer_auth(key);
-        }
-
-        let resp = http.send().await?;
-        if !resp.status().is_success() {
+        // Send, and if the model rejects a parameter with a 400, apply the fix it
+        // asks for and retry (newer OpenAI models diverge from the classic wire).
+        let mut body = openai_request_body(&request);
+        let mut resp = self.send(creds, &body).await?;
+        let mut attempts = 0;
+        while !resp.status().is_success() {
             let status = resp.status().as_u16();
             let text = resp.text().await.unwrap_or_default();
-            return Err(ProviderError::api(status, text));
+            let mut patched = false;
+            if status == 400 && attempts < 3 {
+                if let Some(object) = body.as_object_mut() {
+                    if text.contains("max_completion_tokens")
+                        && object.remove("max_tokens").is_some()
+                    {
+                        // gpt-5/6 and the o-series use `max_completion_tokens`.
+                        if let Some(max) = request.max_tokens {
+                            object.insert("max_completion_tokens".to_string(), json!(max));
+                        }
+                        patched = true;
+                    } else if text.contains("reasoning_effort")
+                        && !object.contains_key("reasoning_effort")
+                    {
+                        // Function tools need reasoning off on /chat/completions.
+                        object.insert("reasoning_effort".to_string(), json!("none"));
+                        patched = true;
+                    }
+                }
+            }
+            if !patched {
+                return Err(ProviderError::api(status, text));
+            }
+            attempts += 1;
+            resp = self.send(creds, &body).await?;
         }
 
         let events = resp.bytes_stream().eventsource();

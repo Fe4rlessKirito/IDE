@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Newer OpenAI models** — the OpenAI-compatible client now adapts to the
+  GPT‑6 / o-series parameter rules: on the documented 400s it retries with
+  `max_completion_tokens` instead of `max_tokens`, and adds
+  `reasoning_effort: "none"` so function tools work on Chat Completions. Verified
+  live against `gpt-6-luna` and `gpt-4o-mini`.
+
 ### Changed
 
 - **Chat-first layout** — the agent conversation is now the main surface (centre),
