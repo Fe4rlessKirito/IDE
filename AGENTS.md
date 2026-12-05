@@ -34,10 +34,12 @@ Definition of done for the current push: **"solid v0.1, gaps documented."**
 - Boxes/windows are **readable, not movable**. Dropdowns get a mild scrim;
   dialogs get a full scrim.
 - **No logo/brand cluster; no right-side text buttons.** The top bar is exactly:
-  home · chat tabs · tools-panel toggle · classic 3 window buttons.
-  **No footer/status bar.**
-- **Agent chat is the main surface** (centre). The right side panel is
-  **per-chat** and **must not stay open on Home**.
+  home · **chat/editor toggle** (only while a file is open) · chat tabs ·
+  tools-panel toggle · classic 3 window buttons. **No footer/status bar.**
+- **The centre is the editor or the chat.** The agent chat is the main surface,
+  but while a file is open the **editor owns the centre** (see §5); the top-bar
+  chat toggle peeks at the conversation. The right side panel is **per-chat** and
+  **must not stay open on Home**.
 - The AI may drive the extras tabs but **must never steal focus**.
 - Text is **not selectable on controls** (globally); the **agent conversation is
   the one exception**.
@@ -95,12 +97,14 @@ redirects the config dir (the harness uses a temp one).
   Home. Tab ids are per `SessionId`, so duplicate titles ("New session") no
   longer break switching. `ensure_open_chat` caps the strip at 8 tabs. The strip
   is in-memory (not persisted): a fresh launch opens just the resumed session.
-- **Editor takes the centre when a file is open.** `open_file` sets
-  `center_editor` (per-chat, in `ChatWorkspace`) and shows the editor in the main
-  card instead of the conversation; the right panel keeps its tabs. Home and
-  clicking a chat tab clear `center_editor` (showing the chat), and clicking a
-  file re-centres the editor. `main_panel` order: settings → home → editor →
-  chat. The old `SidebarTab::Editor` tools tab is gone.
+- **The editor owns the centre whenever a file is open.** `main_panel` order:
+  settings → home → **editor (if `active_file.is_some() && !show_chat`)** → chat.
+  Opening a file sets `show_chat = false` and focuses the explorer; the right
+  panel keeps its tabs. The conversation is reached with the **top-bar chat
+  toggle** (`show_chat`, app-level), which flips the centre between editor and
+  chat; switching chats does **not** disturb the centre. `+` / "New session"
+  set `show_chat = true` (an explicit converse action). The old
+  `SidebarTab::Editor` tools tab is gone.
 - **File explorer is a folder tree** (`files_pane` + `file_tree`) in the right
   panel: folders expand/collapse (state in `ChatWorkspace::expanded_dirs`,
   `ChevronDown`/`ChevronRight`), dirs list before files and both are sorted;

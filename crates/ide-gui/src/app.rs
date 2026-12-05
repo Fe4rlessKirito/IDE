@@ -72,8 +72,6 @@ struct ChatWorkspace {
     active_file: Option<usize>,
     cursor: (usize, usize),
     pending_goto_line: Option<usize>,
-    /// The centre shows the editor for this chat rather than the conversation.
-    center_editor: bool,
     /// Folders expanded in the file explorer tree.
     expanded_dirs: HashSet<PathBuf>,
     search_query: String,
@@ -95,7 +93,6 @@ impl ChatWorkspace {
             active_file: None,
             cursor: (1, 1),
             pending_goto_line: None,
-            center_editor: false,
             expanded_dirs: HashSet::new(),
             search_query: String::new(),
             search_case: false,
@@ -411,8 +408,9 @@ pub struct RushApp {
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
     show_home: bool,
-    /// The centre shows the editor for this chat rather than the conversation.
-    center_editor: bool,
+    /// The user is peeking at the conversation while a file is open. The editor
+    /// owns the centre whenever a file is open; this flag shows the chat on top.
+    show_chat: bool,
     home_query: String,
     show_help: bool,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
@@ -643,7 +641,7 @@ impl RushApp {
             composer_tray_height: 132.0,
 
             show_home: false,
-            center_editor: false,
+            show_chat: false,
             home_query: String::new(),
             show_help: false,
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
@@ -988,7 +986,7 @@ impl RushApp {
                     items: vec![diagnostic(40, 1), diagnostic(120, 2), diagnostic(300, 1)],
                 },
             );
-            app.center_editor = true;
+            app.show_chat = false;
             app.focus_explorer();
         }
         if std::env::var_os("RUSH_DEMO_INTEGRATIONS").is_some() {
@@ -1609,9 +1607,9 @@ impl RushApp {
     }
 
     fn open_file(&mut self, path: PathBuf) {
-        // Opening a file is a user action: show the editor in the centre and
-        // bring the explorer forward on the right so the tree is visible.
-        self.center_editor = true;
+        // Opening a file is a user action: the editor owns the centre, and the
+        // explorer comes forward on the right so the tree is visible.
+        self.show_chat = false;
         self.show_home = false;
         self.focus_explorer();
         self.reveal_path(&path);
@@ -2919,6 +2917,8 @@ impl RushApp {
                     let session = self.core.create_session(project_id, "New session");
                     self.switch_to_session(session.id);
                     self.chat.clear();
+                    self.show_chat = true;
+                    self.show_home = false;
                 }
             }
             "Refresh git" => self.refresh_git(),
@@ -3096,8 +3096,36 @@ impl RushApp {
                                             .clicked()
                                             {
                                                 self.show_home = !self.show_home;
-                                                self.center_editor = false;
                                                 self.model_menu_open = false;
+                                            }
+
+                                            // While a file is open the editor
+                                            // owns the centre; this toggles the
+                                            // conversation on top of it.
+                                            if self.active_file.is_some() {
+                                                ui.add_space(4.0);
+                                                let chatting = self.show_chat;
+                                                if icons::icon_button(
+                                                    ui,
+                                                    icons::Icon::Chat,
+                                                    34.0,
+                                                    if chatting {
+                                                        theme::TEXT
+                                                    } else {
+                                                        theme::MUTED
+                                                    },
+                                                )
+                                                .on_hover_text(if chatting {
+                                                    "Show editor"
+                                                } else {
+                                                    "Show conversation"
+                                                })
+                                                .clicked()
+                                                {
+                                                    self.show_chat = !self.show_chat;
+                                                    self.show_home = false;
+                                                    self.model_menu_open = false;
+                                                }
                                             }
 
                                             ui.add_space(6.0);
@@ -3408,7 +3436,7 @@ impl RushApp {
             // The explorer is a tools tab; showing it also brings the editor
             // forward in the centre.
             self.focus_explorer();
-            self.center_editor = true;
+            self.show_chat = false;
             self.show_home = false;
         }
     }
@@ -5154,7 +5182,6 @@ impl RushApp {
             active_file: self.active_file,
             cursor: self.cursor,
             pending_goto_line: self.pending_goto_line,
-            center_editor: self.center_editor,
             expanded_dirs: self.expanded_dirs.clone(),
             search_query: self.search_query.clone(),
             search_case: self.search_case,
@@ -5172,7 +5199,6 @@ impl RushApp {
         self.active_file = workspace.active_file;
         self.cursor = workspace.cursor;
         self.pending_goto_line = workspace.pending_goto_line;
-        self.center_editor = workspace.center_editor;
         self.expanded_dirs = workspace.expanded_dirs;
         self.search_query = workspace.search_query;
         self.search_case = workspace.search_case;
@@ -5318,9 +5344,6 @@ impl RushApp {
             .remove(&id)
             .unwrap_or_else(ChatWorkspace::fresh);
         self.adopt_workspace(workspace);
-        // Switching chats shows the conversation; the editor is re-centred by
-        // opening a file (or the explorer) again.
-        self.center_editor = false;
         self.terminal = self.terminals.remove(&id);
     }
 
@@ -5351,6 +5374,8 @@ impl RushApp {
         self.switch_to_session(session.id);
         self.ensure_open_chat(session.id);
         self.chat.clear();
+        // A new chat is an explicit "converse" action.
+        self.show_chat = true;
         self.show_home = false;
         self.status = "new session".into();
     }
@@ -5553,9 +5578,9 @@ impl RushApp {
                             self.home_dashboard(ui);
                             return;
                         }
-                        // The editor takes the centre when a file is open; the
-                        // explorer and other tools stay in the right panel.
-                        if self.center_editor && self.active_file.is_some() {
+                        // The editor owns the centre whenever a file is open;
+                        // `show_chat` peeks at the conversation on top of it.
+                        if self.active_file.is_some() && !self.show_chat {
                             self.editor_content(ui);
                             return;
                         }
