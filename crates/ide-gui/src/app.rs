@@ -583,6 +583,27 @@ impl RushApp {
             // Leave the blank "New tab" in front so its options page is shown.
             app.active_extra = Some(0);
         }
+        if std::env::var_os("RUSH_DEMO_MANYTABS").is_some() {
+            for kind in [
+                SidebarTab::Review,
+                SidebarTab::Files,
+                SidebarTab::Search,
+                SidebarTab::Git,
+                SidebarTab::Tools,
+                SidebarTab::Editor,
+                SidebarTab::Terminal,
+                SidebarTab::Browser,
+                SidebarTab::New,
+                SidebarTab::Review,
+                SidebarTab::New,
+            ] {
+                app.extra_tabs.push(ToolTab::new(kind));
+            }
+            app.active_extra = Some(app.extra_tabs.len() - 1);
+        }
+        if std::env::var_os("RUSH_DEMO_CLOSED").is_some() {
+            app.show_extras = false;
+        }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
             app.ensure_terminal();
@@ -2010,25 +2031,6 @@ impl RushApp {
                                         ));
                                     }
 
-                                    // Toggle the right-hand tools panel (chats only — Home
-                                    // has no side panel).
-                                    if !self.show_home
-                                        && icons::icon_button(
-                                            ui,
-                                            icons::Icon::Panel,
-                                            34.0,
-                                            if self.show_extras {
-                                                theme::ACCENT
-                                            } else {
-                                                theme::MUTED
-                                            },
-                                        )
-                                        .on_hover_text("Tools panel")
-                                        .clicked()
-                                    {
-                                        self.show_extras = !self.show_extras;
-                                    }
-
                                     // The rest of the bar is home + chat tabs + a drag handle.
                                     ui.with_layout(
                                         egui::Layout::left_to_right(egui::Align::Center),
@@ -2140,38 +2142,78 @@ impl RushApp {
                         // bottom edge instead of stopping after its content.
                         ui.set_min_height(ui.available_height());
                         ui.add_space(1.0);
-                        ui.horizontal_wrapped(|ui| {
-                            // One uniform gap between every control in the strip.
-                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                            let mut activate: Option<usize> = None;
-                            let mut close: Option<usize> = None;
-                            for (index, tab) in self.extra_tabs.iter().enumerate() {
-                                let selected = self.active_extra == Some(index);
-                                let (open, shut) =
-                                    tool_tab(ui, tab.kind.icon(), &tab.title, selected);
-                                if open.clicked() {
-                                    activate = Some(index);
-                                }
-                                if shut.clicked() {
-                                    close = Some(index);
-                                }
-                            }
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    // The panel toggle is pinned to the far right
+                                    // so it never moves, wraps or scrolls away.
+                                    if icons::icon_button(
+                                        ui,
+                                        icons::Icon::Panel,
+                                        22.0,
+                                        theme::ACCENT,
+                                    )
+                                    .on_hover_text("Hide panel")
+                                    .clicked()
+                                    {
+                                        self.show_extras = false;
+                                    }
+                                    // The "+" stays on the same row, next to it.
+                                    if icons::icon_button(ui, icons::Icon::Plus, 22.0, theme::MUTED)
+                                        .on_hover_text("New tab")
+                                        .clicked()
+                                    {
+                                        self.extra_tabs.push(ToolTab::new(SidebarTab::New));
+                                        self.active_extra = Some(self.extra_tabs.len() - 1);
+                                    }
 
-                            // A bare "+": it just opens a new blank tab.
-                            if icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
-                                .on_hover_text("New tab")
-                                .clicked()
-                            {
-                                self.extra_tabs.push(ToolTab::new(SidebarTab::New));
-                                self.active_extra = Some(self.extra_tabs.len() - 1);
-                            }
+                                    // Tabs take the rest and scroll sideways instead
+                                    // of widening the panel or wrapping to a new row.
+                                    let mut activate: Option<usize> = None;
+                                    let mut close: Option<usize> = None;
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            egui::ScrollArea::horizontal()
+                                                .id_salt("tool-tabs")
+                                                .auto_shrink([false, true])
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.spacing_mut().item_spacing =
+                                                            egui::vec2(6.0, 0.0);
+                                                        for (index, tab) in
+                                                            self.extra_tabs.iter().enumerate()
+                                                        {
+                                                            let selected =
+                                                                self.active_extra == Some(index);
+                                                            let (open, shut) = tool_tab(
+                                                                ui,
+                                                                tab.kind.icon(),
+                                                                &tab.title,
+                                                                selected,
+                                                            );
+                                                            if open.clicked() {
+                                                                activate = Some(index);
+                                                            }
+                                                            if shut.clicked() {
+                                                                close = Some(index);
+                                                            }
+                                                        }
+                                                    });
+                                                });
+                                        },
+                                    );
 
-                            if let Some(index) = activate {
-                                self.active_extra = Some(index);
-                            }
-                            if let Some(index) = close {
-                                self.close_tool_tab(index);
-                            }
+                                    if let Some(index) = activate {
+                                        self.active_extra = Some(index);
+                                    }
+                                    if let Some(index) = close {
+                                        self.close_tool_tab(index);
+                                    }
+                                },
+                            );
                         });
                         ui.add_space(8.0);
                         match self.active_tool_tab() {
@@ -2191,6 +2233,39 @@ impl RushApp {
                                         .color(theme::MUTED)
                                         .size(12.0),
                                 );
+                            }
+                        }
+                    });
+            });
+    }
+
+    /// When the panel is closed, keep a small toggle pinned under the top bar at
+    /// the far right so it can be reopened — it stays in place whether the panel
+    /// is open or closed.
+    fn panel_toggle(&mut self, ctx: &egui::Context) {
+        if self.show_home || self.show_extras {
+            return;
+        }
+        let pos = egui::pos2(ctx.screen_rect().right() - 16.0, 86.0);
+        egui::Area::new(egui::Id::new("panel-toggle"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::RIGHT_CENTER)
+            .fixed_pos(pos)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .show(ui, |ui| {
+                        if icons::icon_button(ui, icons::Icon::Panel, 22.0, theme::ACCENT)
+                            .on_hover_text("Show panel")
+                            .clicked()
+                        {
+                            self.show_extras = true;
+                            if self.extra_tabs.is_empty() {
+                                self.extra_tabs.push(ToolTab::new(SidebarTab::New));
+                                self.active_extra = Some(0);
                             }
                         }
                     });
@@ -2744,32 +2819,6 @@ impl RushApp {
         });
     }
 
-    fn scope_label(&self) -> String {
-        match self.active_file.and_then(|index| self.files.get(index)) {
-            Some(file) => {
-                let name = file
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| file.path.display().to_string());
-                format!("{name} + workspace")
-            }
-            None => "workspace".to_string(),
-        }
-    }
-
-    /// Compact scope for the docked composer: just the file name.
-    fn scope_short(&self) -> String {
-        match self.active_file.and_then(|index| self.files.get(index)) {
-            Some(file) => file
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| file.path.display().to_string()),
-            None => "workspace".to_string(),
-        }
-    }
-
     /// The composer used both in the docked panel and on the home screen.
     fn composer(&mut self, ui: &mut egui::Ui, compact: bool) {
         egui::Frame::NONE
@@ -2780,6 +2829,9 @@ impl RushApp {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.input)
                         .frame(false)
+                        // One font, one size across the whole composer.
+                        .font(egui::FontId::proportional(13.0))
+                        .text_color(theme::TEXT)
                         .hint_text("How can I help today?")
                         .desired_rows(if compact { 2 } else { 3 })
                         .desired_width(f32::INFINITY),
@@ -2796,7 +2848,7 @@ impl RushApp {
                     // Model selector: a borderless label + chevron.
                     let label = self.model_button_label(compact);
                     let response =
-                        text_button(ui, &label, theme::TEXT, 11.5).on_hover_text("Choose a model");
+                        text_button(ui, &label, theme::MUTED, 13.0).on_hover_text("Choose a model");
                     self.model_button_rect = Some(response.rect);
                     icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
                     if response.clicked() {
@@ -2807,11 +2859,6 @@ impl RushApp {
                     }
 
                     // Effort selector: borderless text menu (no box behind it).
-                    let effort_color = if self.effort == Effort::High {
-                        theme::ACCENT
-                    } else {
-                        theme::MUTED
-                    };
                     ui.scope(|ui| {
                         let widgets = &mut ui.style_mut().visuals.widgets;
                         for state in [
@@ -2827,8 +2874,8 @@ impl RushApp {
                         }
                         ui.menu_button(
                             egui::RichText::new(self.effort.label())
-                                .size(11.0)
-                                .color(effort_color),
+                                .size(13.0)
+                                .color(theme::MUTED),
                             |ui| {
                                 for option in [Effort::Low, Effort::Medium, Effort::High] {
                                     if ui
@@ -2842,17 +2889,6 @@ impl RushApp {
                             },
                         );
                     });
-
-                    // Scope: plain muted text, no pill.
-                    ui.label(
-                        egui::RichText::new(if compact {
-                            self.scope_short()
-                        } else {
-                            self.scope_label()
-                        })
-                        .color(theme::MUTED)
-                        .size(11.0),
-                    );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.busy {
@@ -3470,6 +3506,10 @@ impl RushApp {
             Some(active) if active > index => Some(active - 1),
             other => other,
         };
+        // No tabs left: the panel has nothing to show, so close it.
+        if self.extra_tabs.is_empty() {
+            self.show_extras = false;
+        }
     }
 
     /// Save the current chat's tools-side state and load `id`'s. The terminal
@@ -4024,6 +4064,7 @@ impl eframe::App for RushApp {
             self.extra_panel(ctx);
         }
         self.main_panel(ctx);
+        self.panel_toggle(ctx);
         self.settings_window(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);

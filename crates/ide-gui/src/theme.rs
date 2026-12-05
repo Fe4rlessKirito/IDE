@@ -236,8 +236,10 @@ fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
     if let Some(bytes) = read_first(&[
-        "C:/Windows/Fonts/segoeui.ttf",
+        // Prefer the newer variable face on Windows 11; it renders cleaner at
+        // UI sizes than the legacy Segoe UI.
         "C:/Windows/Fonts/SegUIVar.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
         "/System/Library/Fonts/SFNS.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     ]) {

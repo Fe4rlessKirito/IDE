@@ -58,7 +58,8 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 `shot-tabs.png`, `shot-icons.png`, …) and are gitignored (`shot*.png`,
 `crop-*.png`). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
 `RUSH_DEMO_TERM`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
-`RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`. `RUSH_CONFIG_DIR`
+`RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
+(tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -98,9 +99,14 @@ redirects the config dir (the harness uses a temp one).
   the desktop through; a maximized/fullscreen window is square automatically.
   The content itself stays square and is clipped by DWM.
 - **Clean composer row**: attach `+`, borderless model text + chevron, borderless
-  effort text, plain muted scope text, and a 28px send circle with a 15px arrow.
-  No filled chips/boxes in the row. The autonomy mode has **no visible control**
+  effort text, and a 28px send circle with a 15px arrow. No scope label, no filled
+  chips/boxes. The input, model and effort share one font/size (13px); model and
+  effort are the same muted colour. The autonomy mode has **no visible control**
   (it still exists internally and `Shift+Tab` cycles it).
+- **Tab strip**: one horizontally scrolling row. Tabs never widen the panel or
+  wrap; `+` and the panel toggle are pinned to the far right. Closing the last tab
+  closes the panel; a persistent toggle under the top bar (right edge) reopens it.
+- **Font**: prefers `SegUIVar.ttf` (Windows 11) then `segoeui.ttf`.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".

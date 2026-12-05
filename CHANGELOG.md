@@ -12,6 +12,15 @@
 
 ### Changed
 
+- **Composer cleanup** — removed the scope label (`workspace` / file name); the
+  input, model selector and effort selector now share one font and size (13px),
+  and the model/effort text is the same muted style. The whole app now prefers
+  Segoe UI Variable on Windows 11 (falling back to Segoe UI).
+- **Tab strip stays put** — the side-panel tabs are a single horizontally
+  scrolling row: many tabs no longer widen the panel, never wrap, and never run
+  off-screen. The `+` and the panel toggle are pinned to the far right. Closing
+  the last tab closes the panel, and a persistent toggle at the top-right (under
+  the top bar) reopens it.
 - **Chat-first layout** — the agent conversation is now the main surface (centre),
   the top strip is a tab per recent chat with a `+` for a new one, and the tools
   live in a **right-hand side panel with its own browser-style tabs**. Each tab
