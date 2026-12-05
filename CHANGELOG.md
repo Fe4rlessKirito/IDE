@@ -19,10 +19,12 @@
   the hairline separators around them are gone: the lines under the top bar, over
   the docked composer, along the tools panel, and the divider next to the home
   button. Surfaces stay flat fills — only the corners are rounded.
-- **Floating composer tray** — the composer now sits on an opaque, rounded panel
-  pinned to the bottom of the conversation, and the transcript scrolls *behind*
-  it instead of stopping above it (bottom padding lets the last message scroll
-  clear). The same tray is used on the welcome screen.
+- **One main surface card** — the whole chat area is now a single rounded, flat
+  card covering the entire background region (matching the top bar and tools
+  panel). The transcript scrolls on it, and the composer sits on an opaque tray
+  at the bottom so messages slide *behind* it instead of stopping above it
+  (bottom padding lets the last message scroll clear). The same card + tray is
+  used on the welcome screen.
 - **Full-height tools panel** — the tools panel card runs the full height of the
   window instead of stopping after its content.
 - **Text is not selectable on controls** — labels inside clickable buttons and

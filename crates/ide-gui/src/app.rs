@@ -3719,17 +3719,36 @@ impl RushApp {
     /// home dashboard, or the welcome/composer when there is no history yet.
     fn main_panel(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG))
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: 8,
+                        top: 8,
+                        bottom: 8,
+                    }),
+            )
             .show(ctx, |ui| {
-                if self.show_home {
-                    self.home_dashboard(ui);
-                    return;
-                }
-                if self.chat.is_empty() && !self.busy {
-                    self.home_panel(ui);
-                } else {
-                    self.chat_main(ui);
-                }
+                // The whole main surface is one rounded, flat card that fills
+                // the background area — the transcript and composer live on it.
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height(ui.available_height());
+                        if self.show_home {
+                            self.home_dashboard(ui);
+                            return;
+                        }
+                        if self.chat.is_empty() && !self.busy {
+                            self.home_panel(ui);
+                        } else {
+                            self.chat_main(ui);
+                        }
+                    });
             });
     }
 

@@ -84,9 +84,13 @@ redirects the config dir (the harness uses a temp one).
   extras panel (`PANEL`), composer (`PANEL_ALT`). All hairline separators are
   gone (`.show_separator_line(false)` on the panels; no divider by home; no
   composer outline).
-- **Floating composer tray.** An opaque rounded `PANEL` tray is pinned to the
-  bottom of the conversation; the transcript scrolls **behind** it, with bottom
-  padding so the last message clears it. Same tray on the welcome screen.
+- **One main surface card.** The entire chat area is a single rounded, flat
+  `PANEL` card covering the whole background region (inset 8px, radius 12),
+  matching the top bar and tools panel. A `PANEL`-filled composer tray is pinned
+  to its bottom (the same colour, so it reads as the card continuing) and the
+  transcript scrolls **behind** it, with bottom padding so the last message
+  clears it. The composer itself is `PANEL_ALT` on top. Same card + tray on the
+  welcome screen. The agent header ("Agent" / idle pill) lives inside the card.
 - **Extras panel card fills the full window height.**
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
@@ -97,12 +101,9 @@ redirects the config dir (the harness uses a temp one).
 
 ## 6. Open questions (awaiting the user)
 
-- **Composer tray width.** Implemented as the **conversation column width** (same
-  as the messages/composer). The user's "yes the width of it" could also mean the
-  *side panel* should be wider, or the tray should span the whole chat area
-  edge-to-edge. Ask before changing.
-- Should the main chat surface itself become a distinct rounded card, or stay
-  flat on the background?
+- Nothing outstanding right now — the tray-width question was resolved: the
+  panel spans the **entire main background area** (a single surface card), not
+  just the composer column.
 
 ## 7. Ideas / what's next
 
