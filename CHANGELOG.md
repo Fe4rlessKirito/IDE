@@ -9,6 +9,11 @@
   `active_form`). The plan renders as a checklist card above the conversation,
   with a done/total count; completed steps are struck through, the running step
   is accented. Per chat, and rebuilt from history when a session is resumed.
+- **Sub-agents** — the `task` tool lets the agent delegate a self-contained
+  subtask to a focused sub-agent with its own context and bounded steps. The
+  sub-agent shares the workspace root, approval gate and change ledger, but gets
+  no `task` tool of its own, so it cannot recurse. Its final report is returned
+  as the tool result.
 
 ### Fixed
 

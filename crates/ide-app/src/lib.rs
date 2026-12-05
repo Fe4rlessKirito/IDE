@@ -302,13 +302,26 @@ impl Core {
         let client = self.registry.get(provider_id)?;
         let runtime = self.providers.get(provider_id)?;
         let rotating = Arc::new(RotatingProvider::new(client, runtime.pool.clone()));
-        let registry = self.tools.clone();
+        let base = self.tools.clone();
+        let model: String = model.into();
+
+        // The top-level agent also gets the `task` tool so it can delegate a
+        // self-contained subtask; sub-agents share `base` and therefore cannot
+        // recurse.
+        let mut registry = (*base).clone();
+        registry.register(Arc::new(ide_agent::TaskTool::new(
+            rotating.clone(),
+            base.clone(),
+            model.clone(),
+        )));
+        let registry = Arc::new(registry);
 
         let mut system = String::from(
             "You are a coding agent inside Rush IDE. Use the provided tools to inspect and edit \
              the workspace. Prefer small, verifiable changes and explain what you did. For \
              multi-step work, first record a plan with the `todo_write` tool (one step \
-             in_progress at a time) and update it as you complete each step.",
+             in_progress at a time) and update it as you complete each step. You can hand a \
+             self-contained chunk of work to a sub-agent with the `task` tool.",
         );
         if !self.skills.is_empty() {
             system.push_str("\n\nAvailable skills:\n");

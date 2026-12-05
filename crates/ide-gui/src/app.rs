@@ -5456,6 +5456,22 @@ fn describe_tool(name: &str, input: &serde_json::Value) -> (String, String) {
         ),
         "replace_in_file" => ("Edited".into(), path.into()),
         "todo_write" => ("Planned".into(), String::new()),
+        "task" => {
+            let desc = input
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let target = if desc.is_empty() {
+                input
+                    .get("prompt")
+                    .and_then(|v| v.as_str())
+                    .map(|p| truncate_chars(p, 48))
+                    .unwrap_or_default()
+            } else {
+                desc.to_string()
+            };
+            ("Delegated".into(), target)
+        }
         _ => match name.split_once("__") {
             Some((server, tool)) => (server.to_string(), tool.to_string()),
             None => (name.to_string(), path.to_string()),

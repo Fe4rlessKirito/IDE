@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ide_agent::{Agent, ToolRegistry};
+use ide_agent::{Agent, TaskTool, Tool, ToolContext, ToolRegistry};
 use ide_core::config::RotationStrategy;
 use ide_core::ids::AccountId;
 use ide_core::message::{ContentBlock, Message, Role};
@@ -117,6 +117,80 @@ async fn agent_executes_tool_then_answers() {
     let last = messages.last().expect("non-empty history");
     assert_eq!(last.role, Role::Assistant);
     assert_eq!(last.text_content(), "wrote the file");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A provider that answers every turn with one line of text.
+struct Says {
+    text: String,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl Provider for Says {
+    fn id(&self) -> &str {
+        "mock"
+    }
+
+    async fn stream_chat(
+        &self,
+        _credentials: &Credentials,
+        _request: ChatRequest,
+    ) -> Result<ChatStream, ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let text = self.text.clone();
+        Ok(Box::pin(futures::stream::iter(vec![
+            Ok(ChatEvent::TextDelta(text)),
+            Ok(ChatEvent::Done {
+                stop_reason: Some("stop".into()),
+            }),
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn task_tool_runs_a_focused_subagent() {
+    let root = std::env::temp_dir().join(format!("rush-task-tool-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let account = Account {
+        id: AccountId::new(),
+        label: "test".into(),
+        api_key: Some("k".into()),
+        base_url: None,
+        model: None,
+        priority: 0,
+        weight: 1,
+    };
+    let pool = AccountPool::new(vec![account], RotationStrategy::Sticky);
+    let rotating = Arc::new(RotatingProvider::new(
+        Arc::new(Says {
+            text: "all done".into(),
+            calls: AtomicUsize::new(0),
+        }),
+        Arc::new(Mutex::new(pool)),
+    ));
+
+    let base = Arc::new(ToolRegistry::with_builtins());
+    let tool = TaskTool::new(rotating, base, "mock");
+    let ctx = ToolContext {
+        root: root.clone(),
+        approvals: None,
+        ledger: None,
+    };
+
+    let report = tool
+        .run(
+            &ctx,
+            serde_json::json!({ "prompt": "investigate", "description": "Probe" }),
+        )
+        .await
+        .expect("sub-agent runs");
+
+    assert!(report.contains("Probe"), "report keeps the label: {report}");
+    assert!(report.contains("all done"), "report carries the summary: {report}");
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -14,6 +14,6 @@ pub use changes::{ChangeLedger, FileChange};
 pub use mcp::{connect_servers, McpToolAdapter};
 pub use plan::{parse_todos, summarize as summarize_plan, TaskStatus, TodoItem};
 pub use tools::{
-    approval_channel, ApprovalGate, ApprovalPrompt, ApprovalRequest, Permission, Tool, ToolContext,
-    ToolError, ToolOutput, ToolRegistry,
+    approval_channel, ApprovalGate, ApprovalPrompt, ApprovalRequest, Permission, TaskTool, Tool,
+    ToolContext, ToolError, ToolOutput, ToolRegistry,
 };

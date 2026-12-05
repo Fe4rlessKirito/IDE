@@ -134,6 +134,10 @@ redirects the config dir (the harness uses a temp one).
   **Plan** card at the top of the transcript (done/total, struck-through
   completed steps, accented running step) and never lists `todo_write` as a tool
   row. The plan is per chat and rebuilt from history on resume.
+- **Sub-agents**: the `task` tool runs a nested `Agent` (fresh history, ≤12
+  steps, same root/approval gate/ledger). `Core::agent` clones the base tool
+  registry, registers `TaskTool` for the top level only, and hands the *base*
+  registry to sub-agents so they cannot recurse. `ide-agent::TaskTool`.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".
