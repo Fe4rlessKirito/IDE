@@ -21,6 +21,11 @@
 
 ### Fixed
 
+- **Chat tabs** — the top strip now tracks **open chats** (`open_chats`), so
+  every tab switches on click and carries an **✕** to close it. Switching is
+  fixed for chats that share a title (tab ids are per session, not per title).
+  Closing a tab keeps the chat on Home; closing the active tab moves to a
+  neighbour; closing the last one returns Home.
 - **Newer OpenAI models** — the OpenAI-compatible client now adapts to the
   GPT‑6 / o-series parameter rules: on the documented 400s it retries with
   `max_completion_tokens` instead of `max_tokens`, and adds

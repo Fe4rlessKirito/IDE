@@ -330,6 +330,9 @@ pub struct RushApp {
     project_path: String,
     active_project: Option<ProjectId>,
     session_id: Option<SessionId>,
+    /// Chats shown as tabs in the top bar, in tab order. Closing a tab removes
+    /// it here (the session itself stays on disk and is still on Home).
+    open_chats: Vec<SessionId>,
 
     files: Vec<OpenFile>,
     active_file: Option<usize>,
@@ -531,6 +534,7 @@ impl RushApp {
             project_path,
             active_project: last_project.as_ref().map(|(id, _)| *id),
             session_id: None,
+            open_chats: Vec::new(),
             files: Vec::new(),
             active_file: None,
             cursor: (1, 1),
@@ -668,6 +672,28 @@ impl RushApp {
 
         if std::env::var_os("RUSH_DEMO").is_some() {
             app.chat = demo_transcript();
+            // Give the top strip a couple of open chats to show.
+            let project = app
+                .active_project
+                .or_else(|| app.core.config().projects.first().map(|p| p.id))
+                .unwrap_or_else(|| {
+                    app.core
+                        .config_mut()
+                        .remember_project(std::env::current_dir().unwrap_or_default())
+                });
+            {
+                app.active_project = Some(project);
+                app.core.load_sessions(project);
+                if app.core.sessions(project).is_empty() {
+                    let a = app
+                        .core
+                        .create_session(project, "Rust IDE inspired by opencode");
+                    let b = app.core.create_session(project, "Settings redesign");
+                    app.open_chats.push(a.id);
+                    app.open_chats.push(b.id);
+                    app.session_id = Some(a.id);
+                }
+            }
         }
         if std::env::var_os("RUSH_DEMO_REVIEW").is_some() {
             app.seed_demo_review();
@@ -709,8 +735,10 @@ impl RushApp {
             if let Some(id) = app.active_project {
                 app.core.load_sessions(id);
                 if app.core.sessions(id).is_empty() {
-                    app.core.create_session(id, "Rust IDE inspired by opencode");
-                    app.core.create_session(id, "Settings redesign");
+                    let a = app.core.create_session(id, "Rust IDE inspired by opencode");
+                    let b = app.core.create_session(id, "Settings redesign");
+                    app.open_chats.push(a.id);
+                    app.open_chats.push(b.id);
                 }
             }
         }
@@ -963,12 +991,14 @@ impl RushApp {
         match newest {
             Some(session) => {
                 self.switch_to_session(session.id);
+                self.ensure_open_chat(session.id);
                 self.chat = session.messages;
                 self.status = format!("resumed “{}”", session.title);
             }
             None => {
                 let session = self.core.create_session(project_id, "New session");
                 self.switch_to_session(session.id);
+                self.ensure_open_chat(session.id);
                 self.chat.clear();
             }
         }
@@ -2383,23 +2413,32 @@ impl RushApp {
             });
     }
 
-    /// The top strip: one tab per recent chat, plus a "+" for a new chat.
+    /// The top strip: one tab per open chat (switch on click, ✕ to close),
+    /// plus a "+" for a new chat.
     fn chat_tabs(&mut self, ui: &mut egui::Ui) {
         let Some(project) = self.active_project else {
             return;
         };
-        let sessions: Vec<ide_core::Session> = self
-            .core
-            .sessions(project)
+        // The tab strip shows the open chats of the active project, in order.
+        let sessions: Vec<ide_core::Session> = self.core.sessions(project).to_vec();
+        let open: Vec<ide_core::Session> = self
+            .open_chats
             .iter()
-            .rev()
-            .take(8)
-            .cloned()
+            .filter_map(|id| sessions.iter().find(|session| session.id == *id).cloned())
             .collect();
+
         let mut activate: Option<SessionId> = None;
-        for session in sessions.iter().rev() {
+        let mut close: Option<SessionId> = None;
+        for session in &open {
+            // Stop before the tabs eat the window controls' drag area.
+            if ui.available_width() < 150.0 {
+                break;
+            }
             let selected = self.session_id == Some(session.id);
-            if chat_tab(ui, &session.title, selected).clicked() {
+            let (tab, shut) = chat_tab(ui, session.id, &session.title, selected);
+            if shut.clicked() {
+                close = Some(session.id);
+            } else if tab.clicked() {
                 activate = Some(session.id);
             }
         }
@@ -2409,8 +2448,10 @@ impl RushApp {
         {
             self.new_session_from_home();
         }
-        if let Some(id) = activate {
-            if let Some(session) = sessions.into_iter().find(|session| session.id == id) {
+        if let Some(id) = close {
+            self.close_chat(id);
+        } else if let Some(id) = activate {
+            if let Some(session) = open.into_iter().find(|session| session.id == id) {
                 self.resume_session(session);
             }
         }
@@ -3944,6 +3985,55 @@ impl RushApp {
         }
     }
 
+    /// Make sure `id` has a tab in the top bar.
+    fn ensure_open_chat(&mut self, id: SessionId) {
+        if !self.open_chats.contains(&id) {
+            self.open_chats.push(id);
+        }
+        // Keep the strip bounded; sessions themselves are never removed.
+        while self.open_chats.len() > 8 {
+            let victim = self
+                .open_chats
+                .iter()
+                .position(|open| Some(*open) != self.session_id)
+                .unwrap_or(0);
+            self.open_chats.remove(victim);
+        }
+    }
+
+    /// Close a chat tab. The session is kept on disk (still on Home); the
+    /// active tab moves to a neighbour, and closing the last one returns Home.
+    fn close_chat(&mut self, id: SessionId) {
+        let Some(index) = self.open_chats.iter().position(|open| *open == id) else {
+            return;
+        };
+        self.open_chats.remove(index);
+        if self.session_id == Some(id) {
+            let next = self
+                .open_chats
+                .get(index.saturating_sub(1))
+                .or_else(|| self.open_chats.get(index))
+                .copied();
+            if let Some(next) = next {
+                if let Some(project) = self.active_project {
+                    if let Some(session) = self
+                        .core
+                        .sessions(project)
+                        .iter()
+                        .find(|session| session.id == next)
+                        .cloned()
+                    {
+                        self.resume_session(session);
+                        return;
+                    }
+                }
+            }
+            self.session_id = None;
+            self.chat.clear();
+            self.show_home = true;
+        }
+    }
+
     /// Save the current chat's tools-side state and load `id`'s. The terminal
     /// shell (if any) is parked and swapped alongside, so each chat keeps its
     /// own editor, searches and shell.
@@ -3967,6 +4057,7 @@ impl RushApp {
 
     fn resume_session(&mut self, session: ide_core::Session) {
         self.switch_to_session(session.id);
+        self.ensure_open_chat(session.id);
         self.plan = plan_from_history(&session.messages);
         self.chat = session.messages;
         self.status = format!("resumed “{}”", session.title);
@@ -3989,6 +4080,7 @@ impl RushApp {
         self.active_project = Some(project);
         let session = self.core.create_session(project, "New session");
         self.switch_to_session(session.id);
+        self.ensure_open_chat(session.id);
         self.chat.clear();
         self.show_home = false;
         self.status = "new session".into();
@@ -6593,8 +6685,14 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
     response
 }
 
-/// A conversation tab in the top strip (one per recent chat).
-fn chat_tab(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
+/// A conversation tab in the top strip: icon + title + an ✕ to close. Returns
+/// the response for the tab body (to switch) and for the ✕ (to close).
+fn chat_tab(
+    ui: &mut egui::Ui,
+    id: SessionId,
+    title: &str,
+    selected: bool,
+) -> (egui::Response, egui::Response) {
     let fill = if selected {
         theme::ELEVATED
     } else {
@@ -6605,11 +6703,16 @@ fn chat_tab(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
     } else {
         egui::Stroke::NONE
     };
-    let inner = egui::Frame::NONE
+    let frame = egui::Frame::NONE
         .fill(fill)
         .stroke(stroke)
         .corner_radius(egui::CornerRadius::same(9))
-        .inner_margin(egui::Margin::symmetric(12, 7))
+        .inner_margin(egui::Margin {
+            left: 12,
+            right: 6,
+            top: 7,
+            bottom: 7,
+        })
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 icons::icon(
@@ -6627,10 +6730,21 @@ fn chat_tab(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
                         .size(13.0)
                         .color(if selected { theme::TEXT } else { theme::MUTED }),
                 );
-            });
+                icons::icon_button(ui, icons::Icon::Close, 16.0, theme::MUTED)
+                    .on_hover_text("Close chat")
+            })
+            .inner
         });
-    let id = ui.id().with(("chat-tab", title));
-    ui.interact(inner.response.rect, id, egui::Sense::click())
+    let shut = frame.inner;
+    // The whole tab (minus the ✕) switches to it.
+    let mut select_rect = frame.response.rect;
+    select_rect.max.x = (shut.rect.left() - 2.0).max(select_rect.min.x);
+    let open = ui.interact(
+        select_rect,
+        ui.id().with(("chat-tab", id)),
+        egui::Sense::click(),
+    );
+    (open, shut)
 }
 
 const IGNORED_DIRS: &[&str] = &[

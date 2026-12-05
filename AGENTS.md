@@ -81,7 +81,14 @@ redirects the config dir (the harness uses a temp one).
 ## 5. Current UI decisions (living)
 
 - **Chat-first layout.** The agent conversation is the centre column (max 880px).
-  The top strip is **one tab per recent chat** plus a bare `+` for a new chat.
+  The top strip is **one tab per *open* chat** plus a bare `+` for a new chat.
+  `open_chats: Vec<SessionId>` drives it: a session gets a tab when it is opened
+  (new chat, resume, or clicking it on Home). Each tab switches on click and has
+  an **✕ to close**; closing only removes the tab (the chat stays on Home),
+  closing the active tab moves to a neighbour, and closing the last one returns
+  Home. Tab ids are per `SessionId`, so duplicate titles ("New session") no
+  longer break switching. `ensure_open_chat` caps the strip at 8 tabs. The strip
+  is in-memory (not persisted): a fresh launch opens just the resumed session.
 - **Extras panel** = right-hand side panel with **browser-style tabs**
   (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
   `+` **opens a blank tab**; that blank tab's canvas *is* the options page —
