@@ -195,4 +195,5 @@ are not a meaningful share of input.
    multi-cursor and click-to-scroll are still to do.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach.
-5. Installer (MSI/NSIS) + code signing; side-by-side diff view.
+5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
+   diff landed in the Review view; installer/signing still open.)**

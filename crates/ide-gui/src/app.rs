@@ -14,7 +14,7 @@ use ide_core::config::{
     AccountConfig, Config, LspServerConfig, McpServerConfig, McpTransportKind, ProviderConfig,
     ProviderKind, RotationStrategy, UiPrefs,
 };
-use ide_core::diff::{apply, diff_hunks, render_hunk, DiffLine, Hunk};
+use ide_core::diff::{apply, diff_hunks, render_hunk, render_hunk_side_by_side, DiffLine, Hunk};
 use ide_core::ids::{ProjectId, SessionId};
 use ide_core::message::{ContentBlock, Message, Role};
 
@@ -372,6 +372,10 @@ pub struct RushApp {
     completion_items: Vec<ide_lsp::CompletionItem>,
     /// Screen rect of the editor body, for positioning the completion popup.
     editor_rect: Option<egui::Rect>,
+    /// A minimap click asked to scroll to this fraction of the file.
+    pending_scroll_frac: Option<f32>,
+    /// Last measured editor content height (for minimap scrolling).
+    editor_content_height: f32,
     /// Exact caret (char index) to restore after inserting a completion.
     pending_caret: Option<usize>,
     signature_help: Vec<String>,
@@ -461,6 +465,8 @@ pub struct RushApp {
     /// Reviewable changes from the last turn (empty once reviewed/kept).
     review: Vec<ReviewFile>,
     show_review: bool,
+    /// Render review hunks side by side instead of unified.
+    review_side_by_side: bool,
 
     terminal: Option<Terminal>,
     /// Whether the right-hand "extras" panel (tools) is expanded.
@@ -600,6 +606,8 @@ impl RushApp {
             hover_text: None,
             completion_items: Vec::new(),
             editor_rect: None,
+            pending_scroll_frac: None,
+            editor_content_height: 0.0,
             pending_caret: None,
             signature_help: Vec::new(),
             signature_request: None,
@@ -667,6 +675,7 @@ impl RushApp {
             change_ledger: ChangeLedger::new(),
             review: Vec::new(),
             show_review: false,
+            review_side_by_side: false,
 
             terminal: None,
             show_extras: true,
@@ -776,6 +785,7 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_REVIEW").is_some() {
             app.seed_demo_review();
+            app.review_side_by_side = true;
         }
         if std::env::var_os("RUSH_DEMO_SEARCH").is_some() {
             app.open_tool_tab(SidebarTab::Search);
@@ -2211,6 +2221,14 @@ impl RushApp {
                 if ui.button("Keep all").clicked() {
                     keep_all = true;
                 }
+                let label = if self.review_side_by_side {
+                    "Unified"
+                } else {
+                    "Side by side"
+                };
+                if ui.button(label).clicked() {
+                    self.review_side_by_side = !self.review_side_by_side;
+                }
             });
         });
         ui.separator();
@@ -2268,41 +2286,99 @@ impl RushApp {
                                     .color(theme::MUTED),
                                 );
                             });
-                            egui::Frame::NONE
-                                .fill(theme::PANEL)
-                                .corner_radius(egui::CornerRadius::same(6))
-                                .inner_margin(egui::Margin::symmetric(8, 4))
-                                .show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    for line in render_hunk(file.base(), hunk, 3) {
-                                        let (prefix, color, text) = match line {
-                                            DiffLine::Add(text) => (
-                                                '+',
-                                                if accepted {
-                                                    theme::SYN_STRING
-                                                } else {
-                                                    theme::MUTED
-                                                },
-                                                text,
-                                            ),
-                                            DiffLine::Remove(text) => {
-                                                let color = if accepted {
-                                                    theme::DANGER
-                                                } else {
-                                                    theme::TEXT
+                            if self.review_side_by_side {
+                                let rows = render_hunk_side_by_side(file.base(), hunk, 3);
+                                egui::Frame::NONE
+                                    .fill(theme::PANEL)
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        ui.columns(2, |cols| {
+                                            for (left, right) in &rows {
+                                                let context = left == right;
+                                                let (left_text, left_color) = match left {
+                                                    Some(text) if context => {
+                                                        (format!("  {text}"), theme::MUTED)
+                                                    }
+                                                    Some(text) => (
+                                                        format!("- {text}"),
+                                                        if accepted {
+                                                            theme::DANGER
+                                                        } else {
+                                                            theme::MUTED
+                                                        },
+                                                    ),
+                                                    None => (String::new(), theme::MUTED),
                                                 };
-                                                ('-', color, text)
+                                                let (right_text, right_color) = match right {
+                                                    Some(text) if context => {
+                                                        (format!("  {text}"), theme::MUTED)
+                                                    }
+                                                    Some(text) => (
+                                                        format!("+ {text}"),
+                                                        if accepted {
+                                                            theme::SYN_STRING
+                                                        } else {
+                                                            theme::MUTED
+                                                        },
+                                                    ),
+                                                    None => (String::new(), theme::MUTED),
+                                                };
+                                                cols[0].label(
+                                                    egui::RichText::new(left_text)
+                                                        .monospace()
+                                                        .size(11.5)
+                                                        .color(left_color),
+                                                );
+                                                cols[1].label(
+                                                    egui::RichText::new(right_text)
+                                                        .monospace()
+                                                        .size(11.5)
+                                                        .color(right_color),
+                                                );
                                             }
-                                            DiffLine::Context(text) => (' ', theme::MUTED, text),
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(format!("{prefix} {text}"))
-                                                .monospace()
-                                                .size(11.5)
-                                                .color(color),
-                                        );
-                                    }
-                                });
+                                        });
+                                    });
+                            } else {
+                                egui::Frame::NONE
+                                    .fill(theme::PANEL)
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(8, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        for line in render_hunk(file.base(), hunk, 3) {
+                                            let (prefix, color, text) = match line {
+                                                DiffLine::Add(text) => (
+                                                    '+',
+                                                    if accepted {
+                                                        theme::SYN_STRING
+                                                    } else {
+                                                        theme::MUTED
+                                                    },
+                                                    text,
+                                                ),
+                                                DiffLine::Remove(text) => {
+                                                    let color = if accepted {
+                                                        theme::DANGER
+                                                    } else {
+                                                        theme::TEXT
+                                                    };
+                                                    ('-', color, text)
+                                                }
+                                                DiffLine::Context(text) => {
+                                                    (' ', theme::MUTED, text)
+                                                }
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(format!("{prefix} {text}"))
+                                                    .monospace()
+                                                    .size(11.5)
+                                                    .color(color),
+                                            );
+                                        }
+                                    });
+                            }
                             ui.add_space(6.0);
                         }
                     });
@@ -3468,6 +3544,9 @@ impl RushApp {
             }
         }
 
+        let pending_scroll = self.pending_scroll_frac.take();
+        let editor_content_height = self.editor_content_height;
+        let mut minimap_click: Option<f32> = None;
         let mut scroll_offset = 0.0;
         let mut viewport_height = 0.0;
         let mut content_height = 0.0;
@@ -3501,6 +3580,10 @@ impl RushApp {
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+                        if let Some(frac) = pending_scroll {
+                            area =
+                                area.vertical_scroll_offset(frac * editor_content_height.max(0.0));
+                        }
                         if let Some(line) = goto_line {
                             let row_height =
                                 ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
@@ -3545,7 +3628,7 @@ impl RushApp {
                     },
                 );
                 ui.add_space(4.0);
-                draw_minimap(
+                minimap_click = draw_minimap(
                     ui,
                     text.as_str(),
                     egui::vec2(minimap_width, available.y),
@@ -3556,6 +3639,11 @@ impl RushApp {
                     &warn_lines,
                 );
             });
+        }
+        self.editor_content_height = content_height;
+        if let Some(frac) = minimap_click {
+            self.pending_scroll_frac = Some(frac);
+            ui.ctx().request_repaint();
         }
         self.cursor = cursor;
         if changed {
@@ -7247,13 +7335,13 @@ fn draw_minimap(
     content_height: f32,
     error_lines: &HashSet<usize>,
     warn_lines: &HashSet<usize>,
-) {
-    let (rect, _response) = ui.allocate_exact_size(size, egui::Sense::hover());
+) -> Option<f32> {
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let painter = ui.painter();
     painter.rect_filled(rect, egui::CornerRadius::same(4), theme::BG);
     let inner = rect.shrink(4.0);
     if inner.height() <= 0.0 {
-        return;
+        return None;
     }
 
     let lines: Vec<&str> = text.split('\n').collect();
@@ -7306,6 +7394,20 @@ fn draw_minimap(
             egui::StrokeKind::Inside,
         );
     }
+
+    if response.clicked() || response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let viewport_frac = if content_height > 0.0 {
+                (viewport_height / content_height).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut frac = ((pointer.y - inner.top()) / inner.height()).clamp(0.0, 1.0);
+            frac = (frac - viewport_frac * 0.5).clamp(0.0, 1.0);
+            return Some(frac);
+        }
+    }
+    None
 }
 
 /// `(errors, warnings)` for the editor's Problems summary.

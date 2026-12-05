@@ -151,6 +151,10 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **Review diff** has a **Side by side / Unified** toggle
+  (`review_side_by_side`). Side-by-side uses
+  `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
+  equal rows = context) rendered in two `ui.columns`.
 - **Editor minimap**: `draw_minimap` renders a scaled overview in a ~70px strip
   beside the `TextEdit` (inside a `horizontal_top` with the scroll area). One
   bar per line (width ∝ line length), a viewport box from

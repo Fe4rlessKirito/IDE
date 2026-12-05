@@ -254,6 +254,40 @@ pub fn render_hunk(before: &str, hunk: &Hunk, context: usize) -> Vec<DiffLine> {
     out
 }
 
+/// Rows for a side-by-side render of a hunk with `context` lines each side.
+///
+/// Each row is `(left, right)`: equal `Some` values are context (shown on both
+/// sides), a `None` is a filler on that side. Removed lines land on the left,
+/// added lines on the right, paired index-wise.
+pub fn render_hunk_side_by_side(
+    before: &str,
+    hunk: &Hunk,
+    context: usize,
+) -> Vec<(Option<String>, Option<String>)> {
+    let base = lines(before);
+    let start = hunk.old_start.saturating_sub(context);
+    let end = (hunk.old_start + hunk.old_len + context).min(base.len());
+
+    let mut rows = Vec::new();
+    for line in &base[start..hunk.old_start] {
+        rows.push((Some(line.to_string()), Some(line.to_string())));
+    }
+
+    let removed = &base[hunk.old_start..(hunk.old_start + hunk.old_len).min(base.len())];
+    let n = removed.len().max(hunk.new_lines.len());
+    for i in 0..n {
+        rows.push((
+            removed.get(i).map(|line| line.to_string()),
+            hunk.new_lines.get(i).cloned(),
+        ));
+    }
+
+    for line in &base[(hunk.old_start + hunk.old_len).min(base.len())..end] {
+        rows.push((Some(line.to_string()), Some(line.to_string())));
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,6 +357,22 @@ mod tests {
         let after = "x\ny\nz";
         let hunks = diff_hunks(before, after);
         assert_eq!(apply(before, &hunks, &vec![true; hunks.len()]), after);
+    }
+
+    #[test]
+    fn side_by_side_pairs_removed_and_added() {
+        let before = "a\nb\nc\nd\n";
+        let hunks = diff_hunks(before, "a\nb\nX\nY\nd\n");
+        let rows = render_hunk_side_by_side(before, &hunks[0], 1);
+        assert_eq!(
+            rows,
+            vec![
+                (Some("b".to_string()), Some("b".to_string())),
+                (Some("c".to_string()), Some("X".to_string())),
+                (None, Some("Y".to_string())),
+                (Some("d".to_string()), Some("d".to_string())),
+            ]
+        );
     }
 
     #[test]

@@ -35,6 +35,9 @@
   list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
   **Settings → Languages** lets you enable/edit/add/remove language servers and
   reload them.
+- **Side-by-side diff** — the Review view can toggle between unified and
+  two-column diff (`render_hunk_side_by_side`), with removed lines on the left
+  and added on the right; context appears on both sides.
 - **Editor minimap** — a scaled overview of the file in a strip beside the code:
   one bar per line, a viewport box showing what is scrolled into view, and
   error/warning lines tinted red/amber from the LSP diagnostics.
