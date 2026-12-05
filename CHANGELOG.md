@@ -14,6 +14,11 @@
   and the old right-docked conversation; a chat no longer starts on a Files tab.
 - **Even spacing** — the global item spacing is now uniform horizontally and
   vertically, and the tool tab strip uses one consistent gap between controls.
+- **Rounded, flat panels** — the top bar and the tools panel are now rounded
+  cards sitting on the app background, and the composer drops its outline. All of
+  the hairline separators around them are gone: the lines under the top bar, over
+  the docked composer, along the tools panel, and the divider next to the home
+  button. Surfaces stay flat fills — only the corners are rounded.
 - **Text is not selectable on controls** — labels inside clickable buttons and
   tabs no longer start a text selection (globally). The agent conversation is the
   one exception, where transcript text stays selectable to copy.

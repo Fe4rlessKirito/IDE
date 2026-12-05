@@ -1977,88 +1977,115 @@ impl RushApp {
     // ---------------------------------------------------------------------
 
     fn top_bar(&mut self, ctx: &egui::Context) {
-        let frame = egui::Frame::NONE.fill(theme::PANEL);
+        let outer = egui::Frame::NONE
+            .fill(theme::BG)
+            .inner_margin(egui::Margin {
+                left: 8,
+                right: 8,
+                top: 8,
+                bottom: 0,
+            });
         egui::TopBottomPanel::top("top")
-            .exact_height(46.0)
-            .frame(frame)
+            .exact_height(54.0)
+            .show_separator_line(false)
+            .frame(outer)
             .show(ctx, |ui| {
                 let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                ui.horizontal_centered(|ui| {
-                    // Right-to-left: window controls hug the right edge.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if window_button(ui, icons::Icon::Close, true).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                        let icon = if maximized {
-                            icons::Icon::Restore
-                        } else {
-                            icons::Icon::Maximize
-                        };
-                        if window_button(ui, icon, false).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                        }
-                        if window_button(ui, icons::Icon::Minimize, false).clicked() {
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::symmetric(6, 0))
+                    .show(ui, |ui| {
+                        ui.set_min_height(ui.available_height());
+                        ui.horizontal_centered(|ui| {
+                            // Right-to-left: window controls hug the right edge.
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if window_button(ui, icons::Icon::Close, true).clicked() {
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                    }
+                                    let icon = if maximized {
+                                        icons::Icon::Restore
+                                    } else {
+                                        icons::Icon::Maximize
+                                    };
+                                    if window_button(ui, icon, false).clicked() {
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                            !maximized,
+                                        ));
+                                    }
+                                    if window_button(ui, icons::Icon::Minimize, false).clicked() {
+                                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(
+                                            true,
+                                        ));
+                                    }
 
-                        // Toggle the right-hand tools panel (chats only — Home
-                        // has no side panel).
-                        if !self.show_home
-                            && icons::icon_button(
-                                ui,
-                                icons::Icon::Panel,
-                                34.0,
-                                if self.show_extras {
-                                    theme::ACCENT
-                                } else {
-                                    theme::MUTED
+                                    // Toggle the right-hand tools panel (chats only — Home
+                                    // has no side panel).
+                                    if !self.show_home
+                                        && icons::icon_button(
+                                            ui,
+                                            icons::Icon::Panel,
+                                            34.0,
+                                            if self.show_extras {
+                                                theme::ACCENT
+                                            } else {
+                                                theme::MUTED
+                                            },
+                                        )
+                                        .on_hover_text("Tools panel")
+                                        .clicked()
+                                    {
+                                        self.show_extras = !self.show_extras;
+                                    }
+
+                                    // The rest of the bar is home + chat tabs + a drag handle.
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.add_space(4.0);
+                                            if icons::icon_button(
+                                                ui,
+                                                icons::Icon::Home,
+                                                38.0,
+                                                if self.show_home {
+                                                    theme::TEXT
+                                                } else {
+                                                    theme::MUTED
+                                                },
+                                            )
+                                            .on_hover_text("Home")
+                                            .clicked()
+                                            {
+                                                self.show_home = !self.show_home;
+                                                self.model_menu_open = false;
+                                            }
+
+                                            ui.add_space(6.0);
+
+                                            self.chat_tabs(ui);
+
+                                            let (_, drag) = ui.allocate_exact_size(
+                                                egui::vec2(ui.available_width().max(0.0), 46.0),
+                                                egui::Sense::click_and_drag(),
+                                            );
+                                            if drag.drag_started() {
+                                                ctx.send_viewport_cmd(
+                                                    egui::ViewportCommand::StartDrag,
+                                                );
+                                            }
+                                            if drag.double_clicked() {
+                                                ctx.send_viewport_cmd(
+                                                    egui::ViewportCommand::Maximized(!maximized),
+                                                );
+                                            }
+                                        },
+                                    );
                                 },
-                            )
-                            .on_hover_text("Tools panel")
-                            .clicked()
-                        {
-                            self.show_extras = !self.show_extras;
-                        }
-
-                        // The rest of the bar is home + chat tabs + a drag handle.
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add_space(4.0);
-                            if icons::icon_button(
-                                ui,
-                                icons::Icon::Home,
-                                38.0,
-                                if self.show_home {
-                                    theme::TEXT
-                                } else {
-                                    theme::MUTED
-                                },
-                            )
-                            .on_hover_text("Home")
-                            .clicked()
-                            {
-                                self.show_home = !self.show_home;
-                                self.model_menu_open = false;
-                            }
-
-                            ui.add_space(2.0);
-                            ui.separator();
-                            ui.add_space(4.0);
-
-                            self.chat_tabs(ui);
-
-                            let (_, drag) = ui.allocate_exact_size(
-                                egui::vec2(ui.available_width().max(0.0), 46.0),
-                                egui::Sense::click_and_drag(),
                             );
-                            if drag.drag_started() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                            }
-                            if drag.double_clicked() {
-                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
-                            }
                         });
                     });
-                });
             });
     }
 
@@ -2100,65 +2127,81 @@ impl RushApp {
     fn extra_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("extras")
             .resizable(true)
+            .show_separator_line(false)
             .default_width(620.0)
             .width_range(320.0..=1200.0)
-            .frame(egui::Frame::NONE.fill(theme::BG))
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin {
+                        left: 0,
+                        right: 8,
+                        top: 8,
+                        bottom: 8,
+                    }),
+            )
             .show(ctx, |ui| {
-                ui.add_space(5.0);
-                ui.horizontal_wrapped(|ui| {
-                    // One uniform gap between every control in the strip.
-                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    let mut activate: Option<usize> = None;
-                    let mut close: Option<usize> = None;
-                    for (index, tab) in self.extra_tabs.iter().enumerate() {
-                        let selected = self.active_extra == Some(index);
-                        let (open, shut) = tool_tab(ui, tab.kind.icon(), &tab.title, selected);
-                        if open.clicked() {
-                            activate = Some(index);
-                        }
-                        if shut.clicked() {
-                            close = Some(index);
-                        }
-                    }
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add_space(1.0);
+                        ui.horizontal_wrapped(|ui| {
+                            // One uniform gap between every control in the strip.
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                            let mut activate: Option<usize> = None;
+                            let mut close: Option<usize> = None;
+                            for (index, tab) in self.extra_tabs.iter().enumerate() {
+                                let selected = self.active_extra == Some(index);
+                                let (open, shut) =
+                                    tool_tab(ui, tab.kind.icon(), &tab.title, selected);
+                                if open.clicked() {
+                                    activate = Some(index);
+                                }
+                                if shut.clicked() {
+                                    close = Some(index);
+                                }
+                            }
 
-                    // A bare "+": it just opens a new blank tab.
-                    if icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
-                        .on_hover_text("New tab")
-                        .clicked()
-                    {
-                        self.extra_tabs.push(ToolTab::new(SidebarTab::New));
-                        self.active_extra = Some(self.extra_tabs.len() - 1);
-                    }
+                            // A bare "+": it just opens a new blank tab.
+                            if icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
+                                .on_hover_text("New tab")
+                                .clicked()
+                            {
+                                self.extra_tabs.push(ToolTab::new(SidebarTab::New));
+                                self.active_extra = Some(self.extra_tabs.len() - 1);
+                            }
 
-                    if let Some(index) = activate {
-                        self.active_extra = Some(index);
-                    }
-                    if let Some(index) = close {
-                        self.close_tool_tab(index);
-                    }
-                });
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-                match self.active_tool_tab() {
-                    Some(SidebarTab::New) => self.new_tab_page(ui),
-                    Some(SidebarTab::Review) => self.review_body(ui),
-                    Some(SidebarTab::Files) => self.files_pane(ui),
-                    Some(SidebarTab::Search) => self.search_pane(ui),
-                    Some(SidebarTab::Git) => self.git_pane(ui),
-                    Some(SidebarTab::Tools) => self.tools_pane(ui),
-                    Some(SidebarTab::Editor) => self.editor_content(ui),
-                    Some(SidebarTab::Terminal) => self.terminal_content(ui),
-                    Some(SidebarTab::Browser) => self.browser_content(ui),
-                    None => {
+                            if let Some(index) = activate {
+                                self.active_extra = Some(index);
+                            }
+                            if let Some(index) = close {
+                                self.close_tool_tab(index);
+                            }
+                        });
                         ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new("No tabs open — click + to add one.")
-                                .color(theme::MUTED)
-                                .size(12.0),
-                        );
-                    }
-                }
+                        match self.active_tool_tab() {
+                            Some(SidebarTab::New) => self.new_tab_page(ui),
+                            Some(SidebarTab::Review) => self.review_body(ui),
+                            Some(SidebarTab::Files) => self.files_pane(ui),
+                            Some(SidebarTab::Search) => self.search_pane(ui),
+                            Some(SidebarTab::Git) => self.git_pane(ui),
+                            Some(SidebarTab::Tools) => self.tools_pane(ui),
+                            Some(SidebarTab::Editor) => self.editor_content(ui),
+                            Some(SidebarTab::Terminal) => self.terminal_content(ui),
+                            Some(SidebarTab::Browser) => self.browser_content(ui),
+                            None => {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    egui::RichText::new("No tabs open — click + to add one.")
+                                        .color(theme::MUTED)
+                                        .size(12.0),
+                                );
+                            }
+                        }
+                    });
             });
     }
 
@@ -2611,6 +2654,7 @@ impl RushApp {
         // Dock the composer to the bottom so it can never be clipped by
         // the transcript, and let the transcript take the rest.
         egui::TopBottomPanel::bottom("agent-dock")
+            .show_separator_line(false)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin {
                 left: 0,
                 right: 0,
@@ -2710,7 +2754,6 @@ impl RushApp {
     fn composer(&mut self, ui: &mut egui::Ui, compact: bool) {
         egui::Frame::NONE
             .fill(theme::PANEL_ALT)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
             .corner_radius(egui::CornerRadius::same(14))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
@@ -3052,6 +3095,7 @@ impl RushApp {
     fn home_panel(&mut self, ui: &mut egui::Ui) {
         let width = (ui.available_width() - 32.0).clamp(320.0, 720.0);
         egui::TopBottomPanel::bottom("welcome-composer")
+            .show_separator_line(false)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin {
                 left: 0,
                 right: 0,
