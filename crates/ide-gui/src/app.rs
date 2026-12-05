@@ -72,6 +72,10 @@ struct ChatWorkspace {
     active_file: Option<usize>,
     cursor: (usize, usize),
     pending_goto_line: Option<usize>,
+    /// The centre shows the editor for this chat rather than the conversation.
+    center_editor: bool,
+    /// Folders expanded in the file explorer tree.
+    expanded_dirs: HashSet<PathBuf>,
     search_query: String,
     search_case: bool,
     search_results: Vec<SearchHit>,
@@ -91,6 +95,8 @@ impl ChatWorkspace {
             active_file: None,
             cursor: (1, 1),
             pending_goto_line: None,
+            center_editor: false,
+            expanded_dirs: HashSet::new(),
             search_query: String::new(),
             search_case: false,
             search_results: Vec::new(),
@@ -271,7 +277,6 @@ enum SidebarTab {
     Files,
     Search,
     Git,
-    Editor,
     Terminal,
     Browser,
     Tools,
@@ -289,7 +294,6 @@ impl SidebarTab {
             SidebarTab::Search => "Search",
             SidebarTab::Git => "Git",
             SidebarTab::Tools => "Tools",
-            SidebarTab::Editor => "Editor",
             SidebarTab::Terminal => "Terminal",
             SidebarTab::Browser => "Browser",
             SidebarTab::Diagnostics => "Problems",
@@ -305,7 +309,6 @@ impl SidebarTab {
             SidebarTab::Search => icons::Icon::Search,
             SidebarTab::Git => icons::Icon::Branch,
             SidebarTab::Tools => icons::Icon::Sliders,
-            SidebarTab::Editor => icons::Icon::Edit,
             SidebarTab::Terminal => icons::Icon::Terminal,
             SidebarTab::Browser => icons::Icon::Globe,
             SidebarTab::Diagnostics => icons::Icon::Alert,
@@ -350,6 +353,8 @@ pub struct RushApp {
     cursor: (usize, usize),
     /// Jump target after opening a search hit (1-based line).
     pending_goto_line: Option<usize>,
+    /// Folders expanded in the file explorer tree.
+    expanded_dirs: HashSet<PathBuf>,
 
     /// Language server manager for the active project.
     lsp: Option<LspManager>,
@@ -406,6 +411,8 @@ pub struct RushApp {
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
     show_home: bool,
+    /// The centre shows the editor for this chat rather than the conversation.
+    center_editor: bool,
     home_query: String,
     show_help: bool,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
@@ -596,6 +603,7 @@ impl RushApp {
             active_file: None,
             cursor: (1, 1),
             pending_goto_line: None,
+            expanded_dirs: HashSet::new(),
 
             lsp: None,
             lsp_root: None,
@@ -635,6 +643,7 @@ impl RushApp {
             composer_tray_height: 132.0,
 
             show_home: false,
+            center_editor: false,
             home_query: String::new(),
             show_help: false,
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
@@ -839,10 +848,11 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_TABS").is_some() {
             app.open_tool_tab(SidebarTab::Browser);
-            app.open_tool_tab(SidebarTab::Editor);
+            app.open_tool_tab(SidebarTab::Files);
             app.open_tool_tab(SidebarTab::Terminal);
-            // Leave the blank "New tab" in front so its options page is shown.
-            app.active_extra = Some(0);
+            // Leave a blank "New tab" in front so its options page is shown.
+            app.extra_tabs.push(ToolTab::new(SidebarTab::New));
+            app.active_extra = Some(app.extra_tabs.len() - 1);
         }
         if std::env::var_os("RUSH_DEMO_MANYTABS").is_some() {
             for kind in [
@@ -851,7 +861,6 @@ impl RushApp {
                 SidebarTab::Search,
                 SidebarTab::Git,
                 SidebarTab::Tools,
-                SidebarTab::Editor,
                 SidebarTab::Terminal,
                 SidebarTab::Browser,
                 SidebarTab::New,
@@ -941,6 +950,17 @@ impl RushApp {
             app.symbols_path = Some(path);
             app.open_tool_tab(SidebarTab::Outline);
         }
+        if std::env::var_os("RUSH_DEMO_FILES").is_some() {
+            // Open the repo root as the project and a nested file, so the
+            // explorer tree shows its folders expanded down to the file.
+            let root = std::env::current_dir().unwrap_or_default();
+            app.project_path = root.display().to_string();
+            app.open_project();
+            let file = root.join("crates/ide-gui/src/app.rs");
+            if file.is_file() {
+                app.open_file(file);
+            }
+        }
         if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
             let path = std::path::PathBuf::from(
                 "C:/Users/marko/Downloads/IDE/crates/ide-lsp/src/client.rs",
@@ -968,7 +988,8 @@ impl RushApp {
                     items: vec![diagnostic(40, 1), diagnostic(120, 2), diagnostic(300, 1)],
                 },
             );
-            app.open_tool_tab(SidebarTab::Editor);
+            app.center_editor = true;
+            app.focus_explorer();
         }
         if std::env::var_os("RUSH_DEMO_INTEGRATIONS").is_some() {
             app.show_integrations = true;
@@ -1588,8 +1609,12 @@ impl RushApp {
     }
 
     fn open_file(&mut self, path: PathBuf) {
-        // Opening a file is a user action, so bring the editor forward.
-        self.open_tool_tab(SidebarTab::Editor);
+        // Opening a file is a user action: show the editor in the centre and
+        // bring the explorer forward on the right so the tree is visible.
+        self.center_editor = true;
+        self.show_home = false;
+        self.focus_explorer();
+        self.reveal_path(&path);
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             self.active_file = Some(index);
             self.status = format!("switched to {}", path.display());
@@ -3071,6 +3096,7 @@ impl RushApp {
                                             .clicked()
                                             {
                                                 self.show_home = !self.show_home;
+                                                self.center_editor = false;
                                                 self.model_menu_open = false;
                                             }
 
@@ -3271,7 +3297,6 @@ impl RushApp {
                         Some(SidebarTab::Search) => self.search_pane(ui),
                         Some(SidebarTab::Git) => self.git_pane(ui),
                         Some(SidebarTab::Tools) => self.tools_pane(ui),
-                        Some(SidebarTab::Editor) => self.editor_content(ui),
                         Some(SidebarTab::Terminal) => self.terminal_content(ui),
                         Some(SidebarTab::Browser) => self.browser_content(ui),
                         Some(SidebarTab::Diagnostics) => self.diagnostics_content(ui),
@@ -3360,7 +3385,7 @@ impl RushApp {
                     if option_row(ui, icons::Icon::Terminal, "Terminal", "CTRL ALT T") {
                         chosen = Some(SidebarTab::Terminal);
                     }
-                    if option_row(ui, icons::Icon::File, "Open file", "CTRL ALT P") {
+                    if option_row(ui, icons::Icon::Folder, "Explorer", "") {
                         open_file = true;
                     }
                     if option_row(ui, icons::Icon::Alert, "Problems", "") {
@@ -3380,14 +3405,15 @@ impl RushApp {
             }
         }
         if open_file {
-            self.set_active_tool_tab(SidebarTab::Editor);
-            self.palette_open = true;
-            self.palette_query.clear();
-            self.palette_index = 0;
+            // The explorer is a tools tab; showing it also brings the editor
+            // forward in the centre.
+            self.focus_explorer();
+            self.center_editor = true;
+            self.show_home = false;
         }
     }
 
-    /// The Editor tools tab: open-file pills plus the code editor.
+    /// The editor surface (centre): open-file pills plus the code editor.
     fn editor_content(&mut self, ui: &mut egui::Ui) {
         let mut activate = None;
         let mut close_tab = None;
@@ -3931,13 +3957,15 @@ impl RushApp {
         }
     }
 
-    /// A pane shown in the centre (Files / Search / Git / Tools).
+    /// The file explorer: an expandable folder tree in the right panel. Folders
+    /// expand/collapse, files open in the centre editor, and the active file is
+    /// highlighted.
     fn files_pane(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             if self.show_open_project {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.project_path)
-                        .desired_width(280.0)
+                        .desired_width(220.0)
                         .cursor_at_end(true)
                         .hint_text("path to a repository…"),
                 );
@@ -3952,24 +3980,119 @@ impl RushApp {
                 self.show_open_project = true;
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
 
         let root = self.active_project_path();
-        let files = list_files(&root);
-        if files.is_empty() {
+        if !root.is_dir() {
             ui.label(
-                egui::RichText::new("(empty)")
+                egui::RichText::new("No project open.")
                     .color(theme::MUTED)
                     .size(12.0),
             );
             return;
         }
-        for (name, path) in files {
-            let is_open = self.files.iter().any(|file| file.path == path);
+
+        let mut open: Option<PathBuf> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("file-tree")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.file_tree(ui, &root, 0, &mut open);
+            });
+        if let Some(path) = open {
+            self.open_file(path);
+        }
+    }
+
+    /// One directory level of the explorer tree. Sub-directories are listed
+    /// before files, both alphabetically; `open` receives a file to open when
+    /// its row is clicked.
+    fn file_tree(
+        &mut self,
+        ui: &mut egui::Ui,
+        dir: &Path,
+        depth: usize,
+        open: &mut Option<PathBuf>,
+    ) {
+        if depth > 12 {
+            return;
+        }
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let lower = name.to_lowercase();
+                if IGNORED_DIRS.iter().any(|ignored| lower == *ignored) {
+                    continue;
+                }
+                dirs.push((name, entry.path()));
+            } else if kind.is_file() && !name.starts_with('.') {
+                files.push((name, entry.path()));
+            }
+        }
+        dirs.sort_by_key(|(name, _)| name.to_lowercase());
+        files.sort_by_key(|(name, _)| name.to_lowercase());
+
+        let open_paths: Vec<PathBuf> = self.files.iter().map(|file| file.path.clone()).collect();
+        let active = self
+            .active_file
+            .and_then(|index| self.files.get(index))
+            .map(|file| file.path.clone());
+
+        for (name, path) in dirs {
+            let expanded = self.expanded_dirs.contains(&path);
+            let mut toggle = false;
             ui.horizontal(|ui| {
-                icons::icon(ui, icons::Icon::File, icons::GLYPH, theme::MUTED);
-                if ui.selectable_label(is_open, name).clicked() {
-                    self.open_file(path);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.add_space(depth as f32 * 10.0);
+                let chevron = if expanded {
+                    icons::Icon::ChevronDown
+                } else {
+                    icons::Icon::ChevronRight
+                };
+                if icons::icon_button(ui, chevron, 16.0, theme::MUTED).clicked() {
+                    toggle = true;
+                }
+                icons::icon(ui, icons::Icon::Folder, 14.0, theme::MUTED);
+                if ui
+                    .selectable_label(false, egui::RichText::new(name).size(12.0))
+                    .clicked()
+                {
+                    toggle = true;
+                }
+            });
+            if toggle {
+                if expanded {
+                    self.expanded_dirs.remove(&path);
+                } else {
+                    self.expanded_dirs.insert(path.clone());
+                }
+            }
+            if self.expanded_dirs.contains(&path) {
+                self.file_tree(ui, &path, depth + 1, open);
+            }
+        }
+
+        for (name, path) in files {
+            let is_open = open_paths.iter().any(|p| p == &path);
+            let is_active = active.as_deref() == Some(path.as_path());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.add_space(depth as f32 * 10.0 + 20.0);
+                let icon_color = if is_open { theme::ACCENT } else { theme::MUTED };
+                icons::icon(ui, icons::Icon::File, 14.0, icon_color);
+                if ui
+                    .selectable_label(is_active, egui::RichText::new(name).size(12.0))
+                    .clicked()
+                {
+                    *open = Some(path.clone());
                 }
             });
         }
@@ -5031,6 +5154,8 @@ impl RushApp {
             active_file: self.active_file,
             cursor: self.cursor,
             pending_goto_line: self.pending_goto_line,
+            center_editor: self.center_editor,
+            expanded_dirs: self.expanded_dirs.clone(),
             search_query: self.search_query.clone(),
             search_case: self.search_case,
             search_results: self.search_results.clone(),
@@ -5047,6 +5172,8 @@ impl RushApp {
         self.active_file = workspace.active_file;
         self.cursor = workspace.cursor;
         self.pending_goto_line = workspace.pending_goto_line;
+        self.center_editor = workspace.center_editor;
+        self.expanded_dirs = workspace.expanded_dirs;
         self.search_query = workspace.search_query;
         self.search_case = workspace.search_case;
         self.search_results = workspace.search_results;
@@ -5075,6 +5202,28 @@ impl RushApp {
         } else {
             self.extra_tabs.push(ToolTab::new(kind));
             self.active_extra = Some(self.extra_tabs.len() - 1);
+        }
+    }
+
+    /// Bring the file explorer forward in the right panel (opening it if
+    /// needed), so a freshly opened file has its tree on screen.
+    fn focus_explorer(&mut self) {
+        self.open_tool_tab(SidebarTab::Files);
+    }
+
+    /// Expand every folder that contains `path`, so the explorer reveals it.
+    fn reveal_path(&mut self, path: &Path) {
+        let root = self.active_project_path();
+        let mut current = path.parent();
+        while let Some(dir) = current {
+            if !dir.starts_with(&root) {
+                break;
+            }
+            self.expanded_dirs.insert(dir.to_path_buf());
+            if dir == root {
+                break;
+            }
+            current = dir.parent();
         }
     }
 
@@ -5169,6 +5318,9 @@ impl RushApp {
             .remove(&id)
             .unwrap_or_else(ChatWorkspace::fresh);
         self.adopt_workspace(workspace);
+        // Switching chats shows the conversation; the editor is re-centred by
+        // opening a file (or the explorer) again.
+        self.center_editor = false;
         self.terminal = self.terminals.remove(&id);
     }
 
@@ -5399,6 +5551,12 @@ impl RushApp {
                         ui.set_min_height(ui.available_height());
                         if self.show_home {
                             self.home_dashboard(ui);
+                            return;
+                        }
+                        // The editor takes the centre when a file is open; the
+                        // explorer and other tools stay in the right panel.
+                        if self.center_editor && self.active_file.is_some() {
+                            self.editor_content(ui);
                             return;
                         }
                         if self.chat.is_empty() && !self.busy {
@@ -8390,49 +8548,6 @@ fn collect_hits(root: &Path, query: &str, case_sensitive: bool, max: usize) -> V
         }
     }
     hits
-}
-
-fn list_files(root: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
-    walk(root, root, 0, &mut out);
-    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-    out.truncate(500);
-    out
-}
-
-fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
-    if depth > 6 || out.len() >= 800 {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-
-    let mut entries: Vec<_> = entries.flatten().collect();
-    entries.sort_by_key(|entry| entry.file_name());
-
-    for entry in entries {
-        let path = entry.path();
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-
-        if file_type.is_dir() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if IGNORED_DIRS.iter().any(|ignored| name == *ignored) {
-                continue;
-            }
-            walk(root, &path, depth + 1, out);
-        } else if file_type.is_file() {
-            let relative = path.strip_prefix(root).unwrap_or(&path);
-            let display = relative.to_string_lossy().replace('\\', "/");
-            out.push((display, path));
-        }
-
-        if out.len() >= 800 {
-            return;
-        }
-    }
 }
 
 fn nonempty(value: &str) -> Option<String> {

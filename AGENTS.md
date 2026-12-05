@@ -6,7 +6,7 @@ Working notes for any agent (human or model) editing **Rush IDE**. This file is 
 them. If a change alters a decision below, edit the relevant section in the same
 commit.
 
-Last updated: 2026-12-05.
+Last updated: 2026-12-06.
 
 ---
 
@@ -69,8 +69,9 @@ connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
 (Problems tab with sample diagnostics), `RUSH_DEMO_OUTLINE` (Outline tab with
 sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
-diagnostics). `RUSH_CUSTOM_EDITOR` switches the editor to the custom
-multi-cursor widget. `RUSH_CONFIG_DIR`
+diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
+the explorer tree shows expanded folders). `RUSH_CUSTOM_EDITOR` switches the
+editor to the custom multi-cursor widget. `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -94,11 +95,23 @@ redirects the config dir (the harness uses a temp one).
   Home. Tab ids are per `SessionId`, so duplicate titles ("New session") no
   longer break switching. `ensure_open_chat` caps the strip at 8 tabs. The strip
   is in-memory (not persisted): a fresh launch opens just the resumed session.
+- **Editor takes the centre when a file is open.** `open_file` sets
+  `center_editor` (per-chat, in `ChatWorkspace`) and shows the editor in the main
+  card instead of the conversation; the right panel keeps its tabs. Home and
+  clicking a chat tab clear `center_editor` (showing the chat), and clicking a
+  file re-centres the editor. `main_panel` order: settings → home → editor →
+  chat. The old `SidebarTab::Editor` tools tab is gone.
+- **File explorer is a folder tree** (`files_pane` + `file_tree`) in the right
+  panel: folders expand/collapse (state in `ChatWorkspace::expanded_dirs`,
+  `ChevronDown`/`ChevronRight`), dirs list before files and both are sorted;
+  clicking a file opens it in the centre and `reveal_path` expands its ancestors.
+  `IGNORED_DIRS` are skipped; the active file row is highlighted.
 - **Extras panel** = right-hand side panel with **browser-style tabs**
   (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
   `+` **opens a blank tab**; that blank tab's canvas *is* the options page —
-  **Review · Browser · Terminal · Open file** (each with its shortcut). Choosing
-  one turns the blank tab into that tool. A chat no longer starts on Files.
+  **Review · Browser · Terminal · Explorer · Problems · Outline**. Choosing one
+  turns the blank tab into that tool; **Explorer** shows the file tree and brings
+  the editor forward in the centre. A chat no longer starts on Files.
 - **Panels are rounded, flat cards** on the app background: top bar (`PANEL`),
   extras panel (`PANEL`), composer (`PANEL_ALT`). All hairline separators are
   gone (`.show_separator_line(false)` on the panels; no divider by home; no

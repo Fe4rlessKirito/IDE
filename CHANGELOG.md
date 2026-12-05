@@ -110,6 +110,15 @@
 
 ### Changed
 
+- **Editor-first layout** — opening a file now shows the **editor in the centre**
+  instead of as a tab in the right panel, and the **file explorer is a real
+  folder tree** on the right (folders expand/collapse, the active file is
+  highlighted, opening a file expands its ancestors). The right panel keeps its
+  multi-purpose tabs (explorer, search, git, terminal, browser, problems,
+  outline). The top-bar chat tabs and Home switch the centre back to the
+  conversation; clicking a file re-centres the editor. The blank tab's "Open
+  file" option is now "**Explorer**". The `editor`/`SidebarTab::Editor` tools
+  tab is gone.
 - **Context** — oversized tool results are capped (~24k chars) in the
   request view only; the saved history and transcript keep the full text. This
   stops one large file read or MCP dump from dominating a turn.

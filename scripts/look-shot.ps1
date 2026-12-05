@@ -97,9 +97,14 @@ Capture-Rush -Arguments @() -Out 'shot-home.png'
 $env:RUSH_DEMO = '1'
 Capture-Rush -Arguments @() -Out 'shot-wide.png'
 
-# Chat surface docked next to an open file.
+# Editor in the centre next to the explorer (opened on a file).
 Capture-Rush -Arguments @($file) -Out 'shot.png'
 Remove-Item Env:RUSH_DEMO
+
+# Explorer tree with folders expanded (repo root project).
+$env:RUSH_DEMO_FILES = '1'
+Capture-Rush -Arguments @() -Out 'shot-explorer.png'
+Remove-Item Env:RUSH_DEMO_FILES
 
 # Per-hunk review window (seeded diff).
 $env:RUSH_DEMO_REVIEW = '1'
