@@ -31,6 +31,10 @@
   11, applied through the DWM `DWMWA_WINDOW_CORNER_PREFERENCE` attribute (so the
   corners are smooth and the desktop shows through). A maximized or fullscreen
   window keeps square corners automatically.
+- **Cleaner composer** — removed the autonomy-mode chip (the "Ask" control) from
+  the composer action row; the model and effort selectors and the scope label are
+  now borderless text (no filled boxes or outlines), and the send arrow was
+  shrunk to a 15px glyph in a 28px circle so it no longer dominates the row.
 - **Text is not selectable on controls** — labels inside clickable buttons and
   tabs no longer start a text selection (globally). The agent conversation is the
   one exception, where transcript text stays selectable to copy.

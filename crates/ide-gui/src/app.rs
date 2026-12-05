@@ -167,22 +167,6 @@ impl AgentMode {
         }
     }
 
-    fn hint(self) -> &'static str {
-        match self {
-            AgentMode::Plan => "Read-only: mutating tools are declined",
-            AgentMode::Ask => "Asks before every edit",
-            AgentMode::Auto => "Applies edits without asking",
-        }
-    }
-
-    fn color(self) -> egui::Color32 {
-        match self {
-            AgentMode::Plan => theme::INFO,
-            AgentMode::Ask => theme::WARN,
-            AgentMode::Auto => theme::ACCENT,
-        }
-    }
-
     fn next(self) -> Self {
         match self {
             AgentMode::Plan => AgentMode::Ask,
@@ -2802,47 +2786,19 @@ impl RushApp {
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if icons::icon_button(ui, icons::Icon::Plus, 26.0, theme::MUTED)
+                    if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
                         .on_hover_text("Attach context")
                         .clicked()
                     {
                         self.report_error("attachments are not wired yet");
                     }
 
-                    let mode = self.mode;
-                    icons::icon(ui, mode_icon(mode), 13.0, mode.color());
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(mode.label())
-                                    .size(11.0)
-                                    .color(mode.color()),
-                            )
-                            .fill(theme::PANEL)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(6)),
-                        )
-                        .on_hover_text(format!("{} · Shift+Tab cycles", mode.hint()))
-                        .clicked()
-                    {
-                        self.mode = mode.next();
-                    }
-
-                    // Model selector: opens the expanded picker above the composer.
+                    // Model selector: a borderless label + chevron.
                     let label = self.model_button_label(compact);
-                    let response = ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(label).size(11.5).color(theme::TEXT),
-                            )
-                            .fill(theme::PANEL)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(7))
-                            .min_size(egui::vec2(0.0, 26.0)),
-                        )
-                        .on_hover_text("Choose a model");
+                    let response =
+                        text_button(ui, &label, theme::TEXT, 11.5).on_hover_text("Choose a model");
                     self.model_button_rect = Some(response.rect);
-                    icons::icon(ui, icons::Icon::ChevronDown, 11.0, theme::MUTED);
+                    icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
                     if response.clicked() {
                         self.model_menu_open = !self.model_menu_open;
                         if self.model_menu_open {
@@ -2850,43 +2806,57 @@ impl RushApp {
                         }
                     }
 
-                    // Effort selector.
+                    // Effort selector: borderless text menu (no box behind it).
                     let effort_color = if self.effort == Effort::High {
                         theme::ACCENT
                     } else {
                         theme::MUTED
                     };
-                    ui.menu_button(
-                        egui::RichText::new(self.effort.label())
-                            .size(11.0)
-                            .color(effort_color),
-                        |ui| {
-                            for option in [Effort::Low, Effort::Medium, Effort::High] {
-                                if ui
-                                    .selectable_label(self.effort == option, option.label())
-                                    .clicked()
-                                {
-                                    self.effort = option;
-                                    ui.close_menu();
+                    ui.scope(|ui| {
+                        let widgets = &mut ui.style_mut().visuals.widgets;
+                        for state in [
+                            &mut widgets.noninteractive,
+                            &mut widgets.inactive,
+                            &mut widgets.hovered,
+                            &mut widgets.active,
+                            &mut widgets.open,
+                        ] {
+                            state.bg_fill = egui::Color32::TRANSPARENT;
+                            state.weak_bg_fill = egui::Color32::TRANSPARENT;
+                            state.bg_stroke = egui::Stroke::NONE;
+                        }
+                        ui.menu_button(
+                            egui::RichText::new(self.effort.label())
+                                .size(11.0)
+                                .color(effort_color),
+                            |ui| {
+                                for option in [Effort::Low, Effort::Medium, Effort::High] {
+                                    if ui
+                                        .selectable_label(self.effort == option, option.label())
+                                        .clicked()
+                                    {
+                                        self.effort = option;
+                                        ui.close_menu();
+                                    }
                                 }
-                            }
-                        },
-                    );
+                            },
+                        );
+                    });
 
-                    theme::pill(
-                        ui,
-                        &if compact {
+                    // Scope: plain muted text, no pill.
+                    ui.label(
+                        egui::RichText::new(if compact {
                             self.scope_short()
                         } else {
                             self.scope_label()
-                        },
-                        theme::MUTED,
-                        theme::PANEL,
+                        })
+                        .color(theme::MUTED)
+                        .size(11.0),
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.busy {
-                            if icons::icon_button(ui, icons::Icon::Stop, 30.0, theme::DANGER)
+                            if icons::icon_button(ui, icons::Icon::Stop, 24.0, theme::DANGER)
                                 .on_hover_text("Stop (Esc)")
                                 .clicked()
                             {
@@ -2895,13 +2865,13 @@ impl RushApp {
                         } else {
                             let enabled = !self.input.trim().is_empty();
                             let (rect, response) = ui
-                                .allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+                                .allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
                             let bg = if enabled { theme::ACCENT } else { theme::PANEL };
-                            ui.painter().circle_filled(rect.center(), 15.0, bg);
+                            ui.painter().circle_filled(rect.center(), 14.0, bg);
                             icons::paint(
                                 ui.painter(),
                                 rect.center(),
-                                30.0,
+                                15.0,
                                 if enabled { theme::BG } else { theme::MUTED },
                                 icons::Icon::ArrowUp,
                             );
@@ -4941,13 +4911,15 @@ fn key_sequence(key: egui::Key, modifiers: egui::Modifiers) -> Option<Vec<u8>> {
     Some(sequence.to_vec())
 }
 
-/// Icon shown next to the autonomy mode.
-fn mode_icon(mode: AgentMode) -> icons::Icon {
-    match mode {
-        AgentMode::Plan => icons::Icon::List,
-        AgentMode::Ask => icons::Icon::Chat,
-        AgentMode::Auto => icons::Icon::Play,
-    }
+/// A borderless text button: plain text with no fill or outline in any state.
+fn text_button(ui: &mut egui::Ui, text: &str, color: egui::Color32, size: f32) -> egui::Response {
+    ui.add(
+        egui::Button::new(egui::RichText::new(text).color(color).size(size))
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(egui::CornerRadius::same(6))
+            .min_size(egui::vec2(0.0, 22.0)),
+    )
 }
 
 fn truncate(text: &str, max: usize) -> String {

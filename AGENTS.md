@@ -97,6 +97,10 @@ redirects the config dir (the harness uses a temp one).
   using the HWND from `cc.window_handle()`). DWM draws smooth corners and shows
   the desktop through; a maximized/fullscreen window is square automatically.
   The content itself stays square and is clipped by DWM.
+- **Clean composer row**: attach `+`, borderless model text + chevron, borderless
+  effort text, plain muted scope text, and a 28px send circle with a 15px arrow.
+  No filled chips/boxes in the row. The autonomy mode has **no visible control**
+  (it still exists internally and `Shift+Tab` cycles it).
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".
@@ -145,6 +149,10 @@ redirects the config dir (the harness uses a temp one).
 - **2px icon strokes** — thinned to 1.5.
 - **Hairline separators** around the top bar / composer / tools panel and the
   divider by home — removed.
+- **Visible autonomy-mode chip ("Ask") in the composer** — removed; the mode still
+  exists internally and cycles with `Shift+Tab`.
+- **Boxed model / effort / scope chips in the composer** — replaced with
+  borderless text (chips/pills looked like clutter in the action row).
 - **Transparent window + drawn rounded background** — tried and rejected: on this
   Vulkan/wgpu setup the "transparent" corners composite as **black**, not the
   desktop (even though the surface reports `PreMultiplied`). Use DWM corner
