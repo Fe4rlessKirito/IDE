@@ -148,6 +148,13 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
+  at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
+  server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`
+  over an in-memory `McpDiscovery` catalog (no files; rebuilt on reconnect).
+  `Core::install_mcp` registers whichever applies; the meta-tools are `Allow`
+  except `call_mcp_tool` (default `Ask`). `connect_servers` keeps the flat
+  behaviour (threshold = `usize::MAX`) for other callers.
 - **Tool policy is mode-aware at the call boundary.** `ToolRegistry::permission`
   defaults to **`Ask`** (not `Allow`), so any tool without an explicit policy —
   notably newly connected MCP tools — is treated as mutating. `ToolContext.mode:

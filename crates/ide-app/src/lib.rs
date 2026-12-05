@@ -341,21 +341,53 @@ impl Core {
 
     /// Replace the tool registry with built-ins plus freshly connected MCP tools.
     pub fn install_tools(&mut self, adapters: Vec<Arc<dyn ide_agent::Tool>>) {
+        self.install_mcp(adapters, None);
+    }
+
+    /// Replace the tool registry with built-ins, the directly-injected MCP
+    /// tools, and — when a large server was connected — the discovery meta-tools.
+    pub fn install_mcp(
+        &mut self,
+        adapters: Vec<Arc<dyn ide_agent::Tool>>,
+        discovery: Option<Arc<ide_agent::McpDiscovery>>,
+    ) {
         let mut registry = ToolRegistry::with_builtins();
         for tool in adapters {
             registry.register(tool);
         }
+        if let Some(discovery) = discovery {
+            registry.register(Arc::new(ide_agent::SearchMcpToolsTool::new(
+                discovery.clone(),
+            )));
+            registry.register(Arc::new(ide_agent::DescribeMcpToolTool::new(
+                discovery.clone(),
+            )));
+            registry.register(Arc::new(ide_agent::CallMcpToolTool::new(discovery)));
+            // Searching/describing a catalog is read-only; calling a tool asks.
+            registry.set_permission("search_mcp_tools", ide_agent::Permission::Allow);
+            registry.set_permission("describe_mcp_tool", ide_agent::Permission::Allow);
+        }
         self.tools = Arc::new(registry);
     }
 
-    /// Connect every enabled stdio MCP server and install its tools. Returns
-    /// `(server, error)` pairs for servers that failed.
+    /// Connect every enabled MCP server and install its tools. Returns
+    /// `(server, error)` pairs for servers that failed. Servers with more than
+    /// [`ide_agent::MCP_DISCOVERY_THRESHOLD`] tools go behind the discovery
+    /// meta-tools instead of shipping every schema per request.
     pub async fn connect_mcp(&mut self) -> Vec<(String, String)> {
         let configs = self.config.mcp_servers.clone();
-        let (adapters, errors) = ide_agent::connect_servers(&configs).await;
-        let count = adapters.len();
-        self.install_tools(adapters);
-        tracing::info!(tools = count, errors = errors.len(), "mcp tools installed");
+        let result =
+            ide_agent::connect_with_discovery(&configs, ide_agent::MCP_DISCOVERY_THRESHOLD).await;
+        let errors = result.errors;
+        let direct = result.direct.len();
+        let discovered = result.discovery.as_ref().map(|d| d.len()).unwrap_or(0);
+        self.install_mcp(result.direct, result.discovery);
+        tracing::info!(
+            direct,
+            discovered,
+            errors = errors.len(),
+            "mcp tools installed"
+        );
         errors
     }
 

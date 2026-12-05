@@ -12,7 +12,10 @@ pub mod tools;
 pub use agent::{Agent, AgentError, AgentEvent, RequestEstimate};
 pub use changes::{ChangeLedger, FileChange};
 pub use ide_provider::TokenUsage;
-pub use mcp::{connect_servers, McpToolAdapter};
+pub use mcp::{
+    connect_servers, connect_with_discovery, CallMcpToolTool, DescribeMcpToolTool, McpConnect,
+    McpDiscovery, McpToolAdapter, SearchMcpToolsTool, MCP_DISCOVERY_THRESHOLD,
+};
 pub use plan::{parse_todos, summarize as summarize_plan, TaskStatus, TodoItem};
 pub use tools::{
     approval_channel, ApprovalGate, ApprovalPrompt, ApprovalRequest, Permission, PermissionMode,

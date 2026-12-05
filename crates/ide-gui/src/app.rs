@@ -32,7 +32,8 @@ enum UiMsg {
 }
 
 struct McpResult {
-    adapters: Vec<Arc<dyn Tool>>,
+    direct: Vec<Arc<dyn Tool>>,
+    discovery: Option<Arc<ide_agent::McpDiscovery>>,
     errors: Vec<(String, String)>,
 }
 
@@ -1274,7 +1275,7 @@ impl RushApp {
         };
 
         self.mcp_rx = None;
-        self.core.install_tools(result.adapters);
+        self.core.install_mcp(result.direct, result.discovery);
         let tools = self.core.tool_count();
         if result.errors.is_empty() {
             self.status = format!("mcp connected — {tools} tools available");
@@ -6961,13 +6962,23 @@ fn spawn_mcp_connect(configs: Vec<McpServerConfig>) -> Receiver<McpResult> {
         let result = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .map(|runtime| runtime.block_on(ide_agent::connect_servers(&configs)))
+            .map(|runtime| {
+                runtime.block_on(ide_agent::connect_with_discovery(
+                    &configs,
+                    ide_agent::MCP_DISCOVERY_THRESHOLD,
+                ))
+            })
             .map_err(|err| err.to_string());
 
         let message = match result {
-            Ok((adapters, errors)) => McpResult { adapters, errors },
+            Ok(result) => McpResult {
+                direct: result.direct,
+                discovery: result.discovery,
+                errors: result.errors,
+            },
             Err(err) => McpResult {
-                adapters: Vec::new(),
+                direct: Vec::new(),
+                discovery: None,
                 errors: vec![("<runtime>".to_string(), err)],
             },
         };

@@ -18,6 +18,12 @@
   sub-agent shares the workspace root, approval gate and change ledger, but gets
   no `task` tool of its own, so it cannot recurse. Its final report is returned
   as the tool result.
+- **MCP tool discovery** — MCP servers with more than 12 tools are now hidden
+  behind three meta-tools (`search_mcp_tools`, `describe_mcp_tool`,
+  `call_mcp_tool`) backed by an in-memory catalog captured at connect time, so
+  their full schemas are no longer sent on every request. Small servers keep
+  direct injection (better tool use, one fewer round trip). `call_mcp_tool`
+  validates required arguments and returns the current schema on a mismatch.
 - **Token usage readout** — the agent now captures provider usage (input/output
   plus cache read/write) per turn instead of discarding it, and shows a compact
   `1.2k in · 318 out` line in the agent header. Each request also logs a rough
