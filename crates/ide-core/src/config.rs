@@ -150,6 +150,48 @@ pub struct McpServerConfig {
     pub url: Option<String>,
 }
 
+/// A language server the editor can launch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LspServerConfig {
+    /// LSP language id this server handles (e.g. `rust`, `typescript`).
+    pub language: String,
+    /// Program to spawn (must be on `PATH`).
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_lsp_servers() -> Vec<LspServerConfig> {
+    vec![
+        LspServerConfig {
+            language: "rust".into(),
+            command: "rust-analyzer".into(),
+            args: Vec::new(),
+            enabled: true,
+        },
+        LspServerConfig {
+            language: "typescript".into(),
+            command: "typescript-language-server".into(),
+            args: vec!["--stdio".into()],
+            enabled: true,
+        },
+        LspServerConfig {
+            language: "python".into(),
+            command: "pyright-langserver".into(),
+            args: vec!["--stdio".into()],
+            enabled: true,
+        },
+        LspServerConfig {
+            language: "go".into(),
+            command: "gopls".into(),
+            args: Vec::new(),
+            enabled: true,
+        },
+    ]
+}
+
 fn default_true() -> bool {
     true
 }
@@ -170,6 +212,9 @@ pub struct Config {
     /// General app preferences (theme, controls, startup).
     #[serde(default)]
     pub ui: UiPrefs,
+    /// Language servers the editor may launch.
+    #[serde(default = "default_lsp_servers")]
+    pub lsp_servers: Vec<LspServerConfig>,
 }
 
 /// Persisted, user-facing app preferences (the Settings → General/Appearance
@@ -293,6 +338,7 @@ impl Config {
             mcp_servers: Vec::new(),
             hidden_models: Vec::new(),
             ui: UiPrefs::default(),
+            lsp_servers: default_lsp_servers(),
         }
     }
 

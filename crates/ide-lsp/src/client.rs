@@ -229,6 +229,14 @@ impl LspClient {
         .await
     }
 
+    pub async fn did_close(&self, uri: &str) -> std::io::Result<()> {
+        self.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri } }),
+        )
+        .await
+    }
+
     /// Non-blocking poll of the event stream (diagnostics, logs, exit).
     pub fn try_recv(&mut self) -> Option<LspEvent> {
         self.events.try_recv().ok()

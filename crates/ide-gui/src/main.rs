@@ -3,6 +3,7 @@
 mod app;
 mod highlight;
 mod icons;
+mod lsp;
 mod markdown;
 mod theme;
 

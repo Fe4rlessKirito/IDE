@@ -183,9 +183,10 @@ are not a meaningful share of input.
 ## Next (v0.2)
 
 1. Generic LSP client: spawn servers, sync documents, diagnostics panel,
-   go-to-definition, completion. **(Foundation landed: `ide-lsp` crate — stdio
-   JSON-RPC framing, initialize/didOpen/didChange, publishDiagnostics stream.
-   Still to do: server config, a per-workspace manager, and editor UI.)**
+   go-to-definition, completion. **(Landed: `ide-lsp` stdio client + framing,
+   `Config::lsp_servers` defaults, a per-project `LspManager` that syncs open
+   files (open/debounced edit/save/close), and a **Problems** tab with
+   click-to-jump + toolbar counts. Next: hover, go-to-definition, completion.)**
 2. Integrated terminal via `portable-pty` with ANSI rendering.
 3. Custom rope editor widget: multi-cursor, inline diagnostics, minimap.
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process

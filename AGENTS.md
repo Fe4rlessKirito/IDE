@@ -65,7 +65,8 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 picks the pane),
 `RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
 connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
-plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog). `RUSH_CONFIG_DIR`
+plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
+(Problems tab with sample diagnostics). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -148,13 +149,18 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
-- **LSP foundation (`ide-lsp`)**: a minimal stdio JSON-RPC client. `framing.rs`
-  does `Content-Length` encode/read; `client.rs` spawns a server, awaits the
-  `initialize` reply (15s timeout), sends `initialized`, syncs a document
-  (`didOpen`/`didChange`, full sync) and streams `publishDiagnostics` as
-  `LspEvent`. Server-initiated requests are answered with `null` so it never
-  blocks. Unit-tested; **not yet wired into the editor** (next slice: server
-  config + a per-workspace manager + a diagnostics surface).
+- **LSP (`ide-lsp` + `ide-gui/lsp.rs`)**: `framing.rs` does `Content-Length`
+  encode/read; `client.rs` spawns a server, awaits `initialize` (15s timeout),
+  sends `initialized`, syncs a document (`didOpen`/`didChange`/`didClose`, full
+  sync) and streams `publishDiagnostics`. Server-initiated requests are answered
+  with `null`. The GUI's `LspManager` runs one server on a background thread
+  (polling every 60 ms), switching by file language; `ensure_lsp` (re)starts it
+  per project root. Files sync on open, debounced edits (`lsp_dirty_at`), save and
+  close. Servers come from `Config::lsp_servers` (defaults: rust-analyzer,
+  typescript-language-server, pyright-langserver, gopls). Diagnostics land in
+  `diagnostics` (keyed by `path_key`) and show as the **Problems** tools tab plus
+  per-file counts in the editor toolbar. `RUSH_DEMO_PROBLEMS` seeds the pane.
+  Next: hover / go-to-definition / completion (requests + capabilities).
 - **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
   at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
   server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`

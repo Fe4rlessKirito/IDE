@@ -21,8 +21,14 @@
 - **LSP foundation** — new `ide-lsp` crate: a minimal stdio JSON-RPC client
   (`Content-Length` framing, request/response id correlation, replies to
   server-initiated requests), the `initialize`/`initialized` handshake,
-  `didOpen`/`didChange` full-document sync, and a `publishDiagnostics` stream
-  typed as `Diagnostic`/`Severity`. Editor wiring is the next step.
+  `didOpen`/`didChange`/`didClose` full-document sync, and a `publishDiagnostics`
+  stream typed as `Diagnostic`/`Severity`.
+- **LSP integration** — the editor now launches a language server for the active
+  project (defaults for Rust, TypeScript, Python and Go; configurable via
+  `Config::lsp_servers`), keeping one server alive on a background thread and
+  switching by file language. Open files are synced on open, debounced edits,
+  save and close. A new **Problems** tools tab lists diagnostics by file with
+  click-to-jump, and the editor toolbar shows per-file error/warning counts.
 - **MCP tool discovery** — MCP servers with more than 12 tools are now hidden
   behind three meta-tools (`search_mcp_tools`, `describe_mcp_tool`,
   `call_mcp_tool`) backed by an in-memory catalog captured at connect time, so

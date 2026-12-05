@@ -13,6 +13,7 @@ ide-app.workspace = true
 ide-core.workspace = true
 ide-agent.workspace = true
 ide-editor.workspace = true
+ide-lsp.workspace = true
 ide-vcs.workspace = true
 ide-terminal.workspace = true
 serde_json.workspace = true

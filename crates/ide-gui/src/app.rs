@@ -20,6 +20,7 @@ use ide_core::message::{ContentBlock, Message, Role};
 
 use crate::highlight::{self, Language};
 use crate::icons;
+use crate::lsp::{language_id, path_key, LspManager, LspUpdate};
 use crate::markdown;
 use crate::theme;
 
@@ -42,6 +43,13 @@ struct OpenFile {
     path: PathBuf,
     text: String,
     dirty: bool,
+}
+
+/// Problems reported for one file by a language server.
+#[derive(Clone)]
+struct FileDiagnostics {
+    path: PathBuf,
+    items: Vec<ide_lsp::Diagnostic>,
 }
 
 /// One line that matched a find-in-files query.
@@ -264,6 +272,7 @@ enum SidebarTab {
     Terminal,
     Browser,
     Tools,
+    Diagnostics,
 }
 
 impl SidebarTab {
@@ -279,6 +288,7 @@ impl SidebarTab {
             SidebarTab::Editor => "Editor",
             SidebarTab::Terminal => "Terminal",
             SidebarTab::Browser => "Browser",
+            SidebarTab::Diagnostics => "Problems",
         }
     }
 
@@ -293,6 +303,7 @@ impl SidebarTab {
             SidebarTab::Editor => icons::Icon::Edit,
             SidebarTab::Terminal => icons::Icon::Terminal,
             SidebarTab::Browser => icons::Icon::Globe,
+            SidebarTab::Diagnostics => icons::Icon::Alert,
         }
     }
 }
@@ -333,6 +344,19 @@ pub struct RushApp {
     cursor: (usize, usize),
     /// Jump target after opening a search hit (1-based line).
     pending_goto_line: Option<usize>,
+
+    /// Language server manager for the active project.
+    lsp: Option<LspManager>,
+    /// Project root the current manager was started for.
+    lsp_root: Option<PathBuf>,
+    /// Diagnostics per file, keyed by a normalized path.
+    diagnostics: HashMap<String, FileDiagnostics>,
+    /// Human-readable LSP status (server ready / failed).
+    lsp_status: Option<String>,
+    /// When the active buffer last changed, for debounced sync.
+    lsp_dirty_at: Option<Instant>,
+    /// Files already sent to the server with `didOpen`.
+    lsp_opened: HashSet<String>,
 
     search_query: String,
     search_case: bool,
@@ -537,6 +561,13 @@ impl RushApp {
             cursor: (1, 1),
             pending_goto_line: None,
 
+            lsp: None,
+            lsp_root: None,
+            diagnostics: HashMap::new(),
+            lsp_status: None,
+            lsp_dirty_at: None,
+            lsp_opened: HashSet::new(),
+
             search_query: String::new(),
             search_case: false,
             search_results: Vec::new(),
@@ -655,6 +686,7 @@ impl RushApp {
         }
 
         app.load_provider_edit();
+        app.ensure_lsp();
 
         if let Some(path) = initial {
             if path.is_dir() {
@@ -789,6 +821,41 @@ impl RushApp {
                     _ => SettingsSection::General,
                 };
             }
+        }
+        if std::env::var_os("RUSH_DEMO_PROBLEMS").is_some() {
+            let path =
+                std::path::PathBuf::from("C:/Users/marko/Downloads/IDE/crates/ide-gui/src/app.rs");
+            let diagnostic =
+                |line: u32, severity: u8, message: &str, source: &str| ide_lsp::Diagnostic {
+                    range: ide_lsp::Range {
+                        start: ide_lsp::Position { line, character: 4 },
+                        end: ide_lsp::Position {
+                            line,
+                            character: 20,
+                        },
+                    },
+                    severity: Some(severity),
+                    message: message.into(),
+                    source: Some(source.into()),
+                };
+            app.diagnostics.insert(
+                path_key(&path),
+                FileDiagnostics {
+                    path,
+                    items: vec![
+                        diagnostic(
+                            141,
+                            1,
+                            "mismatched types: expected `f32`, found `i32`",
+                            "rustc",
+                        ),
+                        diagnostic(188, 2, "unused variable: `warnings`", "rustc"),
+                        diagnostic(220, 1, "cannot find value `foo` in this scope", "rustc"),
+                    ],
+                },
+            );
+            app.lsp_status = Some("rust-analyzer ready".into());
+            app.open_tool_tab(SidebarTab::Diagnostics);
         }
         if std::env::var_os("RUSH_DEMO_INTEGRATIONS").is_some() {
             app.show_integrations = true;
@@ -979,6 +1046,7 @@ impl RushApp {
         let id = self.core.open_project(path);
         self.active_project = Some(id);
         self.resume_newest_session(id);
+        self.ensure_lsp();
         let _ = self.core.save();
         self.refresh_git();
         self.status = format!("opened {raw}");
@@ -1008,6 +1076,71 @@ impl RushApp {
         }
     }
 
+    /// Start (or restart) the language server for the active project root.
+    fn ensure_lsp(&mut self) {
+        let root = self.active_project_path();
+        if self.lsp.is_some() && self.lsp_root.as_deref() == Some(root.as_path()) {
+            return;
+        }
+        self.lsp = None;
+        self.lsp_root = Some(root.clone());
+        self.diagnostics.clear();
+        self.lsp_opened.clear();
+        self.lsp_status = None;
+        let configs = self.core.config().lsp_servers.clone();
+        if configs.iter().any(|config| config.enabled) {
+            self.lsp = Some(LspManager::start(configs, root));
+        }
+    }
+
+    /// Tell the server about a newly opened (or activated) file.
+    fn lsp_open_active(&mut self, index: usize) {
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
+        let Some(language) = language_id(&file.path) else {
+            return;
+        };
+        let Some(lsp) = &self.lsp else {
+            return;
+        };
+        let key = path_key(&file.path);
+        let already = self.lsp_opened.contains(&key);
+        if already {
+            lsp.change(&file.path, &file.text);
+        } else {
+            lsp.open(&file.path, language, &file.text);
+            self.lsp_opened.insert(key);
+        }
+    }
+
+    /// Push the active buffer's current text to the server.
+    fn lsp_change_active(&mut self) {
+        // `lsp_open_active` sends `didChange` when the file is already open and
+        // `didOpen` otherwise, so a never-synced buffer is not silently skipped.
+        if let Some(index) = self.active_file {
+            self.lsp_open_active(index);
+        }
+    }
+
+    fn poll_lsp(&mut self) {
+        let Some(lsp) = self.lsp.as_ref() else {
+            return;
+        };
+        for update in lsp.poll() {
+            match update {
+                LspUpdate::Diagnostics { path, items } => {
+                    self.diagnostics
+                        .insert(path_key(&path), FileDiagnostics { path, items });
+                }
+                LspUpdate::Status(status) => self.lsp_status = Some(status),
+                LspUpdate::Failed { language, message } => {
+                    self.lsp_status = Some(format!("{language}: {message}"));
+                }
+            }
+        }
+    }
+
     fn open_file(&mut self, path: PathBuf) {
         // Opening a file is a user action, so bring the editor forward.
         self.open_tool_tab(SidebarTab::Editor);
@@ -1024,6 +1157,7 @@ impl RushApp {
                     dirty: false,
                 });
                 self.active_file = Some(self.files.len() - 1);
+                self.lsp_open_active(self.files.len() - 1);
                 self.status = format!("opened {}", path.display());
             }
             Err(err) => self.report_error(format!("open failed: {err}")),
@@ -1038,10 +1172,14 @@ impl RushApp {
             return;
         };
         let path = file.path.clone();
-        match std::fs::write(&path, file.text.as_bytes()) {
+        let result = std::fs::write(&path, file.text.as_bytes());
+        if result.is_ok() {
+            file.dirty = false;
+        }
+        match result {
             Ok(()) => {
-                file.dirty = false;
                 self.status = format!("saved {}", path.display());
+                self.lsp_change_active();
             }
             Err(err) => self.report_error(format!("save failed: {err}")),
         }
@@ -1050,6 +1188,13 @@ impl RushApp {
     fn close_file(&mut self, index: usize) {
         if index >= self.files.len() {
             return;
+        }
+        if let Some(file) = self.files.get(index) {
+            if let Some(lsp) = &self.lsp {
+                lsp.close(&file.path);
+            }
+            let key = path_key(&file.path);
+            self.lsp_opened.remove(&key);
         }
         self.files.remove(index);
         self.active_file = if self.files.is_empty() {
@@ -2208,6 +2353,7 @@ impl RushApp {
             "Project files",
             "Search in files",
             "Source control",
+            "Problems",
             "Skills & MCP",
             "Fetch models",
             "Test provider",
@@ -2246,6 +2392,7 @@ impl RushApp {
             "Project files" => self.open_tool_tab(SidebarTab::Files),
             "Search in files" => self.open_tool_tab(SidebarTab::Search),
             "Source control" => self.open_tool_tab(SidebarTab::Git),
+            "Problems" => self.open_tool_tab(SidebarTab::Diagnostics),
             "Skills & MCP" => self.open_tool_tab(SidebarTab::Tools),
             "Fetch models" => {
                 self.fetch_models();
@@ -2600,6 +2747,7 @@ impl RushApp {
                         Some(SidebarTab::Editor) => self.editor_content(ui),
                         Some(SidebarTab::Terminal) => self.terminal_content(ui),
                         Some(SidebarTab::Browser) => self.browser_content(ui),
+                        Some(SidebarTab::Diagnostics) => self.diagnostics_content(ui),
                         None => {
                             ui.add_space(8.0);
                             ui.label(
@@ -2687,6 +2835,9 @@ impl RushApp {
                     if option_row(ui, icons::Icon::File, "Open file", "CTRL ALT P") {
                         open_file = true;
                     }
+                    if option_row(ui, icons::Icon::Alert, "Problems", "") {
+                        chosen = Some(SidebarTab::Diagnostics);
+                    }
                 },
             );
         });
@@ -2756,6 +2907,30 @@ impl RushApp {
                 if theme::ghost_button(ui, "Save").clicked() {
                     self.save_file();
                 }
+                let key = path_key(&self.files[index].path);
+                let counts = self
+                    .diagnostics
+                    .get(&key)
+                    .map(|entry| diagnostics_counts(&entry.items))
+                    .unwrap_or((0, 0));
+                if counts.0 + counts.1 > 0 {
+                    let text = format!("{} err · {} warn", counts.0, counts.1);
+                    let color = if counts.0 > 0 {
+                        theme::DANGER
+                    } else {
+                        theme::WARN
+                    };
+                    if ui
+                        .add(
+                            egui::Label::new(egui::RichText::new(text).color(color).size(11.0))
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text("Open Problems")
+                        .clicked()
+                    {
+                        self.open_tool_tab(SidebarTab::Diagnostics);
+                    }
+                }
             });
         });
         ui.separator();
@@ -2821,6 +2996,7 @@ impl RushApp {
         self.cursor = cursor;
         if changed {
             self.files[index].dirty = true;
+            self.lsp_dirty_at = Some(Instant::now());
         }
     }
 
@@ -2854,6 +3030,84 @@ impl RushApp {
                 .color(theme::MUTED)
                 .size(12.0),
         );
+    }
+
+    /// The Problems tools tab: diagnostics reported by the language server.
+    fn diagnostics_content(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::Alert, icons::GLYPH, theme::MUTED);
+            theme::section_label(ui, "Problems");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(status) = &self.lsp_status {
+                    ui.label(egui::RichText::new(status).color(theme::MUTED).size(10.5));
+                }
+            });
+        });
+        ui.separator();
+
+        let mut files: Vec<(PathBuf, Vec<ide_lsp::Diagnostic>)> = self
+            .diagnostics
+            .values()
+            .filter(|entry| !entry.items.is_empty())
+            .map(|entry| (entry.path.clone(), entry.items.clone()))
+            .collect();
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        if files.is_empty() {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("No problems reported.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        }
+
+        let mut jump: Option<(PathBuf, usize)> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (path, items) in &files {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(short_path(&path.display().to_string()))
+                            .strong()
+                            .size(12.0)
+                            .color(theme::TEXT),
+                    );
+                    for diagnostic in items {
+                        let color = match diagnostic.severity() {
+                            ide_lsp::Severity::Error => theme::DANGER,
+                            ide_lsp::Severity::Warning => theme::WARN,
+                            ide_lsp::Severity::Information => theme::INFO,
+                            ide_lsp::Severity::Hint => theme::MUTED,
+                        };
+                        let line = diagnostic.range.start.line as usize + 1;
+                        let first = diagnostic
+                            .message
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let text = format!("{line}: {first}");
+                        let response = ui
+                            .add(
+                                egui::Label::new(egui::RichText::new(text).color(color).size(11.5))
+                                    .sense(egui::Sense::click()),
+                            )
+                            .on_hover_text(&diagnostic.message);
+                        if response.clicked() {
+                            jump = Some((path.clone(), line));
+                        }
+                    }
+                }
+            });
+
+        if let Some((path, line)) = jump {
+            self.open_file(path);
+            self.pending_goto_line = Some(line);
+        }
     }
 
     /// A pane shown in the centre (Files / Search / Git / Tools).
@@ -3942,6 +4196,7 @@ impl RushApp {
         }
         self.core.load_sessions(id);
         self.refresh_git();
+        self.ensure_lsp();
         self.status = "project selected".into();
     }
 
@@ -5158,9 +5413,19 @@ impl eframe::App for RushApp {
         self.poll_probe();
         self.poll_models();
         self.poll_folder_picker();
+        self.poll_lsp();
         // Keep polling while model lists load (the manager updates live).
         if !self.models_fetching.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        // Debounced document sync so we don't flood the language server.
+        if let Some(since) = self.lsp_dirty_at {
+            if since.elapsed() > std::time::Duration::from_millis(350) {
+                self.lsp_dirty_at = None;
+                self.lsp_change_active();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            }
         }
 
         if self.show_icons {
@@ -6114,6 +6379,20 @@ fn fmt_tokens(n: u64) -> String {
     } else {
         n.to_string()
     }
+}
+
+/// `(errors, warnings)` for the editor's Problems summary.
+fn diagnostics_counts(items: &[ide_lsp::Diagnostic]) -> (usize, usize) {
+    let mut errors = 0;
+    let mut warnings = 0;
+    for diagnostic in items {
+        match diagnostic.severity() {
+            ide_lsp::Severity::Error => errors += 1,
+            ide_lsp::Severity::Warning => warnings += 1,
+            _ => {}
+        }
+    }
+    (errors, warnings)
 }
 
 /// One clickable row in the expanded model picker.
