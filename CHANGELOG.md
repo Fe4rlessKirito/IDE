@@ -24,6 +24,10 @@
   opens in the **middle of the window**. Both selectors sit close together and
   gain a soft background on hover (and while their menu is open), which replaces
   the chevrons as the affordance.
+- **No "account" language** — the app requires no account. Provider credentials
+  are labelled **API keys** everywhere (Settings, empty states, errors), and
+  **Manage models** now opens Settings to add a key when a provider has none
+  instead of showing an "add an account" error.
 - **Tab strip stays put** — the side-panel tabs are a single horizontally
   scrolling row: many tabs no longer widen the panel, never wrap, and never run
   off-screen. The `+` and the panel toggle are pinned to the far right. Closing

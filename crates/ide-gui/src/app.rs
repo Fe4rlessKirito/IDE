@@ -612,6 +612,11 @@ impl RushApp {
         if std::env::var_os("RUSH_DEMO_EFFORT").is_some() {
             app.effort_menu_open = true;
         }
+        if std::env::var_os("RUSH_DEMO_SETTINGS").is_some() {
+            app.settings_provider = app.provider_id.clone();
+            app.load_provider_edit();
+            app.show_settings = true;
+        }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
             app.ensure_terminal();
@@ -890,7 +895,7 @@ impl RushApp {
                         self.streaming.clear();
                         self.reasoning.clear();
                         self.activity.clear();
-                        self.status = format!("rotating account: {reason}");
+                        self.status = format!("rotating key: {reason}");
                     }
                     AgentEvent::TurnDone => {}
                     AgentEvent::Error(err) => self.report_error(format!("agent error: {err}")),
@@ -1629,7 +1634,7 @@ impl RushApp {
             return;
         };
         let Some(credentials) = self.core.probe_credentials(&id) else {
-            self.probe_status = Some((id, "no accounts configured".into()));
+            self.probe_status = Some((id, "no API key configured".into()));
             return;
         };
 
@@ -1646,15 +1651,22 @@ impl RushApp {
         });
     }
 
-    fn fetch_models(&mut self) {
+    /// Re-fetch the provider's model list. Returns `true` when it instead opened
+    /// Settings because the provider has no API key yet.
+    fn fetch_models(&mut self) -> bool {
         let id = self.provider_id.clone();
         let Some(client) = self.core.provider_client(&id) else {
             self.report_error("unknown provider");
-            return;
+            return false;
         };
         let Some(credentials) = self.core.probe_credentials(&id) else {
-            self.report_error("add an account before fetching models");
-            return;
+            // No key for this provider yet. Don't shout "account" — this app has
+            // no accounts. Take the user to Settings where they add their own
+            // provider API key.
+            self.settings_provider = id.clone();
+            self.load_provider_edit();
+            self.show_settings = true;
+            return true;
         };
 
         let tx = self.models_tx.clone();
@@ -1666,6 +1678,7 @@ impl RushApp {
                 .map_err(|err| err.to_string());
             let _ = tx.send((id, result));
         });
+        false
     }
 
     fn poll_models(&mut self) {
@@ -1881,7 +1894,9 @@ impl RushApp {
             "Search in files" => self.open_tool_tab(SidebarTab::Search),
             "Source control" => self.open_tool_tab(SidebarTab::Git),
             "Skills & MCP" => self.open_tool_tab(SidebarTab::Tools),
-            "Fetch models" => self.fetch_models(),
+            "Fetch models" => {
+                self.fetch_models();
+            }
             "Test provider" => {
                 self.settings_provider = self.provider_id.clone();
                 self.start_probe();
@@ -1968,7 +1983,7 @@ impl RushApp {
     fn add_account(&mut self) {
         let env = self.new_account_env.trim().to_string();
         if env.is_empty() {
-            self.report_error("account needs an env var name");
+            self.report_error("API key needs an env var name");
             return;
         }
         let label = {
@@ -1982,7 +1997,7 @@ impl RushApp {
         let account = AccountConfig::new(label, env);
         if self.core.add_account(&self.settings_provider, account) {
             let _ = self.core.save();
-            self.status = "account added".into();
+            self.status = "API key added".into();
             self.new_account_label.clear();
             self.new_account_env.clear();
         } else {
@@ -3211,7 +3226,11 @@ impl RushApp {
             close = true;
         }
         if manage {
-            self.fetch_models();
+            // If this provider has no key yet, fetch_models opens Settings;
+            // close the picker so the two overlays don't stack.
+            if self.fetch_models() {
+                close = true;
+            }
         }
         if close {
             self.model_menu_open = false;
@@ -3907,7 +3926,7 @@ impl RushApp {
                 ui.separator();
                 if provider.accounts.is_empty() {
                     ui.label(
-                        egui::RichText::new("no accounts yet")
+                        egui::RichText::new("no API key yet")
                             .color(theme::WARN)
                             .size(12.0),
                     );
@@ -3991,12 +4010,12 @@ impl RushApp {
             if let Some(index) = remove_account {
                 self.core.remove_account(&self.settings_provider, index);
                 let _ = self.core.save();
-                self.status = "account removed".into();
+                self.status = "API key removed".into();
             }
 
             ui.add_space(8.0);
             ui.separator();
-            ui.label(egui::RichText::new("Add account").strong().size(13.0));
+            ui.label(egui::RichText::new("Add API key").strong().size(13.0));
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_account_label)
