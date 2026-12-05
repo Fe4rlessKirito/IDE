@@ -60,7 +60,9 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 `RUSH_DEMO_TERM`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
 `RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
-`RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open). `RUSH_CONFIG_DIR`
+`RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open),
+`RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
+connect sub-view), `RUSH_DEMO_MODELS` (Manage models). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -116,6 +118,15 @@ redirects the config dir (the harness uses a temp one).
   credentials are always called **API keys**, never "accounts", in user-facing
   copy. "Manage models" opens Settings to add a key when a provider has none
   rather than showing an error.
+- **Integrations & model visibility**: the model picker's `+` and Settings'
+  **Manage integrations** button open the **Integrations** catalog (searchable
+  list of services grouped Popular / Services). Connecting one adds a
+  `ProviderConfig` with `base_url`, `default_model` and an `api_key_env` account,
+  then loads its models — the key itself stays in the environment. The sliders
+  button opens **Manage models**: every provider's models in collapsible groups,
+  each with an on/off switch that persists a `provider/model` key in
+  `Config::hidden_models`; hidden models never appear in the normal selector.
+  Manage models proactively fetches model lists for all connected providers.
 - **Uniform spacing**: global `item_spacing = (8, 8)`; tool strip uses `(6, 6)`.
 - Sidebar tab kinds also reachable only from the command palette (`Ctrl+P`):
   "Project files", "Search in files", "Source control", "Skills & MCP".

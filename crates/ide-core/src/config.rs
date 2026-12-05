@@ -164,6 +164,9 @@ pub struct Config {
     pub skills_dirs: Vec<PathBuf>,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    /// `provider/model` keys the user hid from the normal model selector.
+    #[serde(default)]
+    pub hidden_models: Vec<String>,
 }
 
 impl Config {
@@ -247,6 +250,7 @@ impl Config {
             projects: Vec::new(),
             skills_dirs: vec![Self::default_skills_dir()],
             mcp_servers: Vec::new(),
+            hidden_models: Vec::new(),
         }
     }
 
@@ -260,6 +264,23 @@ impl Config {
 
     pub fn provider_mut(&mut self, id: &str) -> Option<&mut ProviderConfig> {
         self.providers.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Whether a model is hidden from the normal model selector.
+    pub fn model_hidden(&self, provider: &str, model: &str) -> bool {
+        let key = format!("{provider}/{model}");
+        self.hidden_models.iter().any(|k| k == &key)
+    }
+
+    /// Hide or show a model in the normal model selector.
+    pub fn set_model_hidden(&mut self, provider: &str, model: &str, hidden: bool) {
+        let key = format!("{provider}/{model}");
+        let present = self.hidden_models.iter().any(|k| k == &key);
+        match (hidden, present) {
+            (true, false) => self.hidden_models.push(key),
+            (false, true) => self.hidden_models.retain(|k| k != &key),
+            _ => {}
+        }
     }
 
     /// Remember (or refresh) a project by path without duplicating it.

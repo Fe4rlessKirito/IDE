@@ -12,6 +12,18 @@
 
 ### Changed
 
+- **Integrations manager** — the model picker's `+` and a new **Manage
+  integrations** button in Settings open a catalog of connectable services
+  (Anthropic, OpenAI, OpenRouter, Google Gemini, GitHub Copilot, Ollama, Nvidia,
+  Baseten, Together, Groq, DeepSeek, Fireworks, xAI, Mistral, Cerebras,
+  Perplexity). Search filters the list; connecting one adds its provider + the
+  API-key env var, then loads its models. No accounts — the key itself stays in
+  the environment; only the variable name is stored.
+- **Manage models** — the model picker's sliders button opens a manager that
+  lists every model **grouped by provider** with a collapsible header and an
+  on/off switch. Switches hide/show a model in the normal model selector
+  (persisted as `hidden_models` in config). The list is fetched for every
+  connected provider, so it shows more than the active provider's models.
 - **Composer cleanup** — removed the scope label (`workspace` / file name) and the
   empty-state placeholder; the input, model selector and effort selector share one
   font and size (14px), and the model/effort text is the same muted style. The
