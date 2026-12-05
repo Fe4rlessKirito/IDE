@@ -188,6 +188,14 @@ pub struct UiPrefs {
     /// Disable the side-panel slide animation.
     #[serde(default)]
     pub reduce_motion: bool,
+    /// Maximum input tokens assembled per request; older turns are dropped when
+    /// a conversation would exceed it.
+    #[serde(default = "default_input_budget")]
+    pub input_budget_tokens: u32,
+}
+
+fn default_input_budget() -> u32 {
+    48_000
 }
 
 impl Default for UiPrefs {
@@ -197,6 +205,7 @@ impl Default for UiPrefs {
             show_side_panel: true,
             default_mode: String::new(),
             reduce_motion: false,
+            input_budget_tokens: default_input_budget(),
         }
     }
 }

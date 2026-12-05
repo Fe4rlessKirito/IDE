@@ -1105,6 +1105,8 @@ impl RushApp {
         let agent = agent.with_cancel(self.cancel.clone());
         let agent = agent.with_max_tokens(self.effort.max_tokens());
         let agent = agent.with_ledger(self.change_ledger.clone());
+        let agent =
+            agent.with_input_budget(self.core.config().ui.input_budget_tokens.max(1_000) as u64);
         let agent = match self.mode {
             AgentMode::Auto => agent.with_mode(PermissionMode::Auto),
             AgentMode::Ask => {
@@ -3080,7 +3082,7 @@ impl RushApp {
                 }
                 if let Some(usage) = self.last_usage {
                     if usage.input_tokens + usage.output_tokens > 0 {
-                        ui.label(
+                        let reply = ui.label(
                             egui::RichText::new(format!(
                                 "{} in · {} out",
                                 fmt_tokens(usage.input_tokens),
@@ -3089,6 +3091,17 @@ impl RushApp {
                             .color(theme::MUTED)
                             .size(10.5),
                         );
+                        let mut tip = format!(
+                            "{} input · {} output tokens this turn",
+                            usage.input_tokens, usage.output_tokens
+                        );
+                        if usage.cache_read_tokens > 0 {
+                            tip.push_str(&format!(
+                                "\n{} cached input tokens",
+                                usage.cache_read_tokens
+                            ));
+                        }
+                        reply.on_hover_text(tip);
                         ui.add_space(4.0);
                     }
                 }
@@ -4861,6 +4874,38 @@ impl RushApp {
                         ui.selectable_value(&mut prefs.default_mode, "plan".to_string(), "Plan");
                         ui.selectable_value(&mut prefs.default_mode, "ask".to_string(), "Ask");
                         ui.selectable_value(&mut prefs.default_mode, "auto".to_string(), "Auto");
+                    });
+            });
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Input budget")
+                        .strong()
+                        .size(12.5)
+                        .color(theme::TEXT),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Older turns are dropped once a conversation passes this many tokens.",
+                    )
+                    .color(theme::MUTED)
+                    .size(11.0),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("settings-budget")
+                    .selected_text(format!("{}k tokens", prefs.input_budget_tokens / 1000))
+                    .width(130.0)
+                    .show_ui(ui, |ui| {
+                        for k in [16u32, 32, 48, 64, 96, 128] {
+                            ui.selectable_value(
+                                &mut prefs.input_budget_tokens,
+                                k * 1000,
+                                format!("{k}k tokens"),
+                            );
+                        }
                     });
             });
         });

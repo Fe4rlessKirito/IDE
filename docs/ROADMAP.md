@@ -28,8 +28,9 @@ Pulled forward from later milestones and verified by tests:
   usage baseline (provider token usage captured per turn, shown in the header,
   with a system/conversation/tool-schema size estimate logged per request);
   tool-result capping in the request view (full text kept in history); an input
-  budget (`budgeted_messages`) that drops oldest turns at a user boundary with an
-  "omitted" note, leaving the saved transcript intact; and per-server tool
+  budget (`budgeted_messages`, selectable in Settings → General) that drops oldest
+  turns at a user boundary with an "omitted" note, leaving the saved transcript
+  intact; and per-server tool
   discovery (`connect_with_discovery`) that hides large MCP catalogs behind
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 

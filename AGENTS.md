@@ -173,9 +173,11 @@ redirects the config dir (the harness uses a temp one).
   `request_messages` **only** — the saved history keeps the full text, so the
   transcript is never truncated. `budgeted_messages` then drops the oldest turns
   (only at a `Role::User` boundary, so a `ToolUse`/`ToolResult` pair is never
-  split) until the request fits `DEFAULT_INPUT_BUDGET_TOKENS` (48k, override with
+  split) until the request fits `DEFAULT_INPUT_BUDGET_TOKENS` (48k, overridable with
   `Agent::with_input_budget`), prepending an "earlier conversation omitted" note.
-  Again the saved history is untouched.
+  Again the saved history is untouched. The GUI passes
+  `UiPrefs::input_budget_tokens` (Settings → General, 16k–128k) into
+  `start_turn`.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.

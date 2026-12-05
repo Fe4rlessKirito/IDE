@@ -57,7 +57,8 @@
   request view only; the saved history and transcript keep the full text. This
   stops one large file read or MCP dump from dominating a turn.
 - **Input budget** — the agent assembles each request within a token budget
-  (`DEFAULT_INPUT_BUDGET_TOKENS`, 48k): when history exceeds it, the oldest turns
+  (selectable in **Settings → General**: 16k–128k, default 48k, persisted as
+  `UiPrefs::input_budget_tokens`); when history exceeds it, the oldest turns
   are dropped at a user boundary (never splitting a tool call/result) and a short
   "earlier conversation omitted" note is prepended. The saved conversation is
   untouched, so long sessions keep working without losing the transcript.
