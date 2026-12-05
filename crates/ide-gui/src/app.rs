@@ -925,6 +925,35 @@ impl RushApp {
             app.symbols_path = Some(path);
             app.open_tool_tab(SidebarTab::Outline);
         }
+        if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
+            let path = std::path::PathBuf::from(
+                "C:/Users/marko/Downloads/IDE/crates/ide-lsp/src/client.rs",
+            );
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            app.files.push(OpenFile {
+                path: path.clone(),
+                text,
+                dirty: false,
+            });
+            app.active_file = Some(0);
+            let diagnostic = |line: u32, severity: u8| ide_lsp::Diagnostic {
+                range: ide_lsp::Range {
+                    start: ide_lsp::Position { line, character: 0 },
+                    end: ide_lsp::Position { line, character: 1 },
+                },
+                severity: Some(severity),
+                message: "sample".into(),
+                source: Some("rustc".into()),
+            };
+            app.diagnostics.insert(
+                path_key(&path),
+                FileDiagnostics {
+                    path,
+                    items: vec![diagnostic(40, 1), diagnostic(120, 2), diagnostic(300, 1)],
+                },
+            );
+            app.open_tool_tab(SidebarTab::Editor);
+        }
         if std::env::var_os("RUSH_DEMO_INTEGRATIONS").is_some() {
             app.show_integrations = true;
         }
@@ -3419,6 +3448,29 @@ impl RushApp {
         let goto_caret = self.pending_caret.take();
         let mut changed = false;
         let mut cursor = self.cursor;
+
+        // Diagnostic lines, for the minimap markers.
+        let active_key = path_key(&self.files[index].path);
+        let mut error_lines: HashSet<usize> = HashSet::new();
+        let mut warn_lines: HashSet<usize> = HashSet::new();
+        if let Some(entry) = self.diagnostics.get(&active_key) {
+            for diagnostic in &entry.items {
+                let line = diagnostic.range.start.line as usize;
+                match diagnostic.severity() {
+                    ide_lsp::Severity::Error => {
+                        error_lines.insert(line);
+                    }
+                    ide_lsp::Severity::Warning => {
+                        warn_lines.insert(line);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut scroll_offset = 0.0;
+        let mut viewport_height = 0.0;
+        let mut content_height = 0.0;
         {
             let text = &mut self.files[index].text;
             let goto_index = goto_caret.or_else(|| {
@@ -3440,40 +3492,69 @@ impl RushApp {
             };
 
             self.editor_rect = Some(ui.available_rect_before_wrap());
-            let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
-            if let Some(line) = goto_line {
-                let row_height = ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
-                area = area.vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
-            }
-            area.show(ui, |ui| {
-                let output = egui::TextEdit::multiline(text)
-                    .font(egui::TextStyle::Monospace)
-                    .code_editor()
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(30)
-                    .layouter(&mut layouter)
-                    .show(ui);
-                changed = output.response.changed();
-                if let Some(index) = goto_index {
-                    let mut state = output.state.clone();
-                    let position = egui::text::CCursor::new(index.min(text.chars().count()));
-                    state
-                        .cursor
-                        .set_char_range(Some(egui::text::CCursorRange::one(position)));
-                    state.store(ui.ctx(), output.response.id);
-                    output.response.request_focus();
-                }
-                if let Some(range) = output.cursor_range {
-                    let prefix: String = text.chars().take(range.primary.ccursor.index).collect();
-                    let line = prefix.matches('\n').count() + 1;
-                    let column = prefix
-                        .rsplit('\n')
-                        .next()
-                        .map(|line| line.chars().count())
-                        .unwrap_or(0)
-                        + 1;
-                    cursor = (line, column);
-                }
+            let minimap_width = 70.0;
+            let available = ui.available_size();
+            let body_width = (available.x - minimap_width - 8.0).max(120.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(body_width, available.y),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+                        if let Some(line) = goto_line {
+                            let row_height =
+                                ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
+                            area = area
+                                .vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
+                        }
+                        let out = area.show(ui, |ui| {
+                            let output = egui::TextEdit::multiline(text)
+                                .font(egui::TextStyle::Monospace)
+                                .code_editor()
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(30)
+                                .layouter(&mut layouter)
+                                .show(ui);
+                            changed = output.response.changed();
+                            if let Some(index) = goto_index {
+                                let mut state = output.state.clone();
+                                let position =
+                                    egui::text::CCursor::new(index.min(text.chars().count()));
+                                state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::one(position)));
+                                state.store(ui.ctx(), output.response.id);
+                                output.response.request_focus();
+                            }
+                            if let Some(range) = output.cursor_range {
+                                let prefix: String =
+                                    text.chars().take(range.primary.ccursor.index).collect();
+                                let line = prefix.matches('\n').count() + 1;
+                                let column = prefix
+                                    .rsplit('\n')
+                                    .next()
+                                    .map(|line| line.chars().count())
+                                    .unwrap_or(0)
+                                    + 1;
+                                cursor = (line, column);
+                            }
+                        });
+                        scroll_offset = out.state.offset.y;
+                        viewport_height = out.inner_rect.height();
+                        content_height = out.content_size.y;
+                    },
+                );
+                ui.add_space(4.0);
+                draw_minimap(
+                    ui,
+                    text.as_str(),
+                    egui::vec2(minimap_width, available.y),
+                    scroll_offset,
+                    viewport_height,
+                    content_height,
+                    &error_lines,
+                    &warn_lines,
+                );
             });
         }
         self.cursor = cursor;
@@ -7153,6 +7234,78 @@ fn completion_row(ui: &mut egui::Ui, label: &str) -> bool {
         theme::TEXT,
     );
     response.clicked()
+}
+
+/// A scaled-down overview of the file, with problem lines tinted and a viewport
+/// box showing what is currently visible.
+fn draw_minimap(
+    ui: &mut egui::Ui,
+    text: &str,
+    size: egui::Vec2,
+    scroll_y: f32,
+    viewport_height: f32,
+    content_height: f32,
+    error_lines: &HashSet<usize>,
+    warn_lines: &HashSet<usize>,
+) {
+    let (rect, _response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, egui::CornerRadius::same(4), theme::BG);
+    let inner = rect.shrink(4.0);
+    if inner.height() <= 0.0 {
+        return;
+    }
+
+    let lines: Vec<&str> = text.split('\n').collect();
+    let total = lines.len().max(1);
+    let step = (inner.height() / total as f32).clamp(0.4, 2.0);
+    let max_len = lines
+        .iter()
+        .map(|line| line.trim_end().chars().count())
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+
+    for (index, line) in lines.iter().enumerate() {
+        let y = inner.top() + index as f32 * step;
+        if y > inner.bottom() {
+            break;
+        }
+        let len = line.trim_end().chars().count();
+        if len == 0 {
+            continue;
+        }
+        let width = (len as f32 / max_len) * (inner.width() - 2.0);
+        let color = if error_lines.contains(&index) {
+            theme::DANGER
+        } else if warn_lines.contains(&index) {
+            theme::WARN
+        } else {
+            theme::BORDER
+        };
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(inner.left(), y),
+                egui::vec2(width.max(1.0), step.max(1.0)),
+            ),
+            egui::CornerRadius::same(0),
+            color,
+        );
+    }
+
+    if content_height > 0.0 {
+        let top = (scroll_y / content_height).clamp(0.0, 1.0);
+        let height = (viewport_height / content_height).clamp(0.0, 1.0);
+        let y = inner.top() + top * inner.height();
+        let h = (height * inner.height()).max(6.0);
+        painter.rect(
+            egui::Rect::from_min_size(egui::pos2(rect.left(), y), egui::vec2(rect.width(), h)),
+            egui::CornerRadius::same(3),
+            egui::Color32::from_white_alpha(8),
+            egui::Stroke::new(1.0, theme::MUTED),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// `(errors, warnings)` for the editor's Problems summary.

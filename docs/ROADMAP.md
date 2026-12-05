@@ -191,6 +191,8 @@ are not a meaningful share of input.
    Languages editor; and an end-to-end test against a fake server process.)**
 2. Integrated terminal via `portable-pty` with ANSI rendering.
 3. Custom rope editor widget: multi-cursor, inline diagnostics, minimap.
+   **(Partial: minimap with diagnostic markers landed; the rope-backed widget,
+   multi-cursor and click-to-scroll are still to do.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach.
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view.

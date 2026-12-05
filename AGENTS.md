@@ -67,7 +67,8 @@ picks the pane),
 connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
 (Problems tab with sample diagnostics), `RUSH_DEMO_OUTLINE` (Outline tab with
-sample symbols). `RUSH_CONFIG_DIR`
+sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
+diagnostics). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -150,6 +151,12 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **Editor minimap**: `draw_minimap` renders a scaled overview in a ~70px strip
+  beside the `TextEdit` (inside a `horizontal_top` with the scroll area). One
+  bar per line (width ∝ line length), a viewport box from
+  `ScrollAreaOutput.state.offset` / `inner_rect` / `content_size`, and
+  error/warning lines tinted from `diagnostics`. `RUSH_DEMO_MINIMAP` seeds a file
+  + diagnostics. Read-only (no click-to-scroll yet).
 - **LSP (`ide-lsp` + `ide-gui/lsp.rs`)**: `framing.rs` does `Content-Length`
   encode/read; `client.rs` spawns a server, awaits `initialize` (15s timeout),
   sends `initialized`, syncs a document (`didOpen`/`didChange`/`didClose`, full

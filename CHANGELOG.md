@@ -35,6 +35,9 @@
   list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
   **Settings → Languages** lets you enable/edit/add/remove language servers and
   reload them.
+- **Editor minimap** — a scaled overview of the file in a strip beside the code:
+  one bar per line, a viewport box showing what is scrolled into view, and
+  error/warning lines tinted red/amber from the LSP diagnostics.
 - **LSP editing** — signature help (`Ctrl+Shift+Space`, inline card), a document
   **Outline** tab listing symbols with click-to-jump, **format document**
   (`Shift+Alt+F`, applies the server's `TextEdit`s) and **rename symbol**
