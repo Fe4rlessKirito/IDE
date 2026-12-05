@@ -29,6 +29,12 @@
 
 ### Changed
 
+- **Home** — reworked to match the reference layout: the search bar sits above
+  the columns (placeholder `Search sessions in <folder>`), a projects rail on the
+  left with a **folder-plus** in its header for creating a project, and the
+  session list on the right. Projects and sessions now show a **letter avatar**
+  tinted by name; the selected project is highlighted; **New session** is a
+  bordered icon button.
 - **Settings** — now a full-window, two-pane page (left nav · content) with
   **General, Appearance, Controls, Extensions, Skills, About**. It is
   general-only: providers, models and API keys no longer live here (they are in

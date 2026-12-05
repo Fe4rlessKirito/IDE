@@ -682,6 +682,37 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_HOME").is_some() {
             app.show_home = true;
+            // Seed a handful of projects and sessions so the dashboard shows
+            // its real shape (avatars, selection, session list).
+            if app.core.config().projects.is_empty() {
+                for name in [
+                    "IDE",
+                    "Questions",
+                    "MangaRecap",
+                    "C:",
+                    "Audio-Fixer",
+                    "marko",
+                    "Virtualdisk",
+                    "Unturned Plugins",
+                ] {
+                    let id = app
+                        .core
+                        .config_mut()
+                        .remember_project(format!("C:/demo/{name}"));
+                    app.core.config_mut().set_project_name(id, name);
+                }
+                let _ = app.core.save();
+            }
+            if app.active_project.is_none() {
+                app.active_project = app.core.config().projects.first().map(|p| p.id);
+            }
+            if let Some(id) = app.active_project {
+                app.core.load_sessions(id);
+                if app.core.sessions(id).is_empty() {
+                    app.core.create_session(id, "Rust IDE inspired by opencode");
+                    app.core.create_session(id, "Settings redesign");
+                }
+            }
         }
         if std::env::var_os("RUSH_DEMO_TABS").is_some() {
             app.open_tool_tab(SidebarTab::Browser);
@@ -3576,90 +3607,96 @@ impl RushApp {
         });
     }
 
-    /// The Home surface: search, projects, and sessions.
+    /// The Home surface: a search bar over a projects rail and the session list.
     fn home_dashboard(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_size();
-        let width = (available.x - 80.0).clamp(560.0, 1080.0);
-        let side = ((available.x - width) * 0.5).max(0.0);
+        let content = (available.x - 88.0).clamp(600.0, 1080.0);
+        let side = ((available.x - content) * 0.5).max(0.0);
+        let rail = 258.0;
+        let gap = 40.0;
+        let region = (content - rail - gap).max(220.0);
+
+        let folder = self
+            .active_project
+            .and_then(|id| {
+                self.core
+                    .config()
+                    .projects
+                    .iter()
+                    .find(|project| project.id == id)
+                    .map(|project| project.name.clone())
+            })
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+            })
+            .unwrap_or_else(|| "sessions".into());
+        let search_hint = format!("Search sessions in {folder}");
 
         ui.horizontal(|ui| {
             ui.add_space(side);
             ui.allocate_ui_with_layout(
-                egui::vec2(width, available.y),
+                egui::vec2(content, available.y),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    ui.add_space(26.0);
+                    ui.add_space(24.0);
 
-                    let search_width = (width * 0.62).min(640.0);
+                    // The search bar sits above the columns, aligned with the
+                    // session list to the right of the projects rail.
                     ui.horizontal(|ui| {
-                        ui.add_space((width - search_width) * 0.5);
+                        ui.add_space(rail + gap);
                         egui::Frame::NONE
                             .fill(theme::PANEL)
                             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                            .corner_radius(egui::CornerRadius::same(9))
-                            .inner_margin(egui::Margin::symmetric(12, 6))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(12, 7))
                             .show(ui, |ui| {
-                                ui.set_width(search_width - 24.0);
+                                ui.set_min_width(region - 24.0);
                                 ui.horizontal(|ui| {
                                     icons::icon(ui, icons::Icon::Search, 14.0, theme::MUTED);
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.home_query)
                                             .frame(false)
-                                            .hint_text("Search sessions")
+                                            .hint_text(search_hint.clone())
                                             .desired_width(f32::INFINITY),
                                     );
                                 });
                             });
                     });
 
-                    ui.add_space(24.0);
+                    ui.add_space(26.0);
+
                     ui.horizontal_top(|ui| {
-                        // Projects.
+                        // Projects rail.
                         ui.allocate_ui_with_layout(
-                            egui::vec2(width * 0.36, 0.0),
+                            egui::vec2(rail, 0.0),
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 ui.horizontal(|ui| {
-                                    icons::icon(ui, icons::Icon::Folder, 13.0, theme::MUTED);
                                     ui.label(
                                         egui::RichText::new("Projects")
                                             .color(theme::MUTED)
                                             .size(12.0),
                                     );
-                                });
-                                ui.add_space(4.0);
-
-                                // A clear "New project" affordance, styled like a
-                                // project row so it is easy to find.
-                                let (new_rect, new_response) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), 30.0),
-                                    egui::Sense::click(),
-                                );
-                                if new_response.hovered() {
-                                    ui.painter().rect_filled(
-                                        new_rect,
-                                        egui::CornerRadius::same(7),
-                                        theme::PANEL,
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if icons::icon_button(
+                                                ui,
+                                                icons::Icon::FolderPlus,
+                                                20.0,
+                                                theme::MUTED,
+                                            )
+                                            .on_hover_text("New project")
+                                            .clicked()
+                                            {
+                                                self.new_project();
+                                            }
+                                        },
                                     );
-                                }
-                                icons::paint(
-                                    ui.painter(),
-                                    egui::pos2(new_rect.left() + 16.0, new_rect.center().y),
-                                    14.0,
-                                    theme::ACCENT,
-                                    icons::Icon::FolderPlus,
-                                );
-                                ui.painter().text(
-                                    egui::pos2(new_rect.left() + 34.0, new_rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    "New project",
-                                    egui::FontId::proportional(12.5),
-                                    theme::ACCENT,
-                                );
-                                if new_response.clicked() {
-                                    self.new_project();
-                                }
-                                ui.add_space(2.0);
+                                });
+                                ui.add_space(6.0);
 
                                 let projects = self.core.config().projects.clone();
                                 let mut chosen = None;
@@ -3680,27 +3717,11 @@ impl RushApp {
                                             },
                                         );
                                     }
-                                    let letter = project
-                                        .name
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".into());
-                                    let badge = egui::Rect::from_center_size(
+                                    letter_badge(
+                                        ui.painter(),
                                         egui::pos2(rect.left() + 16.0, rect.center().y),
-                                        egui::vec2(18.0, 18.0),
-                                    );
-                                    ui.painter().rect_filled(
-                                        badge,
-                                        egui::CornerRadius::same(5),
+                                        &first_letter(&project.name),
                                         project_color(&project.name),
-                                    );
-                                    ui.painter().text(
-                                        badge.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        letter,
-                                        egui::FontId::proportional(10.0),
-                                        theme::BG,
                                     );
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 34.0, rect.center().y),
@@ -3717,9 +3738,7 @@ impl RushApp {
                                     self.select_project(id);
                                 }
 
-                                ui.add_space(10.0);
-                                ui.separator();
-                                ui.add_space(6.0);
+                                ui.add_space(18.0);
                                 if home_action(ui, icons::Icon::Gear, "Settings") {
                                     self.show_settings = true;
                                 }
@@ -3729,7 +3748,7 @@ impl RushApp {
                             },
                         );
 
-                        ui.add_space(40.0);
+                        ui.add_space(gap);
 
                         // Sessions.
                         ui.allocate_ui_with_layout(
@@ -3743,17 +3762,30 @@ impl RushApp {
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            if ui.button("New session").clicked() {
+                                            if ghost_button(ui, icons::Icon::Edit, "New session") {
                                                 self.new_session_from_home();
                                             }
                                         },
                                     );
                                 });
-                                ui.add_space(6.0);
+                                ui.add_space(8.0);
 
                                 let query = self.home_query.to_lowercase();
                                 let mut opened: Option<ide_core::Session> = None;
                                 if let Some(project_id) = self.active_project {
+                                    let (letter, color) = self
+                                        .core
+                                        .config()
+                                        .projects
+                                        .iter()
+                                        .find(|project| project.id == project_id)
+                                        .map(|project| {
+                                            (
+                                                first_letter(&project.name),
+                                                project_color(&project.name),
+                                            )
+                                        })
+                                        .unwrap_or_else(|| ("?".into(), theme::MUTED));
                                     let sessions: Vec<ide_core::Session> = self
                                         .core
                                         .sessions(project_id)
@@ -3788,15 +3820,14 @@ impl RushApp {
                                                 },
                                             );
                                         }
-                                        icons::paint(
+                                        letter_badge(
                                             ui.painter(),
-                                            egui::pos2(rect.left() + 14.0, rect.center().y),
-                                            13.0,
-                                            theme::MUTED,
-                                            icons::Icon::List,
+                                            egui::pos2(rect.left() + 16.0, rect.center().y),
+                                            &letter,
+                                            color,
                                         );
                                         ui.painter().text(
-                                            egui::pos2(rect.left() + 30.0, rect.center().y),
+                                            egui::pos2(rect.left() + 34.0, rect.center().y),
                                             egui::Align2::LEFT_CENTER,
                                             truncate_chars(&session.title, 64),
                                             egui::FontId::proportional(12.5),
@@ -6158,6 +6189,71 @@ fn home_action(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
         label,
         egui::FontId::proportional(12.0),
         theme::MUTED,
+    );
+    response.clicked()
+}
+
+/// The first letter of a name, uppercased (for the little square badges).
+fn first_letter(name: &str) -> String {
+    name.chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "?".into())
+}
+
+/// A rounded tile holding a single letter, tinted toward `color` — the project
+/// and session avatar.
+fn letter_badge(painter: &egui::Painter, center: egui::Pos2, letter: &str, color: egui::Color32) {
+    let rect = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
+    let tile = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 46);
+    painter.rect_filled(rect, egui::CornerRadius::same(5), tile);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        letter,
+        egui::FontId::proportional(10.5),
+        color,
+    );
+}
+
+/// A small bordered button with an icon and a label (e.g. "New session").
+fn ghost_button(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
+    let text = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_string(),
+            egui::FontId::proportional(12.0),
+            theme::TEXT,
+        )
+        .size()
+        .x;
+    let width = 26.0 + text + 12.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+    let fill = if response.hovered() {
+        theme::ELEVATED
+    } else {
+        theme::PANEL
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(7),
+        fill,
+        egui::Stroke::new(1.0, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    icons::paint(
+        ui.painter(),
+        egui::pos2(rect.left() + 13.0, rect.center().y),
+        13.0,
+        theme::MUTED,
+        icon,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        theme::TEXT,
     );
     response.clicked()
 }

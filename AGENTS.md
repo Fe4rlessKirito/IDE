@@ -142,8 +142,15 @@ redirects the config dir (the harness uses a temp one).
   registry to sub-agents so they cannot recurse. `ide-agent::TaskTool`.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
-  glyph. The Home dashboard's Projects section header uses `Folder`, and a
-  first-class **New project** row sits at the top of the project list.
+  glyph, shown as an icon button in the Home projects header.
+- **Home dashboard** (`home_dashboard`): the search bar sits **above** the
+  columns, aligned with the sessions list (placeholder `Search sessions in
+  <folder>`). Left rail = **Projects** (header label + `FolderPlus` button, then
+  rows with a name-tinted **letter avatar**; the active project is a filled
+  pill) and **Settings / Help** beneath. Right region = **Today** header with a
+  bordered **New session** icon button (`ghost_button`), then session rows that
+  carry the active project's letter avatar. Badges via `letter_badge` /
+  `first_letter`. `RUSH_DEMO_HOME` seeds demo projects + sessions.
 - **New project**: `new_project()` opens the native folder dialog (`rfd`) on a
   worker thread (the result is polled), then `new_project_modal` names the
   project (defaults to the folder name; renamable via `Config::set_project_name`)
