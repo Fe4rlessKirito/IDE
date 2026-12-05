@@ -72,6 +72,29 @@ pub struct CompletionItem {
     pub insert_text: String,
 }
 
+/// A text replacement at a range (formatting, rename).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit {
+    pub range: Range,
+    pub new_text: String,
+}
+
+/// Edits to apply to one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEdits {
+    pub uri: String,
+    pub edits: Vec<TextEdit>,
+}
+
+/// One entry in a document outline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Symbol {
+    pub name: String,
+    /// LSP `SymbolKind` (1 = file … 26 = type parameter).
+    pub kind: u32,
+    pub line: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

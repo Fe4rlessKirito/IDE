@@ -35,9 +35,15 @@
   list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
   **Settings → Languages** lets you enable/edit/add/remove language servers and
   reload them.
+- **LSP editing** — signature help (`Ctrl+Shift+Space`, inline card), a document
+  **Outline** tab listing symbols with click-to-jump, **format document**
+  (`Shift+Alt+F`, applies the server's `TextEdit`s) and **rename symbol**
+  (`F2`, a small dialog that applies a `WorkspaceEdit` across open buffers and
+  files on disk).
 - **LSP end-to-end test** — a tiny fake language-server binary is spawned as a
   real child process by an integration test that drives the client through
-  `initialize`, diagnostics, hover, definition, completion and shutdown.
+  `initialize`, diagnostics, hover, definition, completion, signature help,
+  document symbols, formatting, rename and shutdown.
 - **MCP tool discovery** — MCP servers with more than 12 tools are now hidden
   behind three meta-tools (`search_mcp_tools`, `describe_mcp_tool`,
   `call_mcp_tool`) backed by an in-memory catalog captured at connect time, so

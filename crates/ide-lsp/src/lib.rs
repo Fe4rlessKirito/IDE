@@ -9,7 +9,8 @@ pub mod client;
 pub mod framing;
 pub mod types;
 
-pub use client::{LspClient, LspError, LspEvent};
+pub use client::{apply_text_edits, LspClient, LspError, LspEvent};
 pub use types::{
-    CompletionItem, Diagnostic, Location, Position, PublishDiagnosticsParams, Range, Severity,
+    CompletionItem, Diagnostic, FileEdits, Location, Position, PublishDiagnosticsParams, Range,
+    Severity, Symbol, TextEdit,
 };

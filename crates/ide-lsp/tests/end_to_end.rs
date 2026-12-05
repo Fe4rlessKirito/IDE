@@ -75,5 +75,44 @@ async fn talks_to_a_real_server_process() {
         .unwrap();
     assert!(completions.iter().any(|item| item.label == "println!"));
 
+    let signatures = client
+        .signature_help(
+            "file:///fake/a.rs",
+            Position {
+                line: 0,
+                character: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(signatures, vec!["fn f(a: i32) -> i32"]);
+
+    let symbols = client.document_symbols("file:///fake/a.rs").await.unwrap();
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols[0].name, "main");
+
+    let edits = client.formatting("file:///fake/a.rs", 4).await.unwrap();
+    assert_eq!(
+        ide_lsp::apply_text_edits("body text", &edits),
+        "formatted text"
+    );
+
+    let rename = client
+        .rename(
+            "file:///fake/a.rs",
+            Position {
+                line: 0,
+                character: 4,
+            },
+            "renamed",
+        )
+        .await
+        .unwrap();
+    assert_eq!(rename.len(), 1);
+    assert_eq!(
+        ide_lsp::apply_text_edits("fn main() {}", &rename[0].edits),
+        "fn renamed() {}"
+    );
+
     client.shutdown().await;
 }

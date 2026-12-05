@@ -14,7 +14,8 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 
 use crate::framing;
 use crate::types::{
-    CompletionItem, Diagnostic, Location, Position, PublishDiagnosticsParams, Range,
+    CompletionItem, Diagnostic, FileEdits, Location, Position, PublishDiagnosticsParams, Range,
+    Symbol, TextEdit,
 };
 
 #[derive(Debug, Clone)]
@@ -153,7 +154,10 @@ impl LspClient {
                             "publishDiagnostics": { "relatedInformation": false },
                             "hover": { "contentFormat": ["plaintext"] },
                             "definition": { "linkSupport": true },
-                            "completion": { "completionItem": { "snippetSupport": false } }
+                            "completion": { "completionItem": { "snippetSupport": false } },
+                            "signatureHelp": { "signatureInformation": { "documentationFormat": ["plaintext"] } },
+                            "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
+                            "rename": { "prepareSupport": false }
                         }
                     }
                 }),
@@ -289,6 +293,70 @@ impl LspClient {
         Ok(parse_completions(&result))
     }
 
+    /// Signature help at a position (signature labels).
+    pub async fn signature_help(
+        &mut self,
+        uri: &str,
+        position: Position,
+    ) -> Result<Vec<String>, LspError> {
+        let result = self
+            .request(
+                "textDocument/signatureHelp",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(parse_signatures(&result))
+    }
+
+    /// The document outline.
+    pub async fn document_symbols(&mut self, uri: &str) -> Result<Vec<Symbol>, LspError> {
+        let result = self
+            .request(
+                "textDocument/documentSymbol",
+                json!({ "textDocument": { "uri": uri } }),
+            )
+            .await?;
+        Ok(parse_symbols(&result))
+    }
+
+    /// Whole-document formatting edits.
+    pub async fn formatting(
+        &mut self,
+        uri: &str,
+        tab_size: u32,
+    ) -> Result<Vec<TextEdit>, LspError> {
+        let result = self
+            .request(
+                "textDocument/formatting",
+                json!({
+                    "textDocument": { "uri": uri },
+                    "options": { "tabSize": tab_size, "insertSpaces": true }
+                }),
+            )
+            .await?;
+        Ok(parse_text_edits(&result))
+    }
+
+    /// Rename edits grouped by file.
+    pub async fn rename(
+        &mut self,
+        uri: &str,
+        position: Position,
+        new_name: &str,
+    ) -> Result<Vec<FileEdits>, LspError> {
+        let result = self
+            .request(
+                "textDocument/rename",
+                json!({
+                    "textDocument": { "uri": uri },
+                    "position": position,
+                    "newName": new_name
+                }),
+            )
+            .await?;
+        Ok(parse_workspace_edit(&result))
+    }
+
     /// Non-blocking poll of the event stream (diagnostics, logs, exit).
     pub fn try_recv(&mut self) -> Option<LspEvent> {
         self.events.try_recv().ok()
@@ -386,6 +454,142 @@ fn parse_completions(value: &Value) -> Vec<CompletionItem> {
         .collect()
 }
 
+fn parse_signatures(value: &Value) -> Vec<String> {
+    let Some(signatures) = value.get("signatures").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    signatures
+        .iter()
+        .filter_map(|signature| {
+            signature
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+fn parse_symbols(value: &Value) -> Vec<Symbol> {
+    let Some(array) = value.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in array {
+        collect_symbol(item, &mut out);
+    }
+    out
+}
+
+fn collect_symbol(item: &Value, out: &mut Vec<Symbol>) {
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let kind = item.get("kind").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let line = item
+        .get("range")
+        .and_then(|range| range.get("start"))
+        .and_then(|start| start.get("line"))
+        .and_then(Value::as_u64)
+        .or_else(|| {
+            item.get("location")
+                .and_then(|location| location.get("range"))
+                .and_then(|range| range.get("start"))
+                .and_then(|start| start.get("line"))
+                .and_then(Value::as_u64)
+        })
+        .unwrap_or(0) as u32;
+    if !name.is_empty() {
+        out.push(Symbol { name, kind, line });
+    }
+    if let Some(children) = item.get("children").and_then(Value::as_array) {
+        for child in children {
+            collect_symbol(child, out);
+        }
+    }
+}
+
+fn parse_text_edits(value: &Value) -> Vec<TextEdit> {
+    let Some(array) = value.as_array() else {
+        return Vec::new();
+    };
+    array
+        .iter()
+        .filter_map(|item| {
+            let range: Range = serde_json::from_value(item.get("range")?.clone()).ok()?;
+            let new_text = item
+                .get("newText")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            Some(TextEdit { range, new_text })
+        })
+        .collect()
+}
+
+fn parse_workspace_edit(value: &Value) -> Vec<FileEdits> {
+    let mut out = Vec::new();
+    if let Some(changes) = value.get("changes").and_then(Value::as_object) {
+        for (uri, edits) in changes {
+            out.push(FileEdits {
+                uri: uri.clone(),
+                edits: parse_text_edits(edits),
+            });
+        }
+    }
+    if let Some(changes) = value.get("documentChanges").and_then(Value::as_array) {
+        for change in changes {
+            let Some(uri) = change
+                .get("textDocument")
+                .and_then(|document| document.get("uri"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let edits = change
+                .get("edits")
+                .map(parse_text_edits)
+                .unwrap_or_default();
+            out.push(FileEdits {
+                uri: uri.to_string(),
+                edits,
+            });
+        }
+    }
+    out
+}
+
+/// Apply LSP text edits to a buffer. Edits are applied back-to-front so earlier
+/// offsets stay valid.
+pub fn apply_text_edits(text: &str, edits: &[TextEdit]) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    let mut ordered: Vec<&TextEdit> = edits.iter().collect();
+    ordered
+        .sort_by_key(|edit| std::cmp::Reverse((edit.range.start.line, edit.range.start.character)));
+    for edit in ordered {
+        let start = char_offset(&chars, edit.range.start);
+        let end = char_offset(&chars, edit.range.end);
+        let end = end.clamp(start, chars.len());
+        let start = start.min(chars.len());
+        let replacement: Vec<char> = edit.new_text.chars().collect();
+        chars.splice(start..end, replacement);
+    }
+    chars.into_iter().collect()
+}
+
+fn char_offset(chars: &[char], position: Position) -> usize {
+    let mut index = 0;
+    let mut line = 0;
+    while line < position.line && index < chars.len() {
+        if chars[index] == '\n' {
+            line += 1;
+        }
+        index += 1;
+    }
+    (index + position.character as usize).min(chars.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,5 +599,73 @@ mod tests {
         let result =
             LspClient::spawn("definitely-not-a-real-lsp-binary-rush", &[], "file:///tmp").await;
         assert!(result.is_err(), "a missing server should error, not hang");
+    }
+
+    #[test]
+    fn applies_edits_back_to_front() {
+        let text = "hello world";
+        let edits = vec![
+            TextEdit {
+                range: Range {
+                    start: Position {
+                        line: 0,
+                        character: 0,
+                    },
+                    end: Position {
+                        line: 0,
+                        character: 5,
+                    },
+                },
+                new_text: "hi".into(),
+            },
+            TextEdit {
+                range: Range {
+                    start: Position {
+                        line: 0,
+                        character: 6,
+                    },
+                    end: Position {
+                        line: 0,
+                        character: 11,
+                    },
+                },
+                new_text: "there".into(),
+            },
+        ];
+        assert_eq!(apply_text_edits(text, &edits), "hi there");
+    }
+
+    #[test]
+    fn parses_signatures_symbols_and_renames() {
+        let signatures = serde_json::json!({ "signatures": [ { "label": "fn f(a: i32)" } ] });
+        assert_eq!(parse_signatures(&signatures), vec!["fn f(a: i32)"]);
+
+        let symbols = serde_json::json!([
+            {
+                "name": "outer",
+                "kind": 12,
+                "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } },
+                "children": [
+                    { "name": "inner", "kind": 6, "range": { "start": { "line": 2, "character": 0 }, "end": { "line": 2, "character": 0 } } }
+                ]
+            }
+        ]);
+        let parsed = parse_symbols(&symbols);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].name, "outer");
+        assert_eq!(parsed[1].name, "inner");
+        assert_eq!(parsed[1].line, 2);
+
+        let rename = serde_json::json!({
+            "changes": {
+                "file:///a.rs": [
+                    { "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } }, "newText": "x" }
+                ]
+            }
+        });
+        let files = parse_workspace_edit(&rename);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].edits.len(), 1);
+        assert_eq!(files[0].edits[0].new_text, "x");
     }
 }

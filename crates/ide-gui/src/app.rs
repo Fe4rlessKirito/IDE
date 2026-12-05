@@ -276,6 +276,7 @@ enum SidebarTab {
     Browser,
     Tools,
     Diagnostics,
+    Outline,
 }
 
 impl SidebarTab {
@@ -292,6 +293,7 @@ impl SidebarTab {
             SidebarTab::Terminal => "Terminal",
             SidebarTab::Browser => "Browser",
             SidebarTab::Diagnostics => "Problems",
+            SidebarTab::Outline => "Outline",
         }
     }
 
@@ -307,6 +309,7 @@ impl SidebarTab {
             SidebarTab::Terminal => icons::Icon::Terminal,
             SidebarTab::Browser => icons::Icon::Globe,
             SidebarTab::Diagnostics => icons::Icon::Alert,
+            SidebarTab::Outline => icons::Icon::List,
         }
     }
 }
@@ -371,6 +374,15 @@ pub struct RushApp {
     editor_rect: Option<egui::Rect>,
     /// Exact caret (char index) to restore after inserting a completion.
     pending_caret: Option<usize>,
+    signature_help: Vec<String>,
+    signature_request: Option<u64>,
+    symbols: Vec<ide_lsp::Symbol>,
+    symbols_request: Option<u64>,
+    symbols_path: Option<PathBuf>,
+    format_request: Option<u64>,
+    rename_request: Option<u64>,
+    rename_open: bool,
+    rename_input: String,
 
     search_query: String,
     search_case: bool,
@@ -589,6 +601,15 @@ impl RushApp {
             completion_items: Vec::new(),
             editor_rect: None,
             pending_caret: None,
+            signature_help: Vec::new(),
+            signature_request: None,
+            symbols: Vec::new(),
+            symbols_request: None,
+            symbols_path: None,
+            format_request: None,
+            rename_request: None,
+            rename_open: false,
+            rename_input: String::new(),
 
             search_query: String::new(),
             search_case: false,
@@ -1041,6 +1062,42 @@ impl RushApp {
         }
     }
 
+    fn rename_modal(&mut self, ctx: &egui::Context) {
+        if !self.rename_open {
+            return;
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        let closed = modal(ctx, "rename", "Rename symbol", 420.0, |ui| {
+            ui.label(egui::RichText::new("New name").strong().size(12.5));
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.rename_input).desired_width(f32::INFINITY),
+            );
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                submit = true;
+            }
+            response.request_focus();
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::primary_button(ui, "Rename").clicked() {
+                        submit = true;
+                    }
+                });
+            });
+        });
+        if submit {
+            self.rename_open = false;
+            let name = self.rename_input.clone();
+            self.request_rename(name);
+        } else if cancel || closed {
+            self.rename_open = false;
+        }
+    }
+
     fn open_project(&mut self) {
         let raw = self.project_path.trim().to_string();
         if raw.is_empty() {
@@ -1191,8 +1248,84 @@ impl RushApp {
                         self.completion_items = items;
                     }
                 }
+                LspUpdate::SignatureHelp { id, signatures } => {
+                    if self.signature_request == Some(id) {
+                        self.signature_request = None;
+                        self.signature_help = signatures;
+                    }
+                }
+                LspUpdate::Symbols { id, symbols } => {
+                    if self.symbols_request == Some(id) {
+                        self.symbols_request = None;
+                        self.symbols_path = self
+                            .active_file
+                            .and_then(|index| self.files.get(index))
+                            .map(|file| file.path.clone());
+                        self.symbols = symbols;
+                    }
+                }
+                LspUpdate::Format { id, edits } => {
+                    if self.format_request == Some(id) {
+                        self.format_request = None;
+                        self.apply_format(edits);
+                    }
+                }
+                LspUpdate::Rename { id, files } => {
+                    if self.rename_request == Some(id) {
+                        self.rename_request = None;
+                        self.apply_rename(files);
+                    }
+                }
             }
         }
+    }
+
+    fn apply_format(&mut self, edits: Vec<ide_lsp::TextEdit>) {
+        if edits.is_empty() {
+            self.status = "already formatted".into();
+            return;
+        }
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(file) = self.files.get_mut(index) else {
+            return;
+        };
+        file.text = ide_lsp::apply_text_edits(&file.text, &edits);
+        file.dirty = true;
+        self.status = "formatted".into();
+        self.lsp_dirty_at = Some(Instant::now());
+    }
+
+    fn apply_rename(&mut self, files: Vec<ide_lsp::FileEdits>) {
+        if files.is_empty() {
+            self.status = "nothing to rename".into();
+            return;
+        }
+        let mut changed = 0;
+        for file in files {
+            let Some(path) = crate::lsp::uri_to_path(&file.uri) else {
+                continue;
+            };
+            let key = path_key(&path);
+            if let Some(index) = self
+                .files
+                .iter()
+                .position(|open| path_key(&open.path) == key)
+            {
+                let new_text = ide_lsp::apply_text_edits(&self.files[index].text, &file.edits);
+                self.files[index].text = new_text;
+                self.files[index].dirty = true;
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                let new_text = ide_lsp::apply_text_edits(&text, &file.edits);
+                if std::fs::write(&path, new_text).is_ok() {
+                    changed += 1;
+                }
+            }
+            self.lsp_opened.remove(&key);
+        }
+        self.lsp_dirty_at = Some(Instant::now());
+        self.status = format!("renamed {changed} file(s)");
     }
 
     /// The LSP position for the editor cursor (0-based line/character).
@@ -1245,6 +1378,70 @@ impl RushApp {
         self.completion_request = Some(id);
         if let Some(lsp) = self.lsp.as_ref() {
             lsp.completion(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_signature(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.signature_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.signature_help(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_symbols(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.symbols_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.symbols(id, &path);
+        }
+    }
+
+    fn request_format(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.format_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.format(id, &path);
+        }
+    }
+
+    fn request_rename(&mut self, new_name: String) {
+        let name = new_name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.rename_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.rename(id, &path, self.lsp_position(), &name);
         }
     }
 
@@ -2534,6 +2731,11 @@ impl RushApp {
             "Search in files",
             "Source control",
             "Problems",
+            "Outline",
+            "Go to definition",
+            "Completion",
+            "Format document",
+            "Rename symbol",
             "Skills & MCP",
             "Fetch models",
             "Test provider",
@@ -2573,6 +2775,16 @@ impl RushApp {
             "Search in files" => self.open_tool_tab(SidebarTab::Search),
             "Source control" => self.open_tool_tab(SidebarTab::Git),
             "Problems" => self.open_tool_tab(SidebarTab::Diagnostics),
+            "Outline" => self.open_tool_tab(SidebarTab::Outline),
+            "Go to definition" => self.request_definition(),
+            "Completion" => self.request_completion(),
+            "Format document" => self.request_format(),
+            "Rename symbol" => {
+                if self.active_file.is_some() {
+                    self.rename_open = true;
+                    self.rename_input.clear();
+                }
+            }
             "Skills & MCP" => self.open_tool_tab(SidebarTab::Tools),
             "Fetch models" => {
                 self.fetch_models();
@@ -2928,6 +3140,7 @@ impl RushApp {
                         Some(SidebarTab::Terminal) => self.terminal_content(ui),
                         Some(SidebarTab::Browser) => self.browser_content(ui),
                         Some(SidebarTab::Diagnostics) => self.diagnostics_content(ui),
+                        Some(SidebarTab::Outline) => self.outline_content(ui),
                         None => {
                             ui.add_space(8.0);
                             ui.label(
@@ -3017,6 +3230,9 @@ impl RushApp {
                     }
                     if option_row(ui, icons::Icon::Alert, "Problems", "") {
                         chosen = Some(SidebarTab::Diagnostics);
+                    }
+                    if option_row(ui, icons::Icon::List, "Outline", "") {
+                        chosen = Some(SidebarTab::Outline);
                     }
                 },
             );
@@ -3141,6 +3357,36 @@ impl RushApp {
             ui.add_space(4.0);
             if close {
                 self.hover_text = None;
+            }
+        }
+
+        if !self.signature_help.is_empty() {
+            let mut dismiss = false;
+            let signature = self.signature_help.join("\n");
+            egui::Frame::NONE
+                .fill(theme::PANEL_ALT)
+                .corner_radius(egui::CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.label(
+                            egui::RichText::new(signature)
+                                .color(theme::TEXT)
+                                .size(11.5)
+                                .monospace(),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            if icons::icon_button(ui, icons::Icon::Close, 16.0, theme::MUTED)
+                                .clicked()
+                            {
+                                dismiss = true;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
+            if dismiss {
+                self.signature_help.clear();
             }
         }
 
@@ -3319,6 +3565,98 @@ impl RushApp {
 
         if let Some((path, line)) = jump {
             self.open_file(path);
+            self.pending_goto_line = Some(line);
+        }
+    }
+
+    /// The Outline tools tab: document symbols from the language server.
+    fn outline_content(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::List, icons::GLYPH, theme::MUTED);
+            theme::section_label(ui, "Outline");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::ghost_button(ui, "Refresh").clicked() {
+                    self.request_symbols();
+                }
+            });
+        });
+        ui.separator();
+
+        let Some(index) = self.active_file else {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("Open a file to see its symbols.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        };
+        let path = self.files.get(index).map(|file| file.path.clone());
+        if self.lsp.is_none() {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("No language server configured.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        }
+        if let Some(path) = &path {
+            if self.symbols_path.as_ref() != Some(path) && self.symbols_request.is_none() {
+                self.request_symbols();
+            }
+        }
+        if self.symbols.is_empty() {
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("No symbols (yet).")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        }
+
+        let mut jump: Option<usize> = None;
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for symbol in &self.symbols {
+                    let indent = if matches!(symbol.kind, 5 | 11 | 12) {
+                        0.0
+                    } else {
+                        12.0
+                    };
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 22.0),
+                        egui::Sense::click(),
+                    );
+                    if response.hovered() {
+                        ui.painter().rect_filled(
+                            rect,
+                            egui::CornerRadius::same(5),
+                            theme::ELEVATED,
+                        );
+                    }
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 8.0 + indent, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        &symbol.name,
+                        egui::FontId::proportional(12.0),
+                        theme::TEXT,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 8.0, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        (symbol.line + 1).to_string(),
+                        egui::FontId::proportional(10.0),
+                        theme::MUTED,
+                    );
+                    if response.clicked() {
+                        jump = Some(symbol.line as usize + 1);
+                    }
+                }
+            });
+        if let Some(line) = jump {
             self.pending_goto_line = Some(line);
         }
     }
@@ -5426,6 +5764,9 @@ impl RushApp {
             ("Ctrl+Alt+H", "Hover at the cursor"),
             ("F12", "Go to definition"),
             ("Ctrl+Space", "Completion"),
+            ("Ctrl+Shift+Space", "Signature help"),
+            ("F2", "Rename symbol"),
+            ("Shift+Alt+F", "Format document"),
             ("Ctrl+Enter", "Send the message"),
             ("Shift+Tab", "Cycle Plan / Ask / Auto"),
             ("Esc", "Stop the running turn / dismiss"),
@@ -5784,14 +6125,26 @@ impl eframe::App for RushApp {
         if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
             self.request_definition();
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Space)) {
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::Space)) {
+            self.request_signature();
+        }
+        if ctx.input(|i| i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::Space))
+        {
             self.request_completion();
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::H)) {
             self.request_hover();
         }
+        if ctx.input(|i| i.key_pressed(egui::Key::F2)) && self.active_file.is_some() {
+            self.rename_open = true;
+            self.rename_input.clear();
+        }
+        if ctx.input(|i| i.modifiers.shift && i.modifiers.alt && i.key_pressed(egui::Key::F)) {
+            self.request_format();
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.hover_text = None;
+            self.signature_help.clear();
             self.completion_items.clear();
             self.completion_request = None;
         }
@@ -5831,6 +6184,7 @@ impl eframe::App for RushApp {
         self.integrations_modal(ctx);
         self.model_manager_modal(ctx);
         self.new_project_modal(ctx);
+        self.rename_modal(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);
         self.review_window(ctx);

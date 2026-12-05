@@ -40,6 +40,35 @@ fn main() {
                     { "label": "println!", "insertText": "println!" },
                     { "label": "panic!", "insertText": "panic!" }
                 ]),
+                "textDocument/signatureHelp" => {
+                    json!({ "signatures": [{ "label": "fn f(a: i32) -> i32" }] })
+                }
+                "textDocument/documentSymbol" => json!([{
+                    "name": "main",
+                    "kind": 12,
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 10 }
+                    }
+                }]),
+                "textDocument/formatting" => json!([{
+                    "range": {
+                        "start": { "line": 0, "character": 0 },
+                        "end": { "line": 0, "character": 4 }
+                    },
+                    "newText": "formatted"
+                }]),
+                "textDocument/rename" => json!({
+                    "changes": {
+                        "file:///fake/a.rs": [{
+                            "range": {
+                                "start": { "line": 0, "character": 3 },
+                                "end": { "line": 0, "character": 7 }
+                            },
+                            "newText": "renamed"
+                        }]
+                    }
+                }),
                 "shutdown" => Value::Null,
                 _ => Value::Null,
             };

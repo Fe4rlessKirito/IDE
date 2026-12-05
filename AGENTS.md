@@ -165,9 +165,15 @@ redirects the config dir (the harness uses a temp one).
   editor toolbar. `RUSH_DEMO_PROBLEMS` seeds the pane. Navigation keys: **F12**
   go-to-definition (opens the target file + line), **Ctrl+Space** completion
   (floating list anchored to `editor_rect`, inserts at the cursor, restores the
-  caret via `pending_caret`), **Ctrl+Alt+H** hover (inline card, Esc dismisses).
-  `ide-lsp` ships a `fake-lsp` bin and an end-to-end integration test that spawns
-  it as a real process.
+  caret via `pending_caret`), **Ctrl+Alt+H** hover (inline card, Esc dismisses),
+  **Ctrl+Shift+Space** signature help (inline card), **F2** rename (dialog →
+  `textDocument/rename`, applies the `WorkspaceEdit` across open buffers and
+  files on disk via `apply_text_edits`), **Shift+Alt+F** format
+  (`textDocument/formatting` → `TextEdit[]`). A document-symbol **Outline** tab
+  lists symbols with click-to-jump. `ide-lsp` ships a `fake-lsp` bin and an
+  end-to-end integration test that exercises initialize, diagnostics, hover,
+  definition, completion, signature help, symbols, formatting and rename through
+  a real child process.
 - **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
   at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
   server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`
