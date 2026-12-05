@@ -209,6 +209,15 @@ impl Effort {
             Effort::High => 16000,
         }
     }
+
+    /// One-line description shown in the reasoning picker.
+    fn hint(self) -> &'static str {
+        match self {
+            Effort::Low => "Fast · less thorough",
+            Effort::Medium => "Balanced",
+            Effort::High => "Thorough · slower",
+        }
+    }
 }
 
 /// A kind of tool a side-panel tab can show. The agent chat is the main
@@ -314,6 +323,9 @@ pub struct RushApp {
     model_menu_open: bool,
     model_query: String,
     model_button_rect: Option<egui::Rect>,
+    /// Expanded reasoning/effort picker state.
+    effort_menu_open: bool,
+    effort_button_rect: Option<egui::Rect>,
     recent_models: Vec<(String, String)>,
 
     chat: Vec<Message>,
@@ -474,6 +486,8 @@ impl RushApp {
             model_menu_open: false,
             model_query: String::new(),
             model_button_rect: None,
+            effort_menu_open: false,
+            effort_button_rect: None,
             recent_models,
             chat: Vec::new(),
             input: String::new(),
@@ -603,6 +617,9 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_CLOSED").is_some() {
             app.show_extras = false;
+        }
+        if std::env::var_os("RUSH_DEMO_EFFORT").is_some() {
+            app.effort_menu_open = true;
         }
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
@@ -2837,86 +2854,78 @@ impl RushApp {
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
-                        .on_hover_text("Attach context")
-                        .clicked()
-                    {
-                        self.report_error("attachments are not wired yet");
-                    }
-
-                    // Model selector: a borderless label + chevron.
-                    let label = self.model_button_label(compact);
-                    let response =
-                        text_button(ui, &label, theme::MUTED, 13.0).on_hover_text("Choose a model");
-                    self.model_button_rect = Some(response.rect);
-                    icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
-                    if response.clicked() {
-                        self.model_menu_open = !self.model_menu_open;
-                        if self.model_menu_open {
-                            self.model_query.clear();
+                // A fixed-height row so the icon, labels and send button all
+                // share one vertical centre (a plain `horizontal` lets the
+                // first item ride high until later items grow the row).
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 30.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
+                            .on_hover_text("Attach context")
+                            .clicked()
+                        {
+                            self.report_error("attachments are not wired yet");
                         }
-                    }
 
-                    // Effort selector: borderless text menu (no box behind it).
-                    ui.scope(|ui| {
-                        let widgets = &mut ui.style_mut().visuals.widgets;
-                        for state in [
-                            &mut widgets.noninteractive,
-                            &mut widgets.inactive,
-                            &mut widgets.hovered,
-                            &mut widgets.active,
-                            &mut widgets.open,
-                        ] {
-                            state.bg_fill = egui::Color32::TRANSPARENT;
-                            state.weak_bg_fill = egui::Color32::TRANSPARENT;
-                            state.bg_stroke = egui::Stroke::NONE;
+                        // Model selector: a borderless label + chevron.
+                        let label = self.model_button_label(compact);
+                        let response = text_button(ui, &label, theme::MUTED, 13.0)
+                            .on_hover_text("Choose a model");
+                        self.model_button_rect = Some(response.rect);
+                        icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
+                        if response.clicked() {
+                            self.model_menu_open = !self.model_menu_open;
+                            if self.model_menu_open {
+                                self.model_query.clear();
+                                self.effort_menu_open = false;
+                            }
                         }
-                        ui.menu_button(
-                            egui::RichText::new(self.effort.label())
-                                .size(13.0)
-                                .color(theme::MUTED),
-                            |ui| {
-                                for option in [Effort::Low, Effort::Medium, Effort::High] {
-                                    if ui
-                                        .selectable_label(self.effort == option, option.label())
-                                        .clicked()
-                                    {
-                                        self.effort = option;
-                                        ui.close_menu();
-                                    }
+
+                        // Reasoning selector: icon + label + chevron, mirroring the
+                        // model selector. Opens a small picker with descriptions.
+                        icons::icon(ui, icons::Icon::Sliders, icons::GLYPH, theme::MUTED);
+                        let effort = text_button(ui, self.effort.label(), theme::MUTED, 13.0)
+                            .on_hover_text("Reasoning effort");
+                        self.effort_button_rect = Some(effort.rect);
+                        icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
+                        if effort.clicked() {
+                            self.effort_menu_open = !self.effort_menu_open;
+                            if self.effort_menu_open {
+                                self.model_menu_open = false;
+                            }
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if self.busy {
+                                if icons::icon_button(ui, icons::Icon::Stop, 24.0, theme::DANGER)
+                                    .on_hover_text("Stop (Esc)")
+                                    .clicked()
+                                {
+                                    self.stop_agent();
                                 }
-                            },
-                        );
-                    });
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.busy {
-                            if icons::icon_button(ui, icons::Icon::Stop, 24.0, theme::DANGER)
-                                .on_hover_text("Stop (Esc)")
-                                .clicked()
-                            {
-                                self.stop_agent();
+                            } else {
+                                let enabled = !self.input.trim().is_empty();
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(28.0, 28.0),
+                                    egui::Sense::click(),
+                                );
+                                let bg = if enabled { theme::ACCENT } else { theme::PANEL };
+                                ui.painter().circle_filled(rect.center(), 14.0, bg);
+                                icons::paint(
+                                    ui.painter(),
+                                    rect.center(),
+                                    15.0,
+                                    if enabled { theme::BG } else { theme::MUTED },
+                                    icons::Icon::ArrowUp,
+                                );
+                                if response.clicked() && enabled {
+                                    self.send();
+                                }
                             }
-                        } else {
-                            let enabled = !self.input.trim().is_empty();
-                            let (rect, response) = ui
-                                .allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
-                            let bg = if enabled { theme::ACCENT } else { theme::PANEL };
-                            ui.painter().circle_filled(rect.center(), 14.0, bg);
-                            icons::paint(
-                                ui.painter(),
-                                rect.center(),
-                                15.0,
-                                if enabled { theme::BG } else { theme::MUTED },
-                                icons::Icon::ArrowUp,
-                            );
-                            if response.clicked() && enabled {
-                                self.send();
-                            }
-                        }
-                    });
-                });
+                        });
+                    },
+                );
             });
     }
 
@@ -2966,6 +2975,89 @@ impl RushApp {
             self.fetch_models();
         }
         self.status = format!("model: {}", short_model(&self.model));
+    }
+
+    /// The reasoning-effort picker: a compact popup with one described row per level.
+    fn effort_menu(&mut self, ctx: &egui::Context) {
+        if !self.effort_menu_open {
+            return;
+        }
+        let Some(anchor) = self.effort_button_rect else {
+            self.effort_menu_open = false;
+            return;
+        };
+
+        let mut chosen: Option<Effort> = None;
+        let mut close = false;
+
+        // A mild scrim so the popup reads as an overlay; clicking it dismisses.
+        let screen = ctx.screen_rect();
+        let scrim = egui::Area::new(egui::Id::new("rush-effort-scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::ZERO, theme::SCRIM_MILD);
+                response
+            });
+        if scrim.inner.clicked() {
+            close = true;
+        }
+
+        let width = 268.0;
+        let height = 216.0;
+        let x = anchor
+            .left()
+            .clamp(12.0, (screen.right() - width - 12.0).max(12.0));
+        let y = if anchor.top() - height - 8.0 >= 12.0 {
+            anchor.top() - height - 8.0
+        } else {
+            anchor.bottom() + 8.0
+        };
+
+        let area = egui::Area::new(egui::Id::new("rush-effort-menu"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x, y))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 10],
+                        blur: 30,
+                        spread: 0,
+                        color: egui::Color32::from_black_alpha(140),
+                    })
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 16.0);
+                        theme::section_label(ui, "Reasoning effort");
+                        ui.add_space(4.0);
+                        for option in [Effort::Low, Effort::Medium, Effort::High] {
+                            if effort_row(ui, option, self.effort == option) {
+                                chosen = Some(option);
+                            }
+                        }
+                    });
+            });
+
+        let clicked_outside = ctx.input(|i| i.pointer.any_click())
+            && ctx
+                .input(|i| i.pointer.interact_pos())
+                .map(|p| !area.response.rect.contains(p) && !anchor.contains(p))
+                .unwrap_or(false);
+        if clicked_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if let Some(option) = chosen {
+            self.effort = option;
+            close = true;
+        }
+        if close {
+            self.effort_menu_open = false;
+        }
     }
 
     /// The expanded model picker, anchored just above the composer control.
@@ -4072,6 +4164,7 @@ impl eframe::App for RushApp {
         self.help_window(ctx);
         self.palette(ctx);
         self.model_menu(ctx);
+        self.effort_menu(ctx);
         self.error_pill(ctx);
 
         // Poll the shell while the terminal tab is visible; egui otherwise
@@ -4961,6 +5054,54 @@ fn text_button(ui: &mut egui::Ui, text: &str, color: egui::Color32, size: f32) -
             .corner_radius(egui::CornerRadius::same(6))
             .min_size(egui::vec2(0.0, 22.0)),
     )
+}
+
+/// One row in the reasoning picker: check, label, and a short description.
+fn effort_row(ui: &mut egui::Ui, effort: Effort, selected: bool) -> bool {
+    // Tall enough for a title line plus a description line with a clear gap
+    // between them — otherwise the two painted lines collide.
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+    let fill = if selected {
+        theme::ELEVATED
+    } else if response.hovered() {
+        theme::PANEL_ALT
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    if fill != egui::Color32::TRANSPARENT {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(8), fill);
+    }
+
+    let text_left = rect.left() + 34.0;
+    if selected {
+        icons::paint(
+            ui.painter(),
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            14.0,
+            theme::ACCENT,
+            icons::Icon::Check,
+        );
+    }
+    // Title (top line) and description (bottom line), anchored to the row's
+    // top so they never overlap regardless of font metrics.
+    ui.painter().text(
+        egui::pos2(text_left, rect.top() + 9.0),
+        egui::Align2::LEFT_TOP,
+        effort.label(),
+        egui::FontId::proportional(13.0),
+        if selected { theme::TEXT } else { theme::MUTED },
+    );
+    ui.painter().text(
+        egui::pos2(text_left, rect.top() + 27.0),
+        egui::Align2::LEFT_TOP,
+        effort.hint(),
+        egui::FontId::proportional(10.5),
+        theme::MUTED,
+    );
+
+    response.clicked()
 }
 
 fn truncate(text: &str, max: usize) -> String {

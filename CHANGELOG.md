@@ -15,7 +15,13 @@
 - **Composer cleanup** — removed the scope label (`workspace` / file name); the
   input, model selector and effort selector now share one font and size (13px),
   and the model/effort text is the same muted style. The whole app now prefers
-  Segoe UI Variable on Windows 11 (falling back to Segoe UI).
+  Segoe UI Variable on Windows 11 (falling back to Segoe UI). The action row is a
+  fixed-height centred row, so the attach `+` lines up with the labels and send
+  button instead of riding high.
+- **Reasoning picker** — the effort selector is now a proper dropdown: a sliders
+  icon + label + chevron that opens a compact popup with one described row per
+  level (Fast · less thorough / Balanced / Thorough · slower) and the current
+  level checked.
 - **Tab strip stays put** — the side-panel tabs are a single horizontally
   scrolling row: many tabs no longer widen the panel, never wrap, and never run
   off-screen. The `+` and the panel toggle are pinned to the far right. Closing

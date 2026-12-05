@@ -101,8 +101,10 @@ redirects the config dir (the harness uses a temp one).
 - **Clean composer row**: attach `+`, borderless model text + chevron, borderless
   effort text, and a 28px send circle with a 15px arrow. No scope label, no filled
   chips/boxes. The input, model and effort share one font/size (13px); model and
-  effort are the same muted colour. The autonomy mode has **no visible control**
-  (it still exists internally and `Shift+Tab` cycles it).
+  effort are the same muted colour. The row is a fixed-height centred layout so
+  the `+` sits level with the labels. The effort control is a sliders icon + label
+  + chevron that opens a described picker (Low/Medium/High). The autonomy mode has
+  **no visible control** (it still exists internally and `Shift+Tab` cycles it).
 - **Tab strip**: one horizontally scrolling row. Tabs never widen the panel or
   wrap; `+` and the panel toggle are pinned to the far right. Closing the last tab
   closes the panel; a persistent toggle under the top bar (right edge) reopens it.
