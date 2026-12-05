@@ -209,15 +209,6 @@ impl Effort {
             Effort::High => 16000,
         }
     }
-
-    /// One-line description shown in the reasoning picker.
-    fn hint(self) -> &'static str {
-        match self {
-            Effort::Low => "Fast · less thorough",
-            Effort::Medium => "Balanced",
-            Effort::High => "Thorough · slower",
-        }
-    }
 }
 
 /// A kind of tool a side-panel tab can show. The agent chat is the main
@@ -2984,13 +2975,14 @@ impl RushApp {
         self.status = format!("model: {}", short_model(&self.model));
     }
 
-    /// The reasoning-effort picker: a compact popup with one described row per level.
+    /// The reasoning-effort picker: a compact list next to the composer control.
     fn effort_menu(&mut self, ctx: &egui::Context) {
         if !self.effort_menu_open {
             return;
         }
+        // Wait for the composer to lay out the control (its rect is set during
+        // the same frame, but may be missing on the very first frame).
         let Some(anchor) = self.effort_button_rect else {
-            self.effort_menu_open = false;
             return;
         };
 
@@ -3012,8 +3004,9 @@ impl RushApp {
             close = true;
         }
 
-        let width = 268.0;
-        let height = 216.0;
+        let width = 200.0;
+        let height = 128.0;
+        // Stay next to the composer control; open above it when there is room.
         let x = anchor
             .left()
             .clamp(12.0, (screen.right() - width - 12.0).max(12.0));
@@ -3040,8 +3033,6 @@ impl RushApp {
                     .inner_margin(egui::Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(width - 16.0);
-                        theme::section_label(ui, "Reasoning effort");
-                        ui.add_space(4.0);
                         for option in [Effort::Low, Effort::Medium, Effort::High] {
                             if effort_row(ui, option, self.effort == option) {
                                 chosen = Some(option);
@@ -3078,17 +3069,13 @@ impl RushApp {
         let screen = ctx.screen_rect();
         let width = 620.0_f32.min(screen.width() - 24.0);
         let height = 430.0_f32.min(screen.height() - 90.0);
-        let x = anchor
-            .left()
+        // Sit in the middle of the window rather than next to the composer.
+        let x = (screen.center().x - width / 2.0)
+            .round()
             .clamp(12.0, (screen.right() - width - 12.0).max(12.0));
-        let above = anchor.top() - height - 8.0;
-        let y = if above >= 12.0 {
-            above
-        } else {
-            (anchor.bottom() + 8.0)
-                .min(screen.bottom() - height - 12.0)
-                .max(12.0)
-        };
+        let y = (screen.center().y - height / 2.0)
+            .round()
+            .clamp(12.0, (screen.bottom() - height - 12.0).max(12.0));
 
         let mut selected: Option<(String, String)> = None;
         let mut close = false;
@@ -5086,12 +5073,10 @@ fn menu_text_button(
     response
 }
 
-/// One row in the reasoning picker: check, label, and a short description.
+/// One row in the reasoning picker: a check and the level name.
 fn effort_row(ui: &mut egui::Ui, effort: Effort, selected: bool) -> bool {
-    // Tall enough for a title line plus a description line with a clear gap
-    // between them — otherwise the two painted lines collide.
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
     let fill = if selected {
         theme::ELEVATED
     } else if response.hovered() {
@@ -5101,10 +5086,9 @@ fn effort_row(ui: &mut egui::Ui, effort: Effort, selected: bool) -> bool {
     };
     if fill != egui::Color32::TRANSPARENT {
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(8), fill);
+            .rect_filled(rect, egui::CornerRadius::same(7), fill);
     }
 
-    let text_left = rect.left() + 34.0;
     if selected {
         icons::paint(
             ui.painter(),
@@ -5114,21 +5098,12 @@ fn effort_row(ui: &mut egui::Ui, effort: Effort, selected: bool) -> bool {
             icons::Icon::Check,
         );
     }
-    // Title (top line) and description (bottom line), anchored to the row's
-    // top so they never overlap regardless of font metrics.
     ui.painter().text(
-        egui::pos2(text_left, rect.top() + 9.0),
-        egui::Align2::LEFT_TOP,
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
         effort.label(),
         egui::FontId::proportional(13.0),
         if selected { theme::TEXT } else { theme::MUTED },
-    );
-    ui.painter().text(
-        egui::pos2(text_left, rect.top() + 27.0),
-        egui::Align2::LEFT_TOP,
-        effort.hint(),
-        egui::FontId::proportional(10.5),
-        theme::MUTED,
     );
 
     response.clicked()

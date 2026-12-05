@@ -19,11 +19,11 @@
   The action row is a fixed-height centred row, so the attach `+` lines up with
   the labels and send button instead of riding high.
 - **Reasoning picker** — the effort selector is a borderless label (no icon or
-  chevron) that opens a compact popup with one described row per level
-  (Fast · less thorough / Balanced / Thorough · slower) and the current level
-  checked. The model and reasoning selectors sit close together and gain a soft
-  background on hover (and while their menu is open), which replaces the chevrons
-  as the affordance.
+  chevron) that opens a compact list (Low / Medium / High) with the current level
+  checked; it stays anchored next to the composer control. The model picker now
+  opens in the **middle of the window**. Both selectors sit close together and
+  gain a soft background on hover (and while their menu is open), which replaces
+  the chevrons as the affordance.
 - **Tab strip stays put** — the side-panel tabs are a single horizontally
   scrolling row: many tabs no longer widen the panel, never wrap, and never run
   off-screen. The `+` and the panel toggle are pinned to the far right. Closing

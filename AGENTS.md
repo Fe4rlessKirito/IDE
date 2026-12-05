@@ -104,8 +104,9 @@ redirects the config dir (the harness uses a temp one).
   the same muted colour and sit close together, gaining a soft background on hover
   (and while open) as the click affordance. The row is a fixed-height centred
   layout so the `+` sits level with the labels. The effort control opens a
-  described picker (Low/Medium/High). The autonomy mode has **no visible control**
-  (it still exists internally and `Shift+Tab` cycles it).
+  compact Low/Medium/High list (no header or descriptions) next to the composer;
+  the model picker is centred in the window. The autonomy mode has **no visible
+  control** (it still exists internally and `Shift+Tab` cycles it).
 - **Tab strip**: one horizontally scrolling row. Tabs never widen the panel or
   wrap; `+` and the panel toggle are pinned to the far right. Closing the last tab
   closes the panel; a persistent toggle under the top bar (right edge) reopens it.
