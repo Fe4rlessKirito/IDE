@@ -2846,10 +2846,10 @@ impl RushApp {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.input)
                         .frame(false)
-                        // One font, one size across the whole composer.
-                        .font(egui::FontId::proportional(13.0))
+                        // One font, one size across the whole composer. No
+                        // placeholder: the field starts empty by default.
+                        .font(egui::FontId::proportional(14.0))
                         .text_color(theme::TEXT)
-                        .hint_text("How can I help today?")
                         .desired_rows(if compact { 2 } else { 3 })
                         .desired_width(f32::INFINITY),
                 );
@@ -2861,6 +2861,8 @@ impl RushApp {
                     egui::vec2(ui.available_width(), 30.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
+                        // Keep the controls close together.
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
                             .on_hover_text("Attach context")
                             .clicked()
@@ -2868,12 +2870,13 @@ impl RushApp {
                             self.report_error("attachments are not wired yet");
                         }
 
-                        // Model selector: a borderless label + chevron.
+                        // Model selector: a borderless label that gains a soft
+                        // background on hover. No chevron.
                         let label = self.model_button_label(compact);
-                        let response = text_button(ui, &label, theme::MUTED, 13.0)
-                            .on_hover_text("Choose a model");
+                        let response =
+                            menu_text_button(ui, &label, theme::MUTED, 14.0, self.model_menu_open)
+                                .on_hover_text("Choose a model");
                         self.model_button_rect = Some(response.rect);
-                        icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
                         if response.clicked() {
                             self.model_menu_open = !self.model_menu_open;
                             if self.model_menu_open {
@@ -2882,13 +2885,17 @@ impl RushApp {
                             }
                         }
 
-                        // Reasoning selector: icon + label + chevron, mirroring the
-                        // model selector. Opens a small picker with descriptions.
-                        icons::icon(ui, icons::Icon::Sliders, icons::GLYPH, theme::MUTED);
-                        let effort = text_button(ui, self.effort.label(), theme::MUTED, 13.0)
-                            .on_hover_text("Reasoning effort");
+                        // Reasoning selector: same borderless, hover-highlighted
+                        // label. No icon or chevron.
+                        let effort = menu_text_button(
+                            ui,
+                            self.effort.label(),
+                            theme::MUTED,
+                            14.0,
+                            self.effort_menu_open,
+                        )
+                        .on_hover_text("Reasoning effort");
                         self.effort_button_rect = Some(effort.rect);
-                        icons::icon(ui, icons::Icon::ChevronDown, 10.0, theme::MUTED);
                         if effort.clicked() {
                             self.effort_menu_open = !self.effort_menu_open;
                             if self.effort_menu_open {
@@ -5045,15 +5052,38 @@ fn key_sequence(key: egui::Key, modifiers: egui::Modifiers) -> Option<Vec<u8>> {
     Some(sequence.to_vec())
 }
 
-/// A borderless text button: plain text with no fill or outline in any state.
-fn text_button(ui: &mut egui::Ui, text: &str, color: egui::Color32, size: f32) -> egui::Response {
-    ui.add(
-        egui::Button::new(egui::RichText::new(text).color(color).size(size))
-            .fill(egui::Color32::TRANSPARENT)
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(egui::CornerRadius::same(6))
-            .min_size(egui::vec2(0.0, 22.0)),
-    )
+/// A borderless text button that gains a soft rounded background on hover and
+/// stays highlighted while its menu is open — the affordance that lets the
+/// composer selectors drop their chevrons.
+fn menu_text_button(
+    ui: &mut egui::Ui,
+    text: &str,
+    base: egui::Color32,
+    size: f32,
+    open: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(size);
+    let pad = egui::vec2(8.0, 4.0);
+    let measure = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font.clone(), base);
+    let (rect, response) = ui.allocate_exact_size(measure.size() + pad * 2.0, egui::Sense::click());
+    let active = response.hovered() || open;
+    if active {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(7),
+            if open { theme::ELEVATED } else { theme::PANEL },
+        );
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        font,
+        if active { theme::TEXT } else { base },
+    );
+    response
 }
 
 /// One row in the reasoning picker: check, label, and a short description.
