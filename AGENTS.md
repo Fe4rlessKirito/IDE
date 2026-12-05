@@ -52,6 +52,7 @@ cargo test --workspace                     # 27 suites; must stay green
 cargo check --workspace                    # type-check everything
 
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1 [-Sign]  # dist/ zip
 ```
 
 Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
@@ -151,6 +152,12 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **Packaging**: `scripts/package.ps1 [-Sign]` builds the workspace and writes
+  `dist/rush-ide-<version>/` (rush.exe, rushd.exe, docs, `SHA256SUMS.txt`) plus a
+  `.zip` and `.zip.sha256`. `scripts/sign.ps1` signs with `RUSH_SIGN_PFX` or
+  `RUSH_SIGN_THUMBPRINT` via signtool (no-op without a cert). `installer/rush.nsi`
+  is a per-user NSIS installer built when `makensis.exe` is present. See
+  `docs/PACKAGING.md`.
 - **`rushd` transport (`ide-server`)**: a `transport` module with
   newline-delimited JSON-RPC over a Windows named pipe (`DEFAULT_PIPE =
   \\.\pipe\rushd`): `Request { id, method, params }`, `Response { id, result,

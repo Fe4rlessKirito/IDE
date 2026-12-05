@@ -198,4 +198,6 @@ are not a meaningful share of input.
    request/response with a round-trip test. Still to do: route `Core` behind it
    and add the GUI-side `CoreClient`.)**
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
-   diff landed in the Review view; installer/signing still open.)**
+   diff landed; packaging now emits checksums, `scripts/sign.ps1` handles
+   signing, and `installer/rush.nsi` builds a per-user NSIS installer when
+   `makensis` is present. A signed release still needs a real certificate.)**

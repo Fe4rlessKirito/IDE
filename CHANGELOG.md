@@ -35,6 +35,11 @@
   list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
   **Settings → Languages** lets you enable/edit/add/remove language servers and
   reload them.
+- **Packaging & installer** — `scripts/package.ps1` now writes a per-file
+  `SHA256SUMS.txt` and a zip `.sha256`, signs with `-Sign` when a certificate is
+  configured (`scripts/sign.ps1`, a safe no-op otherwise), and builds an NSIS
+  installer from `installer/rush.nsi` when `makensis.exe` is on `PATH`. Docs in
+  `docs/PACKAGING.md`.
 - **`rushd` transport foundation** — new `ide-server` library with a minimal
   newline-delimited JSON-RPC transport over a Windows named pipe
   (`transport::{Request, Response}`; `windows::Server::accept` + `serve_one`,
