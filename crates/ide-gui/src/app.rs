@@ -1897,7 +1897,7 @@ impl RushApp {
     }
 
     /// Re-fetch the provider's model list. Returns `true` when it instead opened
-    /// Settings because the provider has no API key yet.
+    /// the Integrations manager because the provider has no API key yet.
     fn fetch_models(&mut self) -> bool {
         let id = self.provider_id.clone();
         let Some(client) = self.core.provider_client(&id) else {
@@ -1905,12 +1905,9 @@ impl RushApp {
             return false;
         };
         let Some(credentials) = self.core.probe_credentials(&id) else {
-            // No key for this provider yet. Don't shout "account" — this app has
-            // no accounts. Take the user to Settings where they add their own
-            // provider API key.
-            self.settings_provider = id.clone();
-            self.load_provider_edit();
-            self.show_settings = true;
+            // No key for this provider yet. There are no accounts — take the
+            // user to the Integrations manager to connect it.
+            self.open_integrations_for(&id);
             return true;
         };
 
@@ -2183,11 +2180,7 @@ impl RushApp {
                 self.start_probe();
             }
             "Reconnect MCP" => self.reconnect_mcp(),
-            "Open settings" => {
-                self.settings_provider = self.provider_id.clone();
-                self.load_provider_edit();
-                self.show_settings = true;
-            }
+            "Open settings" => self.show_settings = true,
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
         }
@@ -3728,8 +3721,6 @@ impl RushApp {
                                 ui.separator();
                                 ui.add_space(6.0);
                                 if home_action(ui, icons::Icon::Gear, "Settings") {
-                                    self.settings_provider = self.provider_id.clone();
-                                    self.load_provider_edit();
                                     self.show_settings = true;
                                 }
                                 if home_action(ui, icons::Icon::Help, "Help") {
@@ -4179,6 +4170,27 @@ impl RushApp {
             });
     }
 
+    /// Open the Integrations manager, focused on connecting `id` when it is a
+    /// known service (otherwise the list).
+    fn open_integrations_for(&mut self, id: &str) {
+        self.show_integrations = true;
+        self.integrations_query.clear();
+        self.settings_provider = id.to_string();
+        self.load_provider_edit();
+        if self.core.provider_config(id).is_none() {
+            if let Some(integration) = find_integration(id) {
+                self.edit_base_url = integration.base_url.to_string();
+                self.edit_default_model = integration.default_model.to_string();
+                self.edit_rotation = RotationStrategy::Sticky;
+            }
+        }
+        self.connect_provider = if find_integration(id).is_some() {
+            Some(id.to_string())
+        } else {
+            None
+        };
+    }
+
     /// The Integrations manager: connect providers (API-key env vars).
     fn integrations_modal(&mut self, ctx: &egui::Context) {
         if !self.show_integrations {
@@ -4415,18 +4427,7 @@ impl RushApp {
         }
         if let Some((id, env)) = open_connect {
             self.connect_env = env;
-            // Load the provider's advanced fields (or the catalog defaults for a
-            // provider that does not exist yet).
-            self.settings_provider = id.clone();
-            self.load_provider_edit();
-            if self.core.provider_config(&id).is_none() {
-                if let Some(integration) = find_integration(&id) {
-                    self.edit_base_url = integration.base_url.to_string();
-                    self.edit_default_model = integration.default_model.to_string();
-                    self.edit_rotation = RotationStrategy::Sticky;
-                }
-            }
-            self.connect_provider = Some(id);
+            self.open_integrations_for(&id);
         }
     }
 
