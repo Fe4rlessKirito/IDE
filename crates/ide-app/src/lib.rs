@@ -314,6 +314,9 @@ impl Core {
             base.clone(),
             model.clone(),
         )));
+        // Delegation is safe on its own; the sub-agent inherits this mode and
+        // enforces permissions on the tools it calls.
+        registry.set_permission("task", ide_agent::Permission::Allow);
         let registry = Arc::new(registry);
 
         let mut system = String::from(

@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use ide_agent::{approval_channel, ApprovalGate, ApprovalPrompt, ToolContext, ToolRegistry};
+use ide_agent::{
+    approval_channel, ApprovalGate, ApprovalPrompt, PermissionMode, ToolContext, ToolRegistry,
+};
 use serde_json::json;
 
 struct FixedGate {
@@ -29,6 +31,7 @@ async fn denied_write_does_not_touch_disk() {
         root: root.clone(),
         approvals: Some(Arc::new(FixedGate { approve: false })),
         ledger: None,
+        mode: PermissionMode::Ask,
     };
 
     let registry = ToolRegistry::with_builtins();
@@ -56,6 +59,7 @@ async fn approved_write_goes_through() {
         root: root.clone(),
         approvals: Some(Arc::new(FixedGate { approve: true })),
         ledger: None,
+        mode: PermissionMode::Ask,
     };
 
     let registry = ToolRegistry::with_builtins();
@@ -92,6 +96,7 @@ async fn channel_gate_relays_the_decision() {
         root: root.clone(),
         approvals: Some(gate),
         ledger: None,
+        mode: PermissionMode::Ask,
     };
 
     ToolRegistry::with_builtins()
@@ -105,6 +110,98 @@ async fn channel_gate_relays_the_decision() {
 
     responder.join().unwrap();
     assert!(root.join("via-channel.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn plan_mode_denies_mutating_tools() {
+    let root = root("plan-deny");
+    let ctx = ToolContext {
+        root: root.clone(),
+        approvals: None,
+        ledger: None,
+        mode: PermissionMode::Plan,
+    };
+
+    let result = ToolRegistry::with_builtins()
+        .call(
+            &ctx,
+            "write_file",
+            json!({ "path": "blocked.txt", "content": "x" }),
+        )
+        .await;
+
+    assert!(result.is_err(), "plan mode must deny writes");
+    assert!(!root.join("blocked.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn plan_mode_allows_read_only_tools() {
+    let root = root("plan-read");
+    std::fs::write(root.join("note.txt"), "hello").unwrap();
+    let ctx = ToolContext {
+        root: root.clone(),
+        approvals: None,
+        ledger: None,
+        mode: PermissionMode::Plan,
+    };
+
+    let text = ToolRegistry::with_builtins()
+        .call(&ctx, "read_file", json!({ "path": "note.txt" }))
+        .await
+        .expect("read is allowed in plan mode");
+    assert!(text.contains("hello"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn unknown_tools_are_denied_in_plan_mode() {
+    // An MCP tool is registered without an explicit permission; it must not slip
+    // past Plan mode just because nobody classified it.
+    let root = root("plan-mcp");
+    let ctx = ToolContext {
+        root: root.clone(),
+        approvals: None,
+        ledger: None,
+        mode: PermissionMode::Plan,
+    };
+
+    let result = ToolRegistry::with_builtins()
+        .call(&ctx, "some_server__mutate", json!({}))
+        .await;
+
+    assert!(
+        result.is_err(),
+        "an unclassified (MCP) tool must not run in plan mode"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn auto_mode_applies_without_an_approval_gate() {
+    let root = root("auto");
+    let ctx = ToolContext {
+        root: root.clone(),
+        approvals: None,
+        ledger: None,
+        mode: PermissionMode::Auto,
+    };
+
+    ToolRegistry::with_builtins()
+        .call(
+            &ctx,
+            "write_file",
+            json!({ "path": "auto.txt", "content": "ok" }),
+        )
+        .await
+        .expect("auto mode writes without prompting");
+
+    assert!(root.join("auto.txt").exists());
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -21,6 +21,14 @@
 
 ### Fixed
 
+- **Tool permissions** — tool calls now resolve an explicit autonomy mode
+  (`PermissionMode`: **Plan / Ask / Auto**) at the call boundary, and tools
+  without an explicit policy — including freshly connected **MCP tools** —
+  default to **Ask** instead of **Allow**. Plan mode can no longer run a mutating
+  MCP tool (previously `Allow` tools skipped the approval gate entirely);
+  read-only built-ins and `todo_write` stay `Allow`; sub-agents inherit the
+  caller's mode. Adds tests for Plan-denies / Ask-prompts / Auto-applies and the
+  unclassified-tool case.
 - **Chat tabs** — the top strip now tracks **open chats** (`open_chats`), so
   every tab switches on click and carries an **✕** to close it. Switching is
   fixed for chats that share a title (tab ids are per session, not per title).

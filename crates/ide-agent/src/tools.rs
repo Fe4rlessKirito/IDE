@@ -28,6 +28,10 @@ pub struct ToolContext {
     pub approvals: Option<Arc<dyn ApprovalGate>>,
     /// Optional log of pre-edit file contents, filled by mutating tools.
     pub ledger: Option<ChangeLedger>,
+    /// The autonomy mode this agent is running under. Resolved at the call
+    /// boundary so even tools the registry has no explicit permission for
+    /// (e.g. freshly connected MCP tools) obey Plan/Ask/Auto.
+    pub mode: PermissionMode,
 }
 
 impl ToolContext {
@@ -45,6 +49,23 @@ pub enum Permission {
     Allow,
     Ask,
     Deny,
+}
+
+/// The agent's autonomy mode, applied to every tool call.
+///
+/// The mode is the outer policy; a tool's own [`Permission`] is the inner
+/// classification. Resolving them together in [`ToolRegistry::call`] is what
+/// stops a tool with no registered permission (such as a newly connected MCP
+/// tool) from bypassing Plan mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PermissionMode {
+    /// Read-only: run only tools explicitly marked [`Permission::Allow`].
+    Plan,
+    /// Prompt before tools marked [`Permission::Ask`].
+    #[default]
+    Ask,
+    /// Apply everything except tools explicitly marked [`Permission::Deny`].
+    Auto,
 }
 
 /// What the UI shows when a tool needs approval.
@@ -124,6 +145,11 @@ impl ToolRegistry {
         registry.register(Arc::new(ListDirTool));
         registry.register(Arc::new(ReplaceInFileTool));
         registry.register(Arc::new(TodoWriteTool));
+        // Read-only / plan-state tools can run in every mode, including Plan.
+        registry.set_permission("read_file", Permission::Allow);
+        registry.set_permission("list_dir", Permission::Allow);
+        registry.set_permission("todo_write", Permission::Allow);
+        // File mutations always need approval.
         registry.set_permission("write_file", Permission::Ask);
         registry.set_permission("replace_in_file", Permission::Ask);
         registry
@@ -138,10 +164,13 @@ impl ToolRegistry {
     }
 
     pub fn permission(&self, name: &str) -> Permission {
+        // Unknown tools (e.g. MCP tools registered without a policy) are treated
+        // as mutating until proven otherwise, so Plan mode cannot run them by
+        // accident and Ask mode prompts.
         self.permissions
             .get(name)
             .copied()
-            .unwrap_or(Permission::Allow)
+            .unwrap_or(Permission::Ask)
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
@@ -157,9 +186,28 @@ impl ToolRegistry {
     }
 
     pub async fn call(&self, ctx: &ToolContext, name: &str, input: Value) -> ToolOutput {
-        match self.permission(name) {
-            Permission::Deny => return Err(ToolError::Failed(format!("tool `{name}` is denied"))),
-            Permission::Ask => match &ctx.approvals {
+        let permission = self.permission(name);
+        if permission == Permission::Deny {
+            return Err(ToolError::Failed(format!("tool `{name}` is denied")));
+        }
+
+        // Resolve the mode against the tool's own permission. Plan is
+        // read-only, Ask prompts for mutating tools, Auto applies them.
+        let mut ask = false;
+        match ctx.mode {
+            PermissionMode::Plan => {
+                if permission != Permission::Allow {
+                    return Err(ToolError::Failed(format!(
+                        "tool `{name}` is not allowed in plan mode"
+                    )));
+                }
+            }
+            PermissionMode::Ask => ask = permission == Permission::Ask,
+            PermissionMode::Auto => {}
+        }
+
+        if ask {
+            match &ctx.approvals {
                 Some(gate) => {
                     let prompt = ApprovalPrompt {
                         tool: name.to_string(),
@@ -174,11 +222,11 @@ impl ToolRegistry {
                 }
                 None => {
                     // Headless runs (CI, daemon without a UI) proceed.
-                    tracing::warn!(tool = name, "tool used without an approval gate");
+                    tracing::warn!(tool = name, "mutating tool used without an approval gate");
                 }
-            },
-            Permission::Allow => {}
+            }
         }
+
         match self.get(name) {
             Some(tool) => tool.run(ctx, input).await,
             None => Err(ToolError::Failed(format!("unknown tool `{name}`"))),
@@ -557,7 +605,8 @@ impl Tool for TaskTool {
              investigate and make the change, then reply with a short report of what you did \
              and anything the caller still needs to do. Do not ask questions.",
         )
-        .with_max_steps(12);
+        .with_max_steps(12)
+        .with_mode(ctx.mode);
         if let Some(gate) = &ctx.approvals {
             agent = agent.with_approvals(gate.clone());
         }
@@ -608,6 +657,7 @@ mod tests {
             root: root.clone(),
             approvals: None,
             ledger: None,
+            mode: PermissionMode::Ask,
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -644,6 +694,7 @@ mod tests {
             root: root.clone(),
             approvals: None,
             ledger: None,
+            mode: PermissionMode::Ask,
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -674,6 +725,7 @@ mod tests {
             root: root.clone(),
             approvals: None,
             ledger: Some(ledger.clone()),
+            mode: PermissionMode::Ask,
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()

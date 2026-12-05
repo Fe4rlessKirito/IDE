@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ide_agent::{Agent, TaskTool, Tool, ToolContext, ToolRegistry};
+use ide_agent::{Agent, PermissionMode, TaskTool, Tool, ToolContext, ToolRegistry};
 use ide_core::config::RotationStrategy;
 use ide_core::ids::AccountId;
 use ide_core::message::{ContentBlock, Message, Role};
@@ -179,6 +179,7 @@ async fn task_tool_runs_a_focused_subagent() {
         root: root.clone(),
         approvals: None,
         ledger: None,
+        mode: PermissionMode::Auto,
     };
 
     let report = tool

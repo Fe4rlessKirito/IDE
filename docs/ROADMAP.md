@@ -22,8 +22,13 @@ Pulled forward from later milestones and verified by tests:
   breadcrumb, status line), an integrated **PTY terminal** with a VT screen, and
   **find in files** with click-to-line results.
 - M8 (partial) — release profile, `scripts/package.ps1`, license, changelog.
+- M9 (step 1) — mode-aware tool policy at the call boundary: unknown and MCP
+  tools default to `Ask`, Plan runs only `Allow` tools, sub-agents inherit the
+  caller's mode; tests cover Plan/Ask/Auto and the unclassified-tool case.
 
-Still open: custom rope editor widget, LSP, daemon socket, installer/signing.
+Still open: M9 steps 2–6 (usage baseline, result capping, context bounding,
+per-server discovery), custom rope editor widget, LSP, daemon socket,
+installer/signing.
 
 ## M0 — Skeleton ✅ (this commit)
 
@@ -126,6 +131,44 @@ applied.
 - Memory budget and profiling; allocator choice.
 - Installers (MSI/NSIS), auto-update, code signing.
 - Crash reporting and structured logs.
+
+## M9 — Safe tools & context economy
+
+Two goals: make tool use **safe under every autonomy mode** (today MCP tools
+slip past Plan), and keep the **per-request token cost bounded** as sessions and
+MCP catalogs grow. Ordered so the correctness fix lands first and measurement
+gates the optimization work.
+
+1. **Mode-aware tool policy (do first).** `ToolRegistry::permission` defaults to
+   `Allow`, so MCP tools — registered without a permission — bypass Plan mode:
+   `call` only consults the approval gate for `Ask`, and Plan is expressed only
+   as `DenyAllGate`. Add an explicit `PermissionMode` (Plan / Ask / Auto) to
+   `ToolContext`, resolve it inside `call`, and default unknown tools to `Ask`.
+   Mark read-only built-ins `Allow` explicitly; sub-agents inherit the caller's
+   mode. *Exit:* Plan cannot run a mutating MCP tool, Ask prompts for MCP calls,
+   Auto applies; tests cover all three.
+2. **Usage baseline.** Record `ChatEvent::Usage` (input/output plus cache
+   read/write) per request in `ide-agent` instead of discarding it, and surface a
+   per-turn token/cost readout. *Exit:* a saved baseline to compare against.
+3. **Tool-result capping.** Truncate oversized tool outputs (`read_file`, MCP
+   output) at append time; keep the full text in the display transcript.
+4. **Context bounding.** Build a request-only view of the session: keep recent
+   turns, summarize older ones, and never split a `ToolUse`/`ToolResult` pair.
+   Keep the full transcript separately for display and recovery. *Exit:* long
+   sessions stay within a configured input budget without losing data.
+5. **Per-server tool discovery — only if (2) shows schemas dominate.**
+   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool` over an **in-memory**
+   catalog captured at connect time (no on-disk cache; the connection already
+   holds the live list). Choose per server: inject small catalogs directly,
+   discover large ones. Validate arguments against the cached schema and return
+   the current schema on mismatch. *Exit:* large MCP servers stop shipping every
+   schema per step; small ones keep direct injection.
+6. **Compare & keep both paths.** Compare input tokens (net of cache hits) and
+   latency against (2); retain direct injection for small servers.
+
+Depends on M3 (approval gate, token budget) and M4 (MCP tools). Steps 1 and 3 are
+independent and can land immediately; 5 is skipped if measurement says schemas
+are not a meaningful share of input.
 
 ---
 

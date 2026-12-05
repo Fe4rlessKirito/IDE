@@ -8,7 +8,7 @@ use ide_core::ToolCallId;
 use ide_provider::{ChatEvent, ChatRequest, ProviderError, RotatingProvider};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::tools::{ToolContext, ToolRegistry};
+use crate::tools::{PermissionMode, ToolContext, ToolRegistry};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -76,6 +76,7 @@ impl Agent {
                 root: root.into(),
                 approvals: None,
                 ledger: None,
+                mode: PermissionMode::Ask,
             },
             cancel: None,
         }
@@ -94,6 +95,12 @@ impl Agent {
     /// Route mutating tools through an interactive approval gate.
     pub fn with_approvals(mut self, gate: Arc<dyn crate::tools::ApprovalGate>) -> Self {
         self.context.approvals = Some(gate);
+        self
+    }
+
+    /// Apply an autonomy mode (Plan / Ask / Auto) to every tool call.
+    pub fn with_mode(mut self, mode: PermissionMode) -> Self {
+        self.context.mode = mode;
         self
     }
 

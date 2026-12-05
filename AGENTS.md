@@ -144,9 +144,19 @@ redirects the config dir (the harness uses a temp one).
   completed steps, accented running step) and never lists `todo_write` as a tool
   row. The plan is per chat and rebuilt from history on resume.
 - **Sub-agents**: the `task` tool runs a nested `Agent` (fresh history, ≤12
-  steps, same root/approval gate/ledger). `Core::agent` clones the base tool
-  registry, registers `TaskTool` for the top level only, and hands the *base*
-  registry to sub-agents so they cannot recurse. `ide-agent::TaskTool`.
+  steps, same root/approval gate/ledger/mode). `Core::agent` clones the base
+  tool registry, registers `TaskTool` for the top level only, hands the *base*
+  registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
+  `ide-agent::TaskTool`.
+- **Tool policy is mode-aware at the call boundary.** `ToolRegistry::permission`
+  defaults to **`Ask`** (not `Allow`), so any tool without an explicit policy —
+  notably newly connected MCP tools — is treated as mutating. `ToolContext.mode:
+  PermissionMode` (Plan / Ask / Auto) is resolved inside `ToolRegistry::call`:
+  **Plan** runs only `Allow` tools (read_file, list_dir, todo_write), **Ask**
+  prompts for `Ask` tools via the approval gate, **Auto** applies everything but
+  `Deny`. `Agent::with_mode` sets it; the GUI maps its autonomy mode in
+  `start_turn`. This closed the hole where Plan could run mutating MCP tools
+  because `Allow` tools never consulted the gate.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.

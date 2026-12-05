@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ide_agent::{
-    approval_channel, AgentEvent, ApprovalGate, ApprovalPrompt, ApprovalRequest, ChangeLedger,
-    TaskStatus, TodoItem, Tool,
+    approval_channel, AgentEvent, ApprovalRequest, ChangeLedger, PermissionMode, TaskStatus,
+    TodoItem, Tool,
 };
 use ide_app::Core;
 use ide_core::config::{
@@ -220,14 +220,6 @@ impl SettingsSection {
             SettingsSection::Skills => "Skills",
             SettingsSection::About => "About",
         }
-    }
-}
-
-/// Plan mode declines every mutating tool.
-struct DenyAllGate;
-impl ApprovalGate for DenyAllGate {
-    fn approve(&self, _prompt: ApprovalPrompt) -> bool {
-        false
     }
 }
 
@@ -1102,13 +1094,13 @@ impl RushApp {
         let agent = agent.with_max_tokens(self.effort.max_tokens());
         let agent = agent.with_ledger(self.change_ledger.clone());
         let agent = match self.mode {
-            AgentMode::Auto => agent,
+            AgentMode::Auto => agent.with_mode(PermissionMode::Auto),
             AgentMode::Ask => {
                 let (gate, rx) = approval_channel();
                 self.approval_rx = Some(rx);
-                agent.with_approvals(gate)
+                agent.with_mode(PermissionMode::Ask).with_approvals(gate)
             }
-            AgentMode::Plan => agent.with_approvals(Arc::new(DenyAllGate)),
+            AgentMode::Plan => agent.with_mode(PermissionMode::Plan),
         };
 
         self.chat.push(Message::user(text));
