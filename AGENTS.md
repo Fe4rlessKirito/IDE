@@ -411,6 +411,15 @@ redirects the config dir (the harness uses a temp one).
   Sessions are read from an in-process cache (`project_sessions`); `refresh_sessions`
   pulls the daemon's (or disk's) view after writes, so the per-frame UI never
   does IPC.
+- **Session store is an append-only log**: `crates/ide-app` writes one JSON
+  `Session` per line to `<sessions_root>/<project>.jsonl`; `load_sessions` replays
+  it (last write per id wins) and **migrates** a legacy `<project>.json` array on
+  first load. `append_session` compacts (rewrites one line per live session) once
+  the log outgrows `max(8·sessions, 64)·4` lines. Both daemon and GUI use this
+  Core.
+- **Command palette file mode**: a non-empty query also lists project files whose
+  name contains it (`find_files`, ignores `IGNORED_DIRS`/hidden, capped at 40);
+  selecting one opens it. Commands still match too.
 - **New project**: `new_project()` opens the native folder dialog (`rfd`) on a
   worker thread (the result is polled), then `new_project_modal` names the
   project (defaults to the folder name; renamable via `Config::set_project_name`)

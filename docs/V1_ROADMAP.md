@@ -170,12 +170,11 @@ milestone is done only when those are met and tests cover them.
 ### v0.5 — Sessions, workspace, settings  **(M)**
 *Scale and configurability.*
 
-- **Session store:** move off per-project JSON to an indexed store (SQLite via
-  `rusqlite`, or an append-only log if dependency weight is a concern); migrate
-  existing JSON; full-text search across sessions; export a session (md/json).
-  **Partly landed:** Home search now matches **message text** (not just titles),
-  and sessions are cached in-process (no per-frame IPC); the palette can
-  **export a session** (Markdown/JSON). Remaining: a dedicated indexed store.
+- **Session store:** ✅ **append-only log** (`sessions/<project>.jsonl`, replayed
+  on load, legacy `.json` migrated, auto-compacted); ✅ Home search over message
+  text; ✅ session export (Markdown/JSON); ✅ in-process cache (no per-frame IPC).
+  ✅ palette **file mode** (query also lists matching project files). Remaining:
+  a fully indexed (SQLite) store for very large histories.
 - **Workspace:** ✅ per-project settings (`<root>/.rush/settings.json` →
   `ProjectSettings`: default mode, input budget, extra roots); ✅ **multi-root**
   (extra roots render in the explorer; palette "Add folder to workspace").
@@ -183,8 +182,8 @@ milestone is done only when those are met and tests cover them.
 - **Settings & keys:** ✅ searchable settings (a nav search over a label/keyword
   index); ✅ keybinding editor for six actions in Settings → Controls
   (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via
-  `Core::apply_config`). Remaining: keybinding conflict detection; palette
-  file-path/symbol modes.
+  `Core::apply_config`). ✅ palette **file-path mode** (symbol mode is Ctrl+T).
+  Remaining: keybinding conflict detection.
 - **Exit:** 1,000 sessions searchable < 200 ms; settings and keys are editable and
   survive restart; multi-root works.
 

@@ -240,6 +240,13 @@
 
 ### Changed
 
+- **Session store is now an append-only log** — each project writes
+  `sessions/<project>.jsonl` (one `Session` per line); the list is rebuilt by
+  replaying the log (last write per id wins), a legacy `.json` array is migrated
+  on first load, and the log is compacted once it outgrows the live session count.
+- **Command palette file mode** — a non-empty query now also lists project files
+  matching by name (ignoring `target`/hidden dirs, capped) and opens the selected
+  file, alongside the command matches.
 - **Incremental LSP document sync** — the client now reads the server's
   `textDocumentSync` kind and, for servers that support it (rust-analyzer,
   pyright, gopls, tsserver), sends **range-based `didChange`** instead of the

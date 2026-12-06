@@ -1217,6 +1217,12 @@ impl RushApp {
                 app.project_settings.extra_roots.push(root.join("scripts"));
             }
         }
+        // Open the command palette with a query (file mode).
+        if std::env::var_os("RUSH_DEMO_PALETTE").is_some() {
+            app.palette_open = true;
+            app.palette_query =
+                std::env::var("RUSH_PALETTE_QUERY").unwrap_or_else(|_| "app".into());
+        }
         if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
             let path = std::path::PathBuf::from(
                 "C:/Users/marko/Downloads/IDE/crates/ide-lsp/src/client.rs",
@@ -4679,19 +4685,33 @@ impl RushApp {
         }
 
         let query = self.palette_query.to_lowercase();
-        let matches: Vec<&'static str> = self
+        let mut entries: Vec<PaletteEntry> = self
             .command_names()
             .into_iter()
             .filter(|command| query.is_empty() || command.to_lowercase().contains(&query))
+            .map(PaletteEntry::Command)
             .collect();
+        // File mode: a non-empty query also lists matching files in the project.
+        if !query.trim().is_empty() {
+            let root = self.active_project_path();
+            for path in find_files(&root, &query, 40) {
+                let label = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string()
+                    .replace('\\', "/");
+                entries.push(PaletteEntry::File { path, label });
+            }
+        }
 
-        let mut run: Option<&'static str> = None;
+        let mut chosen: Option<PaletteEntry> = None;
         let drop = 170.0 - ctx.screen_rect().height() * 0.5;
 
         let close = modal_at(ctx, "palette", "Command palette", 560.0, drop, |ui| {
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.palette_query)
-                    .hint_text("type a command…")
+                    .hint_text("type a command or file…")
                     .desired_width(f32::INFINITY),
             );
             response.request_focus();
@@ -4703,36 +4723,57 @@ impl RushApp {
             egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
-                    if matches.is_empty() {
+                    if entries.is_empty() {
                         ui.label(
                             egui::RichText::new("no matches")
                                 .color(theme::MUTED)
                                 .size(12.0),
                         );
                     }
-                    for (index, command) in matches.iter().enumerate() {
+                    for (index, entry) in entries.iter().enumerate() {
                         let selected = index == self.palette_index;
-                        if ui.selectable_label(selected, *command).clicked() {
-                            run = Some(command);
+                        match entry {
+                            PaletteEntry::Command(command) => {
+                                if ui.selectable_label(selected, *command).clicked() {
+                                    chosen = Some(PaletteEntry::Command(command));
+                                }
+                            }
+                            PaletteEntry::File { path, label } => {
+                                if ui.selectable_label(selected, label).clicked() {
+                                    chosen = Some(PaletteEntry::File {
+                                        path: path.clone(),
+                                        label: label.clone(),
+                                    });
+                                }
+                            }
                         }
                     }
                 });
 
             if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
-                self.palette_index = (self.palette_index + 1).min(matches.len().saturating_sub(1));
+                self.palette_index = (self.palette_index + 1).min(entries.len().saturating_sub(1));
             }
             if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
                 self.palette_index = self.palette_index.saturating_sub(1);
             }
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                if let Some(command) = matches.get(self.palette_index) {
-                    run = Some(command);
+                if let Some(entry) = entries.get(self.palette_index) {
+                    chosen = Some(match entry {
+                        PaletteEntry::Command(command) => PaletteEntry::Command(command),
+                        PaletteEntry::File { path, label } => PaletteEntry::File {
+                            path: path.clone(),
+                            label: label.clone(),
+                        },
+                    });
                 }
             }
         });
 
-        if let Some(command) = run {
-            self.execute_command(ctx, command);
+        if let Some(entry) = chosen {
+            match entry {
+                PaletteEntry::Command(command) => self.execute_command(ctx, command),
+                PaletteEntry::File { path, .. } => self.open_file(path),
+            }
             self.palette_open = false;
             self.palette_query.clear();
         } else if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -9431,6 +9472,53 @@ enum EmptyChoice {
     Connect,
 }
 
+/// One row in the command palette: a command or a file to open.
+enum PaletteEntry {
+    Command(&'static str),
+    File { path: PathBuf, label: String },
+}
+
+/// File names under `root` that contain `query` (case-insensitive), capped at
+/// `limit`. Skips ignored/hidden directories; bounded so it stays snappy.
+fn find_files(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
+    let needle = query.to_lowercase();
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut scanned = 0usize;
+    while let Some(dir) = stack.pop() {
+        if out.len() >= limit || scanned > 50_000 {
+            break;
+        }
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            scanned += 1;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let lower = name.to_lowercase();
+                if IGNORED_DIRS.iter().any(|ignored| lower == *ignored) {
+                    continue;
+                }
+                stack.push(entry.path());
+            } else if kind.is_file() && name.to_lowercase().contains(&needle) {
+                out.push(entry.path());
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Empty chat state with prompt starters (the "hardest screen in AI products").
 fn render_empty_state(ui: &mut egui::Ui, provider_ready: bool) -> Option<EmptyChoice> {
     if !provider_ready {
@@ -11083,6 +11171,31 @@ mod tests {
         assert!(parse_key_spec("ctrl+nope").is_none());
         assert_eq!(default_binding("save"), "ctrl+s");
         assert_eq!(default_binding("terminal"), "ctrl+`");
+    }
+
+    #[test]
+    fn find_files_matches_names_and_skips_ignored_dirs() {
+        let root = std::env::temp_dir().join(format!(
+            "rush-find-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "").unwrap();
+        std::fs::write(root.join("src/lib.rs"), "").unwrap();
+        std::fs::write(root.join("target/main.rs"), "").unwrap();
+
+        let hits = find_files(&root, "main", 10);
+        assert_eq!(hits.len(), 1, "target/ is ignored");
+        assert!(hits[0].to_string_lossy().ends_with("main.rs"));
+
+        let hits = find_files(&root, ".rs", 10);
+        assert_eq!(hits.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

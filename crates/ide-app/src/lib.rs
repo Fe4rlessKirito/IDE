@@ -5,7 +5,7 @@
 //! is why nothing here touches `egui`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ide_agent::{Agent, ToolRegistry};
@@ -215,33 +215,66 @@ impl Core {
         id
     }
 
-    fn session_file(&self, project_id: ProjectId) -> PathBuf {
+    /// Append-only session log for a project: one JSON `Session` per line.
+    fn session_log(&self, project_id: ProjectId) -> PathBuf {
+        self.sessions_root.join(format!("{project_id}.jsonl"))
+    }
+
+    /// The legacy whole-array file, migrated into the log on first load.
+    fn legacy_session_file(&self, project_id: ProjectId) -> PathBuf {
         self.sessions_root.join(format!("{project_id}.json"))
     }
 
-    /// Load persisted sessions for a project (tolerant of missing/corrupt files).
+    /// Load persisted sessions by replaying the append-only log (last write per
+    /// id wins), migrating a legacy `.json` array the first time.
     pub fn load_sessions(&mut self, project_id: ProjectId) {
-        let path = self.session_file(project_id);
-        let sessions = match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                match serde_json::from_str::<Vec<Session>>(text.trim_start_matches('\u{feff}')) {
-                    Ok(sessions) => sessions,
-                    Err(err) => {
-                        tracing::warn!(path = %path.display(), error = %err, "failed to parse sessions");
-                        Vec::new()
-                    }
+        let log = self.session_log(project_id);
+        let sessions = if log.exists() {
+            replay_log(&log)
+        } else {
+            let legacy = self.legacy_session_file(project_id);
+            let sessions = std::fs::read_to_string(&legacy)
+                .ok()
+                .and_then(|text| {
+                    serde_json::from_str::<Vec<Session>>(text.trim_start_matches('\u{feff}')).ok()
+                })
+                .unwrap_or_default();
+            if legacy.exists() {
+                if let Err(err) = rewrite_log(&log, &sessions) {
+                    tracing::warn!(error = %err, "failed to migrate session log");
+                } else {
+                    let _ = std::fs::remove_file(&legacy);
                 }
             }
-            Err(_) => Vec::new(),
+            sessions
         };
         self.sessions.insert(project_id, sessions);
     }
 
-    fn persist_sessions(&self, project_id: ProjectId) -> ide_core::Result<()> {
+    /// Append one session snapshot to the log, compacting once it grows well past
+    /// the number of live sessions.
+    fn append_session(&self, session: &Session) -> ide_core::Result<()> {
+        use std::io::Write;
         std::fs::create_dir_all(&self.sessions_root)?;
-        let sessions = self.sessions.get(&project_id).cloned().unwrap_or_default();
-        let text = serde_json::to_string_pretty(&sessions)?;
-        std::fs::write(self.session_file(project_id), text)?;
+        let path = self.session_log(session.project_id);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        serde_json::to_writer(&mut file, session)?;
+        file.write_all(b"\n")?;
+        file.flush()?;
+
+        let live = self
+            .sessions
+            .get(&session.project_id)
+            .map(Vec::len)
+            .unwrap_or(0);
+        if log_line_count(&path) > (live.max(8) * 4).max(64) {
+            if let Some(sessions) = self.sessions.get(&session.project_id) {
+                let _ = rewrite_log(&path, sessions);
+            }
+        }
         Ok(())
     }
 
@@ -251,7 +284,7 @@ impl Core {
             .entry(project_id)
             .or_default()
             .push(session.clone());
-        if let Err(err) = self.persist_sessions(project_id) {
+        if let Err(err) = self.append_session(&session) {
             tracing::warn!(error = %err, "failed to persist new session");
         }
         session
@@ -277,31 +310,32 @@ impl Core {
             .find(|session| session.id == session_id)
     }
 
-    /// Persist a whole session (insert or replace).
+    /// Persist a whole session (insert or replace) by appending to the log.
     pub fn save_session(&mut self, session: &Session) -> ide_core::Result<()> {
         let list = self.sessions.entry(session.project_id).or_default();
         match list.iter_mut().find(|existing| existing.id == session.id) {
             Some(existing) => *existing = session.clone(),
             None => list.push(session.clone()),
         }
-        self.persist_sessions(session.project_id)
+        self.append_session(session)
     }
 
-    /// Replace a session's messages and persist it.
+    /// Replace a session's messages and append the new snapshot.
     pub fn save_messages(
         &mut self,
         project_id: ProjectId,
         session_id: SessionId,
         messages: Vec<ide_core::Message>,
     ) -> ide_core::Result<()> {
-        {
+        let session = {
             let list = self.sessions.entry(project_id).or_default();
             let Some(session) = list.iter_mut().find(|s| s.id == session_id) else {
                 return Err(ide_core::CoreError::other("session not found"));
             };
             session.set_messages(messages);
-        }
-        self.persist_sessions(project_id)
+            session.clone()
+        };
+        self.append_session(&session)
     }
 
     /// Build an agent bound to a provider + working directory. Returns `None` if
@@ -438,4 +472,137 @@ pub struct AccountStatus {
     pub available: bool,
     pub cooldown_secs: Option<u64>,
     pub failures: u32,
+}
+
+/// Replay an append-only JSONL session log into a list (last write per id wins,
+/// first-seen order kept). Corrupt lines are skipped, not fatal.
+fn replay_log(path: &Path) -> Vec<Session> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Session> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Session>(line) {
+            Ok(session) => match out.iter_mut().find(|existing| existing.id == session.id) {
+                Some(existing) => *existing = session,
+                None => out.push(session),
+            },
+            Err(err) => tracing::warn!(error = %err, "skipping corrupt session log line"),
+        }
+    }
+    out
+}
+
+/// Rewrite a session log as one line per session (used for compaction/migration).
+fn rewrite_log(path: &Path, sessions: &[Session]) -> std::io::Result<()> {
+    let mut text = String::new();
+    for session in sessions {
+        let line = serde_json::to_string(session)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+        text.push_str(&line);
+        text.push('\n');
+    }
+    std::fs::write(path, text)
+}
+
+/// Non-empty line count of a session log.
+fn log_line_count(path: &Path) -> usize {
+    std::fs::read_to_string(path)
+        .map(|text| text.lines().filter(|line| !line.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_core::config::Config;
+    use ide_core::ids::ProjectId;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "rush-sessions-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn session_log_replays_into_a_fresh_core() {
+        let root = temp_root("replay");
+        let project = ProjectId::new();
+        {
+            let mut core = Core::from_config_with_root(Config::default(), root.clone());
+            let session = core.create_session(project, "hello");
+            core.save_messages(
+                project,
+                session.id,
+                vec![ide_core::Message::user("hi there")],
+            )
+            .unwrap();
+        }
+        let mut reloaded = Core::from_config_with_root(Config::default(), root.clone());
+        reloaded.load_sessions(project);
+        let sessions = reloaded.sessions(project);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].title, "hello");
+        assert_eq!(sessions[0].messages.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrates_a_legacy_json_array() {
+        let root = temp_root("migrate");
+        std::fs::create_dir_all(&root).unwrap();
+        let project = ProjectId::new();
+        let legacy = root.join(format!("{project}.json"));
+        let sessions = vec![ide_core::Session::new(project, "legacy")];
+        std::fs::write(&legacy, serde_json::to_string(&sessions).unwrap()).unwrap();
+
+        let mut core = Core::from_config_with_root(Config::default(), root.clone());
+        core.load_sessions(project);
+        assert_eq!(core.sessions(project).len(), 1);
+        assert!(root.join(format!("{project}.jsonl")).exists());
+        assert!(!legacy.exists(), "legacy file should be migrated away");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compacts_a_long_log() {
+        let root = temp_root("compact");
+        let project = ProjectId::new();
+        let session = {
+            let mut core = Core::from_config_with_root(Config::default(), root.clone());
+            let session = core.create_session(project, "s");
+            for i in 0..100 {
+                core.save_messages(
+                    project,
+                    session.id,
+                    vec![ide_core::Message::user(format!("m{i}"))],
+                )
+                .unwrap();
+            }
+            session
+        };
+        let log = root.join(format!("{project}.jsonl"));
+        assert!(
+            log_line_count(&log) <= 65,
+            "log grew unbounded: {} lines",
+            log_line_count(&log)
+        );
+
+        let mut reloaded = Core::from_config_with_root(Config::default(), root.clone());
+        reloaded.load_sessions(project);
+        let sessions = reloaded.sessions(project);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, session.id);
+        assert_eq!(sessions[0].messages[0].text_content(), "m99");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
