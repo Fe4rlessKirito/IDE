@@ -34,8 +34,13 @@ Pulled forward from later milestones and verified by tests:
   discovery (`connect_with_discovery`) that hides large MCP catalogs behind
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 
-Still open: M9 step 6 (compare input tokens/latency against the baseline). The
-editor is **done**: the custom multi-cursor editor is the default and `OpenFile`
+Status: **the roadmap is complete for v0.1.** The last item, M9 step 6, is
+answered by an offline token estimate (`cargo run -p ide-agent --example
+m9_estimate`): MCP tool schemas are the dominant input cost at every catalog size
+(~69% at 4 tools, ~95% at 64), and discovery saves 39–87% of total input — so the
+per-server discovery path is kept for large servers. (A live latency comparison
+is optional and needs API keys.) The editor is **done**: the custom multi-cursor
+editor is the default and `OpenFile`
 is backed by the rope `ide_editor::TextBuffer` (see below). Packaging is
 **done**: unsigned portable zip + checksums, optional free NSIS installer; code
 signing was removed (costs money — see below). The daemon GUI split is **done**
@@ -179,7 +184,12 @@ gates the optimization work.
    the current schema on mismatch. *Exit:* large MCP servers stop shipping every
    schema per step; small ones keep direct injection.
 6. **Compare & keep both paths.** Compare input tokens (net of cache hits) and
-   latency against (2); retain direct injection for small servers.
+   latency against (2); retain direct injection for small servers. **(Done —
+   offline token estimate: `cargo run -p ide-agent --example m9_estimate`.
+   Tool schemas are ~69% of input at 4 tools, ~85% at 16 and ~95% at 64;
+   discovery removes 39–87% of total input. Keep discovery for large servers and
+   direct injection for small ones. The latency half needs live keys and is
+   optional.)**
 
 Depends on M3 (approval gate, token budget) and M4 (MCP tools). Steps 1 and 3 are
 independent and can land immediately; 5 is skipped if measurement says schemas

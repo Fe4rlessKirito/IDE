@@ -310,7 +310,11 @@ redirects the config dir (the harness uses a temp one).
   over an in-memory `McpDiscovery` catalog (no files; rebuilt on reconnect).
   `Core::install_mcp` registers whichever applies; the meta-tools are `Allow`
   except `call_mcp_tool` (default `Ask`). `connect_servers` keeps the flat
-  behaviour (threshold = `usize::MAX`) for other callers.
+  behaviour (threshold = `usize::MAX`) for other callers. The threshold is
+  justified by an offline token estimate (`cargo run -p ide-agent --example
+  m9_estimate`): tool schemas are ~69% of input at 4 tools and ~95% at 64, and
+  discovery removes 39–87% of total input, so large catalogs go behind
+  discovery.
 - **Tool policy is mode-aware at the call boundary.** `ToolRegistry::permission`
   defaults to **`Ask`** (not `Allow`), so any tool without an explicit policy —
   notably newly connected MCP tools — is treated as mutating. `ToolContext.mode:

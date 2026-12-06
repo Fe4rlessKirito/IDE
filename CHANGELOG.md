@@ -389,6 +389,9 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 ### Tooling
 
 - `cargo test --workspace` — 60 tests.
+- `cargo run -p ide-agent --example m9_estimate` — offline estimate of the
+  input-token share spent on tool schemas (direct MCP injection vs discovery),
+  using the real `RequestEstimate`.
 - `scripts/package.ps1` — release build + zip under `dist/`.
 - `scripts/look-shot.ps1` — `PrintWindow` screenshots of the running app
   (home, wide conversation, editor+agent, review, terminal, search) for visual
