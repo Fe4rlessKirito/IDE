@@ -408,9 +408,11 @@ pub struct RushApp {
 
     /// Home dashboard (projects + sessions) vs. the editor/composer surface.
     show_home: bool,
-    /// The user is peeking at the conversation while a file is open. The editor
-    /// owns the centre whenever a file is open; this flag shows the chat on top.
-    show_chat: bool,
+    /// Whether the agent-chat panel is shown on the left while a file is open.
+    /// The editor owns the centre; this panel is the third column.
+    show_chat_panel: bool,
+    /// Measured width of the left chat panel.
+    chat_panel_width: f32,
     home_query: String,
     show_help: bool,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
@@ -641,7 +643,8 @@ impl RushApp {
             composer_tray_height: 132.0,
 
             show_home: false,
-            show_chat: false,
+            show_chat_panel: true,
+            chat_panel_width: 340.0,
             home_query: String::new(),
             show_help: false,
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
@@ -695,7 +698,7 @@ impl RushApp {
             terminal_scroll: 0,
             plan: Vec::new(),
             panel_anim: 1.0,
-            panel_open_width: 620.0,
+            panel_open_width: 380.0,
             reduce_motion: false,
             folder_rx: None,
             pending_project: None,
@@ -958,6 +961,15 @@ impl RushApp {
             if file.is_file() {
                 app.open_file(file);
             }
+            // Pair it with a conversation so the left chat panel has content.
+            if std::env::var_os("RUSH_DEMO").is_some() {
+                app.chat = demo_transcript();
+                app.last_usage = Some(TokenUsage {
+                    input_tokens: 1240,
+                    output_tokens: 318,
+                    ..Default::default()
+                });
+            }
         }
         if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
             let path = std::path::PathBuf::from(
@@ -986,7 +998,7 @@ impl RushApp {
                     items: vec![diagnostic(40, 1), diagnostic(120, 2), diagnostic(300, 1)],
                 },
             );
-            app.show_chat = false;
+            app.show_chat_panel = true;
             app.focus_explorer();
         }
         if std::env::var_os("RUSH_DEMO_INTEGRATIONS").is_some() {
@@ -1609,7 +1621,6 @@ impl RushApp {
     fn open_file(&mut self, path: PathBuf) {
         // Opening a file is a user action: the editor owns the centre, and the
         // explorer comes forward on the right so the tree is visible.
-        self.show_chat = false;
         self.show_home = false;
         self.focus_explorer();
         self.reveal_path(&path);
@@ -2917,7 +2928,7 @@ impl RushApp {
                     let session = self.core.create_session(project_id, "New session");
                     self.switch_to_session(session.id);
                     self.chat.clear();
-                    self.show_chat = true;
+                    self.show_chat_panel = true;
                     self.show_home = false;
                 }
             }
@@ -3099,30 +3110,26 @@ impl RushApp {
                                                 self.model_menu_open = false;
                                             }
 
-                                            // While a file is open the editor
-                                            // owns the centre; this toggles the
-                                            // conversation on top of it.
+                                            // While a file is open the chat
+                                            // lives in a panel on the left;
+                                            // this collapses/expands it.
                                             if self.active_file.is_some() {
                                                 ui.add_space(4.0);
-                                                let chatting = self.show_chat;
+                                                let shown = self.show_chat_panel;
                                                 if icons::icon_button(
                                                     ui,
                                                     icons::Icon::Chat,
                                                     34.0,
-                                                    if chatting {
-                                                        theme::TEXT
-                                                    } else {
-                                                        theme::MUTED
-                                                    },
+                                                    if shown { theme::TEXT } else { theme::MUTED },
                                                 )
-                                                .on_hover_text(if chatting {
-                                                    "Show editor"
+                                                .on_hover_text(if shown {
+                                                    "Hide chat panel"
                                                 } else {
-                                                    "Show conversation"
+                                                    "Show chat panel"
                                                 })
                                                 .clicked()
                                                 {
-                                                    self.show_chat = !self.show_chat;
+                                                    self.show_chat_panel = !self.show_chat_panel;
                                                     self.show_home = false;
                                                     self.model_menu_open = false;
                                                 }
@@ -3197,6 +3204,38 @@ impl RushApp {
                 self.resume_session(session);
             }
         }
+    }
+
+    /// The left agent-chat panel, shown while a file owns the centre. It is the
+    /// third column: chat · editor · tools.
+    fn chat_side_panel(&mut self, ctx: &egui::Context) {
+        let panel = egui::SidePanel::left("agent-chat")
+            .show_separator_line(false)
+            .resizable(true)
+            .default_width(self.chat_panel_width)
+            .width_range(260.0..=760.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: 0,
+                        top: 8,
+                        bottom: 8,
+                    }),
+            );
+        let response = panel.show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(theme::PANEL)
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::symmetric(8, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.set_min_height(ui.available_height());
+                    self.agent_body(ui);
+                });
+        });
+        self.chat_panel_width = response.response.rect.width();
     }
 
     /// The right "extras" panel: a browser-style tab strip of tools. Each tab
@@ -3436,7 +3475,7 @@ impl RushApp {
             // The explorer is a tools tab; showing it also brings the editor
             // forward in the centre.
             self.focus_explorer();
-            self.show_chat = false;
+            self.show_chat_panel = true;
             self.show_home = false;
         }
     }
@@ -5374,8 +5413,9 @@ impl RushApp {
         self.switch_to_session(session.id);
         self.ensure_open_chat(session.id);
         self.chat.clear();
-        // A new chat is an explicit "converse" action.
-        self.show_chat = true;
+        // A new chat is an explicit "converse" action: make sure its panel is
+        // visible (when a file is open it lives on the left).
+        self.show_chat_panel = true;
         self.show_home = false;
         self.status = "new session".into();
     }
@@ -5579,8 +5619,8 @@ impl RushApp {
                             return;
                         }
                         // The editor owns the centre whenever a file is open;
-                        // `show_chat` peeks at the conversation on top of it.
-                        if self.active_file.is_some() && !self.show_chat {
+                        // the agent chat sits in a panel on the left.
+                        if self.active_file.is_some() {
                             self.editor_content(ui);
                             return;
                         }
@@ -6631,6 +6671,15 @@ impl eframe::App for RushApp {
         }
 
         self.top_bar(ctx);
+        // With a file open the editor owns the centre; the agent chat rides in
+        // a panel on the left (the tools panel stays on the right).
+        if !self.show_home
+            && !self.show_settings
+            && self.active_file.is_some()
+            && self.show_chat_panel
+        {
+            self.chat_side_panel(ctx);
+        }
         if !self.show_home && !self.show_settings {
             self.extra_panel(ctx);
         }

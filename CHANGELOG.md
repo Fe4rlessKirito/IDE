@@ -114,15 +114,16 @@
 
 ### Changed
 
-- **Editor-first layout** — opening a file makes the **editor own the centre**
-  instead of being a tab in the right panel, and the **file explorer is a real
-  folder tree** on the right (folders expand/collapse, the active file is
-  highlighted, opening a file reveals it). The editor stays in the centre while
-  any file is open, even across chat switches; a **chat toggle** in the top bar
-  (only shown while a file is open) flips the centre to the conversation and
-  back. The right panel keeps its multi-purpose tabs (explorer, search, git,
-  terminal, browser, problems, outline). The blank tab's "Open file" option is
-  now "**Explorer**", and the `SidebarTab::Editor` tools tab is gone.
+- **Editor-first layout** — opening a file gives a **three-pane workspace**:
+  the **agent chat on the left**, the **editor in the centre**, and the **file
+  explorer (a real folder tree) on the right**. The explorer tree expands and
+  collapses folders, highlights the active file, and reveals a file's ancestors
+  when it is opened. A **chat-panel toggle** in the top bar (shown while a file
+  is open) collapses/expands the left chat panel; with no file open the chat is
+  the centre surface. The right panel keeps its multi-purpose tabs (explorer,
+  search, git, terminal, browser, problems, outline). The blank tab's "Open
+  file" option is now "**Explorer**", and the `SidebarTab::Editor` tools tab is
+  gone.
 - **Context** — oversized tool results are capped (~24k chars) in the
   request view only; the saved history and transcript keep the full text. This
   stops one large file read or MCP dump from dominating a turn.
