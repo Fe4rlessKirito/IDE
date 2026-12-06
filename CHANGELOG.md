@@ -174,6 +174,12 @@
 
 ### Changed
 
+- **Distribution policy** — the supported distribution is the **unsigned
+  portable zip + SHA-256 checksums** (`scripts/package.ps1`), verified end to end
+  (the extracted app runs and auto-starts its bundled `rushd.exe`). A **trusted**
+  code signature requires a purchased certificate, which this project does not
+  buy; `scripts/sign.ps1` remains for anyone who supplies their own cert, and the
+  free NSIS installer still builds when `makensis` is present.
 - **Editor-first layout** — opening a file gives a **three-pane workspace**:
   the **agent chat on the left**, the **editor in the centre**, and the **file
   explorer (a real folder tree) on the right**. The explorer tree expands and

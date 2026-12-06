@@ -55,7 +55,18 @@ uninstall entry under `HKCU`, and ships an `uninstall.exe`.
 
 ## Notes
 
-- `rushd.exe` currently boots `Core` in-process; the named-pipe transport is in
-  place (`crates/ide-server/src/transport.rs`) but the GUI still creates `Core`
-  directly. The installer ships both binaries either way.
-- Code signing requires a real certificate; CI can set the env vars as secrets.
+- The GUI runs agent turns in `rushd` by default (spawning the `rushd.exe` next
+  to it and reattaching to an in-flight turn after a restart; `RUSH_DAEMON=0`
+  forces in-process). The installer and the portable zip both ship both binaries.
+- **No paid certificate.** A trusted Authenticode signature (the kind that
+  clears SmartScreen) requires a purchased certificate, which this project does
+  not buy. The supported distribution is therefore the **unsigned portable zip
+  plus SHA-256 checksums**, and optionally the free NSIS installer. `scripts/sign.ps1`
+  stays in place so anyone who supplies their *own* certificate (PFX or store
+  thumbprint) can sign with `-Sign`; it is a safe no-op otherwise. A self-signed
+  cert is free but does not clear SmartScreen, so it is not shipped.
+
+## CI
+
+Code signing requires a real certificate; CI can set the env vars as secrets if
+one is ever supplied. Without it, publish the zip + `.sha256`.

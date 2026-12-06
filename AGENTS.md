@@ -179,10 +179,12 @@ redirects the config dir (the harness uses a temp one).
   `ide-agent::TaskTool`.
 - **Packaging**: `scripts/package.ps1 [-Sign]` builds the workspace and writes
   `dist/rush-ide-<version>/` (rush.exe, rushd.exe, docs, `SHA256SUMS.txt`) plus a
-  `.zip` and `.zip.sha256`. `scripts/sign.ps1` signs with `RUSH_SIGN_PFX` or
+  `.zip` and `.zip.sha256`. The portable zip + checksums is the supported
+  distribution (verified: the extracted app runs and auto-spawns its bundled
+  `rushd.exe`). `scripts/sign.ps1` signs with `RUSH_SIGN_PFX` or
   `RUSH_SIGN_THUMBPRINT` via signtool (no-op without a cert). `installer/rush.nsi`
   is a per-user NSIS installer built when `makensis.exe` is present. See
-  `docs/PACKAGING.md`.
+  `docs/PACKAGING.md` and §8 for the no-paid-cert decision.
 - **`rushd` daemon (`ide-server`)**: `transport` is newline-delimited JSON-RPC
   over a Windows named pipe (`DEFAULT_PIPE = \\.\pipe\rushd`): `Request { id,
   method, params }`, `Response { id, result, error }`, `windows::Server::accept`
@@ -411,6 +413,12 @@ redirects the config dir (the harness uses a temp one).
   Vulkan/wgpu setup the "transparent" corners composite as **black**, not the
   desktop (even though the surface reports `PreMultiplied`). Use DWM corner
   rounding instead; don't reintroduce `with_transparent(true)` for this.
+- **Paid code-signing certificates** — rejected on cost. A trusted Authenticode
+  signature needs a purchased cert, so the project ships an **unsigned portable
+  zip + SHA-256 checksums** (and optionally the free NSIS installer). Don't
+  propose buying a cert or a paid signing service; `scripts/sign.ps1` stays only
+  for a user who supplies their own cert. Self-signed is not worth shipping (it
+  doesn't clear SmartScreen).
 
 ## 9. Gotchas
 

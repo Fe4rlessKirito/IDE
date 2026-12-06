@@ -36,7 +36,9 @@ Pulled forward from later milestones and verified by tests:
 
 Still open: M9 step 6 (compare input tokens/latency against the baseline),
 backing `OpenFile` with the rope `TextBuffer` (the custom multi-cursor editor is
-now the default; see below), installer/signing. The daemon GUI split is **done**
+now the default; see below). Packaging is done for the free path (portable zip +
+checksums, optional NSIS installer); a **trusted** code signature is
+deliberately not pursued (costs money — see below). The daemon GUI split is **done**
 (transport + `proto` dispatch + `CoreClient` + turn streaming + session
 persistence + approval round-trips + reattach, and the daemon is **on by
 default** with safe in-process fallback; provider probes stay in-process and MCP
@@ -219,6 +221,10 @@ are not a meaningful share of input.
    round-trip, and a kill-the-GUI/relaunch reattach check. Provider probes stay
    in-process (the config source) and runtime MCP changes restart the daemon.)**
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
-   diff landed; packaging now emits checksums, `scripts/sign.ps1` handles
-   signing, and `installer/rush.nsi` builds a per-user NSIS installer when
-   `makensis` is present. A signed release still needs a real certificate.)**
+   diff landed; packaging emits checksums, `installer/rush.nsi` builds a per-user
+   NSIS installer when `makensis` is present, and the portable zip is the
+   supported distribution — verified end to end (the extracted app runs and
+   auto-starts its bundled `rushd.exe`). Code signing is deliberately **not
+   bought**: a trusted cert costs money, so releases are unsigned + checksummed
+   and `scripts/sign.ps1` only serves a user who supplies their own cert. See
+   §8 "Rejected".)**
