@@ -81,7 +81,9 @@ startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
 with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
 in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
-mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer). The custom multi-cursor editor is the
+mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
+`RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
+`RUSH_DEMO_LOGS` (the logs modal). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
@@ -417,6 +419,9 @@ redirects the config dir (the harness uses a temp one).
   first load. `append_session` compacts (rewrites one line per live session) once
   the log outgrows `max(8·sessions, 64)·4` lines. Both daemon and GUI use this
   Core.
+- **Structured log viewer**: `ide-gui/src/logbuf.rs` tees `tracing` output (stdout
+  preserved) into a bounded ring buffer (`LogBuffer`, 500 lines); the palette's
+  "Show logs" opens `logs_window` listing it. `RUSH_DEMO_LOGS` seeds the modal.
 - **Command palette file mode**: a non-empty query also lists project files whose
   name contains it (`find_files`, ignores `IGNORED_DIRS`/hidden, capped at 40);
   selecting one opens it. Commands still match too.

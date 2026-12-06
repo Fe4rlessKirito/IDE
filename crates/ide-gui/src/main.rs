@@ -6,6 +6,7 @@ mod crash;
 mod editor;
 mod highlight;
 mod icons;
+mod logbuf;
 mod lsp;
 mod markdown;
 mod theme;
@@ -20,11 +21,14 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
+    logbuf::install(500);
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        .with_ansi(false)
+        .with_writer(logbuf::make_writer())
         .init();
 
     let options = eframe::NativeOptions {

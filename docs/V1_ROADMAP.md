@@ -194,7 +194,8 @@ milestone is done only when those are met and tests cover them.
   last in-process Core calls), live reload on config change; the GUI holds no
   provider clients for turns.
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
-  Remaining: structured log viewer, opt-in upload.
+  ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
+  "Show logs"). Remaining: opt-in log sharing.
 - **Auto-update:** ✅ `scripts/update.ps1 -Repo -Version` downloads a release,
   verifies SHA-256, and replaces the binaries (`-DryRun` verifies only).
   Remaining: an in-app "Check for updates" once a release repo is set.

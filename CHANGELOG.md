@@ -4,6 +4,9 @@
 
 ### Added
 
+- **Structured log viewer** — tracing output is teed into a bounded in-memory
+  ring (`ide-gui/src/logbuf.rs`) and the palette's **Show logs** opens a modal
+  listing the recent lines; stdout is unchanged.
 - **Per-project settings + multi-root** — a `<root>/.rush/settings.json`
   (`ide_core::config::ProjectSettings`) can override the default autonomy mode and
   input-token budget for one project and list **extra workspace roots**. The

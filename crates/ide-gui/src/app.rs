@@ -636,6 +636,7 @@ pub struct RushApp {
     /// The bottom-left error pill, if one is showing.
     toast: Option<Toast>,
     show_settings: bool,
+    logs_open: bool,
     settings_section: SettingsSection,
     settings_query: String,
     /// Per-project overrides from `<root>/.rush/settings.json`.
@@ -897,6 +898,7 @@ impl RushApp {
             status: "ready".into(),
             toast: None,
             show_settings: false,
+            logs_open: false,
             settings_section: SettingsSection::General,
             settings_query: String::new(),
             project_settings: ide_core::config::ProjectSettings::default(),
@@ -1222,6 +1224,9 @@ impl RushApp {
             app.palette_open = true;
             app.palette_query =
                 std::env::var("RUSH_PALETTE_QUERY").unwrap_or_else(|_| "app".into());
+        }
+        if std::env::var_os("RUSH_DEMO_LOGS").is_some() {
+            app.logs_open = true;
         }
         if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
             let path = std::path::PathBuf::from(
@@ -4602,6 +4607,7 @@ impl RushApp {
             "Add folder to workspace",
             "Revert agent changes",
             "Open settings",
+            "Show logs",
             "Quit",
         ]
     }
@@ -4674,6 +4680,7 @@ impl RushApp {
             "Add folder to workspace" => self.add_workspace_folder(),
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
+            "Show logs" => self.logs_open = true,
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
         }
@@ -8021,6 +8028,38 @@ impl RushApp {
         }
     }
 
+    /// The recent-logs viewer (palette → "Show logs").
+    fn logs_window(&mut self, ctx: &egui::Context) {
+        if !self.logs_open {
+            return;
+        }
+        let lines = crate::logbuf::buffer().snapshot();
+        let close = modal(ctx, "logs", "Logs", 820.0, |ui| {
+            ui.label(
+                egui::RichText::new(format!("{} line(s), oldest first", lines.len()))
+                    .color(theme::MUTED)
+                    .size(11.0),
+            );
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in &lines {
+                        ui.label(
+                            egui::RichText::new(line)
+                                .monospace()
+                                .size(11.0)
+                                .color(theme::TEXT),
+                        );
+                    }
+                });
+        });
+        if close {
+            self.logs_open = false;
+        }
+    }
+
     fn settings_general(&mut self, ui: &mut egui::Ui, prefs: &mut UiPrefs) {
         self.settings_heading(ui, "General", "Startup and default behavior");
         self.settings_toggle_row(
@@ -8722,6 +8761,7 @@ impl eframe::App for RushApp {
         self.git_window(ctx);
         self.review_window(ctx);
         self.help_window(ctx);
+        self.logs_window(ctx);
         self.palette(ctx);
         self.model_menu(ctx);
         self.effort_menu(ctx);
