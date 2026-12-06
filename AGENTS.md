@@ -270,7 +270,9 @@ redirects the config dir (the harness uses a temp one).
   `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
   places the caret on click, **anchors a selection on drag** (double-click selects
-  the word), IME commits insert text, and the minimap is click-to-scroll. Keys:
+  the word), IME commits insert text, and the minimap is click-to-scroll. Enter
+  **auto-indents** (line indent, +4 after `{`/`(`/`[`/`:`); typing `(`/`[`/`{`/`"`
+  with no selection **auto-closes** the pair and sits the caret between. Keys:
   typing/enter/tab, backspace/delete, arrows/home/end, word
   motions (Ctrl), shift-selection, Ctrl+A, Ctrl+Alt+Down/Up add cursors, Esc
   collapses, **Ctrl+C/X/V** copy/cut/paste, **Ctrl+Z** undo and **Ctrl+Y /

@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Editing polish** — Enter **auto-indents** (the line's indent, plus one level
+  after `{`/`(`/`[`/`:`); typing `(`/`[`/`{`/`"` with no selection **auto-closes**
+  the pair with the caret between; and files/folders **dropped on the window**
+  open (a folder switches project).
 - **Crash-safe backups + recovery** — dirty buffers are mirrored every ~2 s to
   `<config>/backups/`, and on the next launch Rush offers a **Restore / Discard**
   dialog for anything that was unsaved when it exited (e.g. after a crash or

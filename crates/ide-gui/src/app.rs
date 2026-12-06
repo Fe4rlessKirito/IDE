@@ -7713,6 +7713,23 @@ impl eframe::App for RushApp {
         // Mirror dirty buffers to the crash-safe backup dir.
         self.autosave_backups();
 
+        // Drag-and-drop: open dropped files, or switch to a dropped folder.
+        let dropped: Vec<std::path::PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|file| file.path.clone())
+                .collect()
+        });
+        for path in dropped {
+            if path.is_dir() {
+                self.project_path = path.display().to_string();
+                self.open_project();
+            } else {
+                self.open_file(path);
+            }
+        }
+
         if ctx.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.ctrl) {
             self.save_file();
         }

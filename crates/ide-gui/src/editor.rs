@@ -75,6 +75,11 @@ impl EditorState {
         self.cursors.first().map(|(anchor, _)| *anchor).unwrap_or(0)
     }
 
+    /// Whether any caret has a non-empty selection.
+    pub fn has_any_selection(&self) -> bool {
+        self.cursors.iter().any(|(anchor, head)| anchor != head)
+    }
+
     pub fn reset(&mut self, index: usize) {
         self.cursors.clear();
         self.cursors.push((index, index));
@@ -415,6 +420,37 @@ fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
+/// The closing char for an auto-close pair, if there is one.
+fn matching_close(typed: &str) -> Option<&'static str> {
+    match typed {
+        "(" => Some(")"),
+        "[" => Some("]"),
+        "{" => Some("}"),
+        "\"" => Some("\""),
+        _ => None,
+    }
+}
+
+/// Indentation to apply after Enter at `index`: the current line's leading
+/// whitespace, plus one level when the caret follows an opening bracket/colon.
+fn auto_indent(text: &TextBuffer, index: usize) -> String {
+    let line = text.char_to_line(index);
+    let base: String = text
+        .line(line)
+        .chars()
+        .take_while(|ch| *ch == ' ' || *ch == '\t')
+        .collect();
+    let before = if index > 0 {
+        text.char_at(index - 1)
+    } else {
+        None
+    };
+    match before {
+        Some('{') | Some('(') | Some('[') | Some(':') => format!("{base}    "),
+        _ => base,
+    }
+}
+
 fn move_index(text: &TextBuffer, index: usize, motion: Motion) -> usize {
     let len = text.len_chars();
     let index = index.min(len);
@@ -506,7 +542,14 @@ pub fn show(
         for event in events {
             match event {
                 egui::Event::Text(typed) => {
-                    state.insert(text, &typed);
+                    match (matching_close(&typed), state.has_any_selection()) {
+                        (Some(close), false) => {
+                            state.insert(text, &format!("{typed}{close}"));
+                            // Leave the caret between the pair.
+                            state.move_all(text, Motion::Left, false);
+                        }
+                        _ => state.insert(text, &typed),
+                    }
                     changed = true;
                 }
                 egui::Event::Ime(egui::ImeEvent::Commit(committed)) => {
@@ -549,7 +592,8 @@ pub fn show(
                             changed = true;
                         }
                         egui::Key::Enter => {
-                            state.insert(text, "\n");
+                            let indent = auto_indent(text, state.primary_head());
+                            state.insert(text, &format!("\n{indent}"));
                             changed = true;
                         }
                         egui::Key::Tab => {
@@ -885,6 +929,29 @@ mod tests {
         assert_eq!(move_index(&text, 10, Motion::Up), 2);
         // Already on the last line: Down stays put.
         assert_eq!(move_index(&text, 8, Motion::Down), 8);
+    }
+
+    #[test]
+    fn auto_close_inserts_a_pair_and_sits_between() {
+        let mut text = buffer("ab");
+        let mut state = EditorState::default();
+        state.reset(1);
+        if let Some(close) = matching_close("(") {
+            state.insert(&mut text, &format!("({close}"));
+            state.move_all(&text, Motion::Left, false);
+        }
+        assert_eq!(text.text(), "a()b");
+        assert_eq!(state.primary_head(), 2);
+        assert_eq!(matching_close("'"), None);
+    }
+
+    #[test]
+    fn auto_indent_follows_brackets() {
+        let text = buffer("    if x {\n");
+        // Right after the `{`.
+        assert_eq!(auto_indent(&text, 10), "        ");
+        let plain = buffer("    let x = 1;\n");
+        assert_eq!(auto_indent(&plain, 14), "    ");
     }
 
     #[test]

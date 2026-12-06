@@ -105,9 +105,10 @@ milestone is done only when those are met and tests cover them.
   the whole document; debounced. **Landed** — the client reads the server's
   `textDocumentSync` kind and sends a range change when supported (full-text
   fallback), computed by diffing against the last-synced text.
-- **Editing polish:** draggable scrollbar in the custom editor; auto-indent;
-  bracket/quote auto-close; matching-bracket highlight; double/triple-click word/
-  line select; drag-and-drop files onto the window; column/box selection (stretch).
+- **Editing polish:** **landed** auto-indent (Enter) and bracket/quote
+  auto-close; **landed** drag-and-drop of files/folders onto the window.
+  Remaining: draggable scrollbar in the custom editor; matching-bracket
+  highlight; double/triple-click line select; column/box selection (stretch).
 - **Autosave + crash-safe backups:** **landed** — dirty buffers are mirrored
   every ~2 s to `<config>/backups/`, and a startup dialog offers Restore/Discard
   after a crash or force-quit; backups are cleared on save/close/discard.
