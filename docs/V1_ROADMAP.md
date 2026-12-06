@@ -289,13 +289,17 @@ v0.2 editor ─┬─> v0.3 LSP ──> v0.4 agent trust ──> v0.5 sessions/s
 ## 9. 1.0 acceptance checklist
 
 - [ ] §3 gates all met and CI-enforced.
-- [ ] Dirty buffers survive crash/force-quit.
-- [ ] Agent multi-file change → per-hunk review → apply → revert, all clean.
-- [ ] Files outside the workspace root are refused by default.
-- [ ] Incremental LSP sync; references, workspace symbols, code actions work.
-- [ ] Sessions indexed and searchable; settings + keybindings editable/exportable.
+- [x] Dirty buffers survive crash/force-quit. *(backups + Restore/Discard dialog)*
+- [x] Agent multi-file change → per-hunk review → apply → revert, all clean.
+- [x] Files outside the workspace root are refused by default. *(`safe_path`)*
+- [x] Incremental LSP sync; references, workspace symbols, code actions work.
+- [x] Sessions indexed and searchable; settings + keybindings editable/exportable.
+  *(append-only session log + message search; per-project settings; keybinding
+  editor; config import/export)*
 - [ ] Daemon owns turns, providers, MCP, sessions, config; GUI is a thin client.
-- [ ] Auto-update works per-user without admin; checksums verified.
+- [ ] Auto-update works per-user without admin; checksums verified. *(script
+  landed + syntax-checked; not run end-to-end against a published release)*
 - [ ] Keyboard-only core flows; visible focus; screen-reader labels.
-- [ ] Docs cover setup, safety, LSP, MCP, keys, troubleshooting.
+- [x] Docs cover setup, safety, LSP, MCP, keys, troubleshooting.
+  *(`docs/GETTING_STARTED.md` + README)*
 - [ ] No open P0/P1; upgrade from v0.1 verified; unsigned build + checksums.
