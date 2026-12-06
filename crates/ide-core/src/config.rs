@@ -244,6 +244,9 @@ pub struct UiPrefs {
     /// actions use the built-in defaults.
     #[serde(default)]
     pub keybindings: std::collections::HashMap<String, String>,
+    /// GitHub `owner/name` to check for updates against (empty = disabled).
+    #[serde(default)]
+    pub update_repo: String,
 }
 
 fn default_input_budget() -> u32 {
@@ -259,6 +262,7 @@ impl Default for UiPrefs {
             reduce_motion: false,
             input_budget_tokens: default_input_budget(),
             keybindings: std::collections::HashMap::new(),
+            update_repo: String::new(),
         }
     }
 }

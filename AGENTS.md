@@ -462,6 +462,11 @@ redirects the config dir (the harness uses a temp one).
   **search box** (`settings_search` over `SETTINGS_INDEX`) that filters entries by
   label/keyword and jumps to the section. The palette can **Export/Import config**
   (JSON; import applies via `Core::apply_config` + re-applies prefs).
+  **Settings → About** shows the version and an **update check**: a `owner/name`
+  repository field (persisted in `UiPrefs::update_repo`) plus a **Check for
+  updates** button (also a palette command) that fetches the GitHub
+  `releases/latest` tag on the GUI runtime, compares it with `CARGO_PKG_VERSION`
+  (`parse_version`/`is_newer_version`) and reports newer/current.
 - **Side panel slides**: `panel_anim` (0..1) eases the extras panel's width in
   and out (~150 ms, ease-out); `panel_open_width` tracks the user's resize.
   `reduce_motion` (Settings → Appearance) snaps instead. The toggle only shows

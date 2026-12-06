@@ -1541,6 +1541,7 @@ dependencies = [
  "ide-terminal",
  "ide-vcs",
  "raw-window-handle",
+ "reqwest",
  "rfd",
  "serde",
  "serde_json",

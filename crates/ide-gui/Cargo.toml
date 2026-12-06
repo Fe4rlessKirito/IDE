@@ -23,6 +23,7 @@ egui.workspace = true
 eframe.workspace = true
 raw-window-handle.workspace = true
 rfd.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

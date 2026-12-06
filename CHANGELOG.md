@@ -4,6 +4,10 @@
 
 ### Added
 
+- **In-app update check** — Settings → About (and the palette command **Check for
+  updates**) queries the GitHub `releases/latest` API for the configured
+  `owner/name` repository and reports "Update available: vX (you have vY)" or "Up
+  to date"; the repository is stored in `UiPrefs::update_repo` (empty = disabled).
 - **Accessibility pass** — every icon-only control is now **Tab-focusable**, draws
   a **visible accent focus ring** while focused, and is announced to screen readers
   with a friendly label (`Icon::accessible_label`). Headless tests drive Tab and

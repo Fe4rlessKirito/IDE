@@ -711,6 +711,10 @@ pub struct RushApp {
     models_fetching: HashSet<String>,
     models_tx: Sender<(String, Result<Vec<String>, String>)>,
     models_rx: Receiver<(String, Result<Vec<String>, String>)>,
+    /// Result of an in-flight update check: the latest release tag, or an error.
+    update_tx: Sender<Result<String, String>>,
+    update_rx: Receiver<Result<String, String>>,
+    update_checking: bool,
 
     edit_base_url: String,
     edit_default_model: String,
@@ -772,6 +776,7 @@ impl RushApp {
         let (probe_tx, probe_rx) = std::sync::mpsc::channel::<(String, String)>();
         let (models_tx, models_rx) =
             std::sync::mpsc::channel::<(String, Result<Vec<String>, String>)>();
+        let (update_tx, update_rx) = std::sync::mpsc::channel::<Result<String, String>>();
 
         let recent_models: Vec<(String, String)> = core
             .config()
@@ -950,6 +955,9 @@ impl RushApp {
             models_fetching: HashSet::new(),
             models_tx,
             models_rx,
+            update_tx,
+            update_rx,
+            update_checking: false,
 
             edit_base_url: String::new(),
             edit_default_model: String::new(),
@@ -4368,6 +4376,43 @@ impl RushApp {
         false
     }
 
+    /// Check GitHub for a newer release (in-app update check). The repository is
+    /// `UiPrefs::update_repo` (`owner/name`); empty disables the check.
+    fn check_for_updates(&mut self) {
+        let repo = self.core.config().ui.update_repo.trim().to_string();
+        if repo.is_empty() {
+            self.report_error("Set an update repository in Settings → About");
+            return;
+        }
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.status = format!("checking {repo} for updates…");
+        let tx = self.update_tx.clone();
+        self.rt.spawn(async move {
+            let result = fetch_latest_tag(&repo).await;
+            let _ = tx.send(result);
+        });
+    }
+
+    fn poll_update(&mut self) {
+        while let Ok(result) = self.update_rx.try_recv() {
+            self.update_checking = false;
+            let current = env!("CARGO_PKG_VERSION");
+            match result {
+                Ok(tag) => {
+                    if is_newer_version(&tag, current) {
+                        self.status = format!("Update available: {tag} (you have v{current})");
+                    } else {
+                        self.status = format!("Up to date (v{current})");
+                    }
+                }
+                Err(err) => self.report_error(format!("update check: {err}")),
+            }
+        }
+    }
+
     fn poll_models(&mut self) {
         while let Ok((provider, result)) = self.models_rx.try_recv() {
             self.models_fetching.remove(&provider);
@@ -4608,6 +4653,7 @@ impl RushApp {
             "Revert agent changes",
             "Open settings",
             "Show logs",
+            "Check for updates",
             "Quit",
         ]
     }
@@ -4681,6 +4727,7 @@ impl RushApp {
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
             "Show logs" => self.logs_open = true,
+            "Check for updates" => self.check_for_updates(),
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
         }
@@ -8516,6 +8563,50 @@ impl RushApp {
             .color(theme::MUTED)
             .size(12.0),
         );
+
+        ui.add_space(16.0);
+        ui.label(
+            egui::RichText::new("Updates")
+                .strong()
+                .color(theme::TEXT)
+                .size(13.0),
+        );
+        ui.label(
+            egui::RichText::new("GitHub repository to check for updates (owner/name).")
+                .color(theme::MUTED)
+                .size(11.5),
+        );
+        let mut repo = self.core.config().ui.update_repo.clone();
+        let changed = ui
+            .add(
+                egui::TextEdit::singleline(&mut repo)
+                    .hint_text("owner/name")
+                    .desired_width(260.0),
+            )
+            .changed();
+        if changed {
+            self.core.config_mut().ui.update_repo = repo;
+            self.save_config();
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Check for updates").clicked() {
+                self.check_for_updates();
+            }
+            if self.update_checking {
+                ui.label(
+                    egui::RichText::new("checking…")
+                        .color(theme::MUTED)
+                        .size(11.5),
+                );
+            } else if !self.status.is_empty() {
+                ui.label(
+                    egui::RichText::new(self.status.clone())
+                        .color(theme::MUTED)
+                        .size(11.5),
+                );
+            }
+        });
     }
 
     fn settings_heading(&self, ui: &mut egui::Ui, title: &str, subtitle: &str) {
@@ -8563,6 +8654,7 @@ impl eframe::App for RushApp {
         self.poll_approval();
         self.poll_probe();
         self.poll_models();
+        self.poll_update();
         self.poll_folder_picker();
         self.poll_lsp();
         // Keep polling while model lists load (the manager updates live).
@@ -9516,6 +9608,45 @@ enum EmptyChoice {
 enum PaletteEntry {
     Command(&'static str),
     File { path: PathBuf, label: String },
+}
+
+/// Fetch the latest release tag from the GitHub API for `owner/name`.
+async fn fetch_latest_tag(repo: &str) -> Result<String, String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let response = reqwest::Client::new()
+        .get(url)
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("rush-ide/", env!("CARGO_PKG_VERSION")),
+        )
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|err| err.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("GitHub returned HTTP {}", response.status()));
+    }
+    let value: serde_json::Value = response.json().await.map_err(|err| err.to_string())?;
+    value
+        .get("tag_name")
+        .and_then(|tag| tag.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "release has no tag_name".to_string())
+}
+
+/// Split a version or tag (`v1.2.3`) into numeric components.
+fn parse_version(text: &str) -> Vec<u64> {
+    text.trim()
+        .trim_start_matches(['v', 'V'])
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+
+/// Whether release `candidate` is newer than the running `current` version.
+fn is_newer_version(candidate: &str, current: &str) -> bool {
+    parse_version(candidate) > parse_version(current)
 }
 
 /// File names under `root` that contain `query` (case-insensitive), capped at
@@ -11162,6 +11293,16 @@ mod tests {
         assert!(markdown.contains("## User"));
         assert!(markdown.contains("## Assistant"));
         assert!(markdown.contains("hi there"));
+    }
+
+    #[test]
+    fn version_comparison_detects_newer_releases() {
+        assert_eq!(parse_version("v1.2.3"), vec![1, 2, 3]);
+        assert_eq!(parse_version("1.0.0"), vec![1, 0, 0]);
+        assert!(is_newer_version("v1.2.0", "1.1.9"));
+        assert!(is_newer_version("v2.0.0", "1.9.9"));
+        assert!(!is_newer_version("v1.0.0", "1.0.0"));
+        assert!(!is_newer_version("v0.9.0", "1.0.0"));
     }
 
     #[test]

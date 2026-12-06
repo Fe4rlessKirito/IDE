@@ -203,7 +203,10 @@ milestone is done only when those are met and tests cover them.
   "Show logs"). Remaining: opt-in log sharing.
 - **Auto-update:** ✅ `scripts/update.ps1 -Repo -Version` downloads a release,
   verifies SHA-256, and replaces the binaries (`-DryRun` verifies only).
-  Remaining: an in-app "Check for updates" once a release repo is set.
+  ✅ in-app **Check for updates** (Settings → About / palette): queries the GitHub
+  `releases/latest` API for the configured `owner/name` (`UiPrefs::update_repo`)
+  and reports newer/current. Remaining: run the updater end-to-end against a
+  published release.
 - **Security:** ✅ the named pipe rejects remote clients
   (`reject_remote_clients(true)`); ✅ secrets stay in env. Remaining: full
   per-user pipe ACL (security descriptor); document proxy/custom-CA support.
