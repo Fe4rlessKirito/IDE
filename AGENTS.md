@@ -186,7 +186,10 @@ redirects the config dir (the harness uses a temp one).
   `proto` is the typed method layer: `dispatch(&mut Core, Request) -> Response`
   handles `ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
   `open_project`, `sessions`, `create_session`, `session`, `save_session`,
-  `save_messages` (errors become `Response::error`). `Daemon` owns a `Core` plus
+  `save_messages`, `set_config` (errors become `Response::error`). `set_config`
+  replaces the daemon's config via `Core::apply_config` (rebuild providers +
+  skills) and persists it, so a client's config edits reach the daemon.
+  `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
   `Core::agent(..).run` on the runtime with the requested mode, returns at once),
   `agent_poll` (returns `{ events: [AgentEvent], done, messages, approval }` since
@@ -208,8 +211,12 @@ redirects the config dir (the harness uses a temp one).
   else fall back to the in-process `Core`). `connect_or_spawn_daemon` starts
   `rushd` (the binary next to the GUI) when the pipe is not already served, so
   `RUSH_DAEMON=1` works on its own; the daemon is left running so the GUI can
-  reattach. Config/providers/tools still use the in-process `Core`; next is
-  moving those onto the client and making the daemon the default.
+  reattach. The GUI's `save_config` pushes the config to the daemon after any
+  save, so provider/key edits reach running daemon turns. What is still
+  in-process: provider probes, live MCP connects (the daemon only connects the
+  MCP servers in config at boot), and the editor/LSP/session-UI state. Next is
+  moving MCP connect + remaining reads onto the client and making the daemon the
+  default.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,

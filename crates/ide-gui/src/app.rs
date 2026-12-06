@@ -1145,6 +1145,22 @@ impl RushApp {
             .ok()
     }
 
+    /// Persist the config in-process and, in daemon mode, push it to the daemon
+    /// so its providers/skills stay in sync with the GUI.
+    fn save_config(&mut self) {
+        if let Err(err) = self.core.save() {
+            tracing::warn!(error = %err, "failed to save config");
+        }
+        if self.daemon_client.is_some() {
+            let config = self.core.config().clone();
+            if let Some(client) = self.daemon_client.as_mut() {
+                if let Err(err) = self.rt.block_on(client.set_config(&config)) {
+                    tracing::warn!(error = %err, "failed to push config to the daemon");
+                }
+            }
+        }
+    }
+
     fn active_project_path(&self) -> PathBuf {
         let Some(id) = self.active_project else {
             return std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -1244,7 +1260,7 @@ impl RushApp {
             let id = self.core.open_project(path.clone());
             if !name.is_empty() {
                 self.core.config_mut().set_project_name(id, &name);
-                let _ = self.core.save();
+                self.save_config();
             }
             self.active_project = Some(id);
             self.project_path = path.display().to_string();
@@ -1322,7 +1338,7 @@ impl RushApp {
         self.active_project = Some(id);
         self.resume_newest_session(id);
         self.ensure_lsp();
-        let _ = self.core.save();
+        self.save_config();
         self.refresh_git();
         self.status = format!("opened {raw}");
     }
@@ -3051,7 +3067,7 @@ impl RushApp {
             provider.rotation = rotation;
         }
         self.core.reload_providers();
-        let _ = self.core.save();
+        self.save_config();
         self.status = "provider updated".into();
     }
 
@@ -6216,7 +6232,7 @@ impl RushApp {
                 cfg.providers.push(provider);
             }
         }
-        let _ = self.core.save();
+        self.save_config();
         self.core.reload_providers();
         self.settings_provider = id.to_string();
         self.connect_provider = None;
@@ -6345,7 +6361,7 @@ impl RushApp {
                     .config_mut()
                     .set_model_hidden(provider, model, *now_hidden);
             }
-            let _ = self.core.save();
+            self.save_config();
         }
         if open_integrations {
             self.show_model_manager = false;
@@ -6416,7 +6432,7 @@ impl RushApp {
             self.show_extras = prefs.show_side_panel;
             self.reduce_motion = prefs.reduce_motion;
             self.core.config_mut().ui = prefs;
-            let _ = self.core.save();
+            self.save_config();
         }
         if back {
             self.show_settings = false;
@@ -6751,7 +6767,7 @@ impl RushApp {
         }
         if changed {
             self.core.config_mut().lsp_servers = servers;
-            let _ = self.core.save();
+            self.save_config();
         }
         if reload {
             self.lsp = None;

@@ -28,6 +28,7 @@ use crate::turns::TurnManager;
 pub mod method {
     pub const PING: &str = "ping";
     pub const CONFIG: &str = "config";
+    pub const SET_CONFIG: &str = "set_config";
     pub const PROVIDERS: &str = "providers";
     pub const SKILLS: &str = "skills";
     pub const TOOL_COUNT: &str = "tool_count";
@@ -47,6 +48,11 @@ pub mod method {
 #[derive(Debug, serde::Deserialize)]
 struct PathParams {
     path: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SetConfigParams {
+    config: Config,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -108,6 +114,12 @@ fn dispatch_inner(core: &mut Core, method: &str, params: Value) -> Result<Value,
     match method {
         method::PING => Ok(json!({ "pong": true })),
         method::CONFIG => to_value(core.config()),
+        method::SET_CONFIG => {
+            let params: SetConfigParams = parse(params)?;
+            core.apply_config(params.config);
+            core.save().map_err(display)?;
+            Ok(Value::Null)
+        }
         method::PROVIDERS => to_value(core.provider_ids()),
         method::SKILLS => to_value(
             core.skills()
@@ -323,6 +335,13 @@ mod client {
 
         pub async fn config(&mut self) -> Result<Config, String> {
             self.get(method::CONFIG, Value::Null).await
+        }
+
+        /// Replace the daemon's config (rebuilding providers) and persist it.
+        pub async fn set_config(&mut self, config: &Config) -> Result<(), String> {
+            self.raw(method::SET_CONFIG, serde_json::json!({ "config": config }))
+                .await
+                .map(|_| ())
         }
 
         pub async fn provider_ids(&mut self) -> Result<Vec<String>, String> {
@@ -588,6 +607,12 @@ mod pipe_tests {
                 assert_eq!(sessions.len(), 1);
                 assert_eq!(sessions[0].title, "hello");
                 assert_eq!(sessions[0].messages.len(), 1);
+                // Pushing a config replaces the daemon's and persists it.
+                let mut config = client.config().await.expect("config");
+                config.ui.reduce_motion = true;
+                client.set_config(&config).await.expect("set_config");
+                let config = client.config().await.expect("config");
+                assert!(config.ui.reduce_motion);
             },
         );
     }

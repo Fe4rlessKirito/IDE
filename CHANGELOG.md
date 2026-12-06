@@ -69,7 +69,9 @@
   through the daemon too (`project_sessions`/`new_session`/`persist_messages`,
   falling back to the in-process `Core`). If the pipe is not already served the
   GUI starts `rushd` itself (`connect_or_spawn_daemon`), so `RUSH_DAEMON=1` works
-  without starting the daemon by hand. Config, providers and tools still use the
+  without starting the daemon by hand. Config edits are pushed to the daemon
+  (`set_config`, which rebuilds its providers), so key/provider changes reach
+  running daemon turns; provider probes and live MCP connects still use the
   in-process `Core`.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left

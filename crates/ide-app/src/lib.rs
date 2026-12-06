@@ -95,6 +95,14 @@ impl Core {
         self.providers = providers;
     }
 
+    /// Replace the whole config (e.g. a client pushing a change to the daemon)
+    /// and rebuild everything derived from it.
+    pub fn apply_config(&mut self, config: Config) {
+        self.config = config;
+        self.reload_providers();
+        self.skills = SkillSet::discover(&self.config.skills_dirs);
+    }
+
     pub fn config(&self) -> &Config {
         &self.config
     }
