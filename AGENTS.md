@@ -55,6 +55,7 @@ cargo check --workspace                    # type-check everything
 
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
 powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1  # editor perf gate
+powershell -ExecutionPolicy Bypass -File scripts/soak.ps1        # stability soak (30 min)
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip
 ```
 

@@ -236,8 +236,10 @@ milestone is done only when those are met and tests cover them.
   10/11 across Intel/AMD/NVIDIA and high-DPI; final docs and changelog.
 - **Landed:** rope **property test** (`ide-editor/tests/model.rs`), daemon
   **transport fuzzing** (`ide-server/src/transport.rs`), headless **UI snapshot**
-  tests (`ide-gui`). Remaining: 30-minute soak, Windows/GPU matrix, upgrade from
-  v0.1, final docs/changelog.
+  tests (`ide-gui`), and a **stability soak** harness (`scripts/soak.ps1`: the
+  perf-gated bench + headless GUI launches under rotating demo seeds, failing on
+  early exit or any crash dump). Remaining: run the 30-minute soak, Windows/GPU
+  matrix, upgrade from v0.1, final docs/changelog.
 - **Exit:** every §3 gate met, no open P0/P1, upgrade from v0.1 verified.
 
 ---

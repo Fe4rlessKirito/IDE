@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Stability soak harness** — `scripts/soak.ps1` loops until a time budget
+  (default 30 min) runs out, each iteration running the perf-gated editor bench
+  and a headless GUI launch under a rotating `RUSH_DEMO*` flag, and fails if the
+  GUI exits early or any crash dump is written. `-Minutes` sets the budget.
 - **In-app update check** — Settings → About (and the palette command **Check for
   updates**) queries the GitHub `releases/latest` API for the configured
   `owner/name` repository and reports "Update available: vX (you have vY)" or "Up
