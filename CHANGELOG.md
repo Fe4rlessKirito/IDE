@@ -60,6 +60,15 @@
   request answers it (the GUI shows the usual approval dialog and sends the
   decision back). Stopping a turn also denies a pending approval so the tool
   unblocks. Covered by a turn-manager approval test.
+- **Reattach to a running turn** — the daemon journals every event of a turn and
+  `agent_poll` takes a cursor (`since`), so a client that connects late replays
+  the whole turn from `0`. New `agent_status` returns `{ active, project_id,
+  session_id, input }`, and on startup the GUI attaches to a still-running turn:
+  it restores the chat (including the just-sent user message), marks the UI busy
+  and resumes streaming. Closing and reopening the window mid-turn now keeps the
+  turn running instead of losing it. `agent_start` refuses a second turn while
+  one is live. Verified end-to-end by starting a hung turn, killing the GUI and
+  relaunching it against the same daemon.
 - **Daemon-backed agent turns + session persistence in the GUI** (opt-in via
   `RUSH_DAEMON`) — when set, the GUI runs each turn in the `rushd` daemon over
   the named pipe (`start_turn_daemon` drives `CoreClient` on a background thread

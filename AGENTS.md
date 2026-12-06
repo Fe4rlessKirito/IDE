@@ -191,18 +191,24 @@ redirects the config dir (the harness uses a temp one).
   skills) and persists it, so a client's config edits reach the daemon.
   `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
-  `Core::agent(..).run` on the runtime with the requested mode, returns at once),
-  `agent_poll` (returns `{ events: [AgentEvent], done, messages, approval }` since
-  the last poll — `messages` is the grown history, present once on the poll that
-  reports done, and `approval` is a pending Ask-mode prompt), `agent_approve`
-  (answers that prompt) and `agent_stop` (sets the cancel flag). The turn manager
-  owns the approval channel: `poll` surfaces a blocked tool's `ApprovalView` and
-  `approve` sends the decision so the tool can proceed. `AgentEvent` is
-  `Serialize`/`Deserialize`. `CoreClient` is the typed pipe client. The `rushd`
+  `Core::agent(..).run` on the runtime with the requested mode, tags the turn with
+  its project/session, and returns at once; it **refuses a second turn while one
+  is running**), `agent_status` (returns `{ active, project_id, session_id,
+  input }` so a reconnecting client can restore the chat), `agent_poll(since)`
+  (returns `{ events, seq, done, messages, approval }` — **events from the
+  client's cursor to the end of an append-only journal**, so a late client replays
+  the whole turn from `0`; `messages` is the grown history, present once on the
+  poll that reports done), `agent_approve` (answers a pending Ask-mode prompt) and
+  `agent_stop`. The turn manager owns the approval channel and the journal. This
+  is what makes **reattach** work: a turn keeps running in `rushd` after the GUI
+  dies, and a new GUI attaches to it.
+  `AgentEvent` is `Serialize`/`Deserialize`. `CoreClient` is the typed pipe
+  client. The `rushd`
   bin boots one `Daemon` behind an `Arc<Mutex>` and serves each client on its own
   task (requests serialize on the mutex), so several connections can be open at
   once. Tested with a pipe round-trip, an end-to-end `CoreClient`↔`Daemon` test,
-  turn-control polling and an approval round-trip (`#[cfg(all(test, windows))]`).
+  turn-control polling, an approval round-trip, and journal replay for a late
+  client (`#[cfg(all(test, windows))]`).
   With `RUSH_DAEMON=1` the GUI runs turns through the daemon (`start_turn_daemon`
   spawns a thread that drives `CoreClient` and forwards events to the same `UiMsg`
   channel; approvals surface as `UiMsg::Approval` and the decision goes back as
@@ -210,8 +216,11 @@ redirects the config dir (the harness uses a temp one).
   persistence (`project_sessions`/`new_session`/`persist_messages` route to it,
   else fall back to the in-process `Core`). `connect_or_spawn_daemon` starts
   `rushd` (the binary next to the GUI) when the pipe is not already served, so
-  `RUSH_DAEMON=1` works on its own; the daemon is left running so the GUI can
-  reattach. The GUI's `save_config` pushes the config to the daemon after any
+  `RUSH_DAEMON=1` works on its own; the daemon is left running. On startup
+  `reattach_daemon_turn` calls `agent_status` and, if a turn is still live,
+  restores the chat from `status.input`, marks the UI busy and resumes polling
+  from `0` — so **closing and reopening the window keeps an in-flight turn**.
+  The GUI's `save_config` pushes the config to the daemon after any
   save, so provider/key edits reach running daemon turns. What is still
   in-process: provider probes, live MCP connects (the daemon only connects the
   MCP servers in config at boot), and the editor/LSP/session-UI state. Next is

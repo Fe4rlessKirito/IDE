@@ -1098,6 +1098,12 @@ impl RushApp {
                 tracing::warn!("RUSH_DAEMON set but the daemon is not reachable");
             }
         }
+        // If a turn survived a previous GUI, attach to it instead of starting
+        // fresh: closing and reopening the window must not lose an in-flight
+        // turn.
+        if app.daemon_client.is_some() {
+            app.reattach_daemon_turn();
+        }
 
         // Kick off a turn at startup, so a headless harness can exercise the
         // agent path (in-process or, with `RUSH_DAEMON`, over the pipe).
@@ -1942,22 +1948,12 @@ impl RushApp {
         self.rx = Some(rx);
     }
 
-    /// Run the turn in the `rushd` daemon (over the named pipe) and forward its
+    /// Run a turn in the `rushd` daemon (over the named pipe) and forward its
     /// events to the same `UiMsg` channel the in-process path uses. Enabled by
     /// `RUSH_DAEMON`. Ask-mode approvals round-trip: the daemon surfaces a
     /// pending prompt in `agent_poll`, this thread forwards it to the UI, and the
     /// user's decision goes back as `agent_approve`.
     fn start_turn_daemon(&mut self, text: String) {
-        let provider = self.provider_id.clone();
-        let model = self.model.clone();
-        let root = self.active_project_path().display().to_string();
-        let mode = match self.mode {
-            AgentMode::Auto => "auto",
-            AgentMode::Ask => "ask",
-            AgentMode::Plan => "plan",
-        }
-        .to_string();
-
         self.cancel = Arc::new(AtomicBool::new(false));
         self.approval_rx = None;
         self.pending_approval = None;
@@ -1975,11 +1971,86 @@ impl RushApp {
         self.status = format!("running · {} mode · daemon", self.mode.label());
 
         let history = self.chat.clone();
+        let (project, session) = (self.active_project, self.session_id);
+        let status = self.status.clone();
+        self.drive_daemon_turn(Some(history), project, session, status);
+    }
+
+    /// Attach to a turn already running in the daemon (after a GUI restart), so
+    /// closing and reopening the window does not lose an in-flight turn.
+    fn resume_daemon_turn(&mut self, project: Option<ProjectId>, session: Option<SessionId>) {
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.approval_rx = None;
+        self.pending_approval = None;
+        self.daemon_approval_tx = None;
+        self.change_ledger.clear();
+        self.streaming.clear();
+        self.reasoning.clear();
+        self.activity.clear();
+        self.turn_usage = TokenUsage::default();
+        self.turn_started = Some(Instant::now());
+        self.busy = true;
+        self.status = "reattached to a running turn".into();
+        self.drive_daemon_turn(None, project, session, self.status.clone());
+    }
+
+    /// Ask the daemon whether a turn is still running and, if so, attach to it.
+    /// Runs once at startup so a restarted GUI picks up an in-flight turn.
+    fn reattach_daemon_turn(&mut self) {
+        let status = match self.daemon_client.as_mut() {
+            Some(client) => match self.rt.block_on(client.agent_status()) {
+                Ok(status) => status,
+                Err(_) => return,
+            },
+            None => return,
+        };
+        if !status.active {
+            return;
+        }
+        let (Some(project), Some(session)) = (status.project_id, status.session_id) else {
+            return;
+        };
+
+        // Show the history the turn started from (including the user's just-sent
+        // message) so the reattached chat is immediately correct.
+        if !status.input.is_empty() {
+            self.chat = status.input;
+        }
+        self.active_project = Some(project);
+        self.session_id = Some(session);
+        self.show_home = false;
+        self.show_settings = false;
+        self.ensure_open_chat(session);
+        tracing::info!(%session, "reattached to a running daemon turn");
+        self.resume_daemon_turn(Some(project), Some(session));
+    }
+
+    /// Shared driver: either `agent_start`s a new turn (`history` is `Some`) or
+    /// attaches to the current one (`history` is `None`), then polls the journal
+    /// from `0` so a late client replays the whole turn.
+    fn drive_daemon_turn(
+        &mut self,
+        history: Option<Vec<Message>>,
+        project: Option<ProjectId>,
+        session: Option<SessionId>,
+        status: String,
+    ) {
+        let provider = self.provider_id.clone();
+        let model = self.model.clone();
+        let root = self.active_project_path().display().to_string();
+        let mode = match self.mode {
+            AgentMode::Auto => "auto",
+            AgentMode::Ask => "ask",
+            AgentMode::Plan => "plan",
+        }
+        .to_string();
+
         let cancel = self.cancel.clone();
         let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
         let ui_tx: Sender<UiMsg> = tx;
         let (approval_tx, approval_rx) = std::sync::mpsc::channel::<bool>();
         self.daemon_approval_tx = Some(approval_tx);
+        self.status = status;
 
         std::thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -2007,29 +2078,43 @@ impl RushApp {
                         }
                     };
 
-                if let Err(err) = client
-                    .agent_start(&provider, &model, &root, &history, Some(&mode))
-                    .await
-                {
-                    let _ = ui_tx.send(UiMsg::Done(Err(err)));
-                    return;
+                if let Some(history) = history {
+                    if let Err(err) = client
+                        .agent_start(
+                            &provider,
+                            &model,
+                            &root,
+                            &history,
+                            Some(&mode),
+                            project,
+                            session,
+                        )
+                        .await
+                    {
+                        let _ = ui_tx.send(UiMsg::Done(Err(err)));
+                        return;
+                    }
                 }
 
                 let mut stopping = false;
                 // The prompt last shown to the UI, so each is forwarded once.
                 let mut shown: Option<ide_server::turns::ApprovalView> = None;
+                // Replay from the start of the journal (reattach) or from where
+                // this connection left off; both start at 0 for a fresh turn.
+                let mut seq = 0usize;
                 loop {
                     if !stopping && cancel.load(Ordering::SeqCst) {
                         stopping = true;
                         let _ = client.agent_stop().await;
                     }
-                    match client.agent_poll().await {
+                    match client.agent_poll(seq).await {
                         Ok(poll) => {
                             for event in poll.events {
                                 if ui_tx.send(UiMsg::Event(event)).is_err() {
                                     return;
                                 }
                             }
+                            seq = poll.seq;
                             // Surface a newly blocked tool to the UI.
                             if poll.approval != shown {
                                 if let Some(view) = &poll.approval {

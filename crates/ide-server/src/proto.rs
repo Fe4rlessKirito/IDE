@@ -40,6 +40,7 @@ pub mod method {
     pub const SAVE_SESSION: &str = "save_session";
     pub const SAVE_MESSAGES: &str = "save_messages";
     pub const AGENT_START: &str = "agent_start";
+    pub const AGENT_STATUS: &str = "agent_status";
     pub const AGENT_POLL: &str = "agent_poll";
     pub const AGENT_APPROVE: &str = "agent_approve";
     pub const AGENT_STOP: &str = "agent_stop";
@@ -94,6 +95,17 @@ struct AgentStartParams {
     /// `"plan"` / `"ask"` / `"auto"`; defaults to ask.
     #[serde(default)]
     mode: Option<String>,
+    /// The chat this turn belongs to, for reattach.
+    #[serde(default)]
+    project_id: Option<ProjectId>,
+    #[serde(default)]
+    session_id: Option<SessionId>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AgentPollParams {
+    #[serde(default)]
+    since: usize,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -204,6 +216,7 @@ impl Daemon {
     pub fn dispatch(&mut self, request: Request) -> Response {
         match request.method.as_str() {
             method::AGENT_START => self.agent_start(request),
+            method::AGENT_STATUS => self.agent_status(request),
             method::AGENT_POLL => self.agent_poll(request),
             method::AGENT_APPROVE => self.agent_approve(request),
             method::AGENT_STOP => self.agent_stop(request),
@@ -217,6 +230,11 @@ impl Daemon {
             Ok(params) => params,
             Err(err) => return Response::error(request.id, err),
         };
+        // One turn at a time. A freshly restarted GUI attaches with
+        // `agent_status`/`agent_poll` instead of starting a second one.
+        if self.turns.active() {
+            return Response::error(request.id, "a turn is already running");
+        }
         let Some(agent) = self.core.agent(&params.provider, params.model, params.root) else {
             return Response::error(request.id, format!("unknown provider: {}", params.provider));
         };
@@ -242,7 +260,16 @@ impl Daemon {
         };
         let (tx, rx) = unbounded_channel();
         let finished = Arc::new(Mutex::new(None));
-        self.turns = TurnManager::begin(rx, cancel, finished.clone(), approvals);
+        let input = params.messages.clone();
+        self.turns = TurnManager::begin(
+            rx,
+            cancel,
+            finished.clone(),
+            approvals,
+            params.project_id,
+            params.session_id,
+            input,
+        );
         let messages = params.messages;
         tokio::spawn(async move {
             // Keep a sender alive so the channel only closes (marking the turn
@@ -257,9 +284,21 @@ impl Daemon {
         Response::ok(request.id, Value::Null)
     }
 
-    /// Drain the events buffered since the last poll.
+    /// Report the current turn so a (re)connecting client can reattach.
+    fn agent_status(&mut self, request: Request) -> Response {
+        let status = self.turns.status();
+        match serde_json::to_value(&status) {
+            Ok(value) => Response::ok(request.id, value),
+            Err(err) => Response::error(request.id, display(err)),
+        }
+    }
+
+    /// Return events from the client's cursor to the end of the journal.
     fn agent_poll(&mut self, request: Request) -> Response {
-        let poll = self.turns.poll();
+        let since = parse::<AgentPollParams>(request.params)
+            .map(|params| params.since)
+            .unwrap_or(0);
+        let poll = self.turns.poll(since);
         match serde_json::to_value(&poll) {
             Ok(value) => Response::ok(request.id, value),
             Err(err) => Response::error(request.id, display(err)),
@@ -405,6 +444,7 @@ mod client {
         }
 
         /// Start an agent turn. Returns once it is running; poll for events.
+        #[allow(clippy::too_many_arguments)]
         pub async fn agent_start(
             &mut self,
             provider: &str,
@@ -412,6 +452,8 @@ mod client {
             root: &str,
             messages: &[ide_core::message::Message],
             mode: Option<&str>,
+            project_id: Option<ProjectId>,
+            session_id: Option<SessionId>,
         ) -> Result<(), String> {
             self.raw(
                 method::AGENT_START,
@@ -421,15 +463,23 @@ mod client {
                     "root": root,
                     "messages": messages,
                     "mode": mode,
+                    "project_id": project_id,
+                    "session_id": session_id,
                 }),
             )
             .await
             .map(|_| ())
         }
 
-        /// Drain the events buffered since the last poll.
-        pub async fn agent_poll(&mut self) -> Result<crate::turns::TurnPoll, String> {
-            self.get(method::AGENT_POLL, Value::Null).await
+        /// Report the current turn (for reattach).
+        pub async fn agent_status(&mut self) -> Result<crate::turns::TurnStatus, String> {
+            self.get(method::AGENT_STATUS, Value::Null).await
+        }
+
+        /// Return events from `since` to the end of the turn journal.
+        pub async fn agent_poll(&mut self, since: usize) -> Result<crate::turns::TurnPoll, String> {
+            self.get(method::AGENT_POLL, serde_json::json!({ "since": since }))
+                .await
         }
 
         /// Answer the pending approval, letting the blocked tool proceed.
@@ -636,12 +686,14 @@ mod pipe_tests {
             async move {
                 let mut client = CoreClient::connect(&name).await.expect("connect");
                 // No turn running: a poll is immediately done and empty.
-                let poll = client.agent_poll().await.expect("poll");
+                let poll = client.agent_poll(0).await.expect("poll");
                 assert!(poll.done);
                 assert!(poll.events.is_empty());
+                let status = client.agent_status().await.expect("status");
+                assert!(!status.active);
                 // Starting against an unknown provider is a clean error.
                 assert!(client
-                    .agent_start("ghost", "m", ".", &[], None)
+                    .agent_start("ghost", "m", ".", &[], None, None, None)
                     .await
                     .is_err());
                 assert!(client.agent_stop().await.is_ok());
