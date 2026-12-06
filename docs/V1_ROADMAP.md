@@ -102,7 +102,9 @@ milestone is done only when those are met and tests cover them.
   layout per visible viewport, and avoid whole-file work per frame (the
   `text()` materialisation is still per-frame).
 - **Incremental LSP sync** (range-based `didChange`) so large edits don't resend
-  the whole document; debounced.
+  the whole document; debounced. **Landed** — the client reads the server's
+  `textDocumentSync` kind and sends a range change when supported (full-text
+  fallback), computed by diffing against the last-synced text.
 - **Editing polish:** draggable scrollbar in the custom editor; auto-indent;
   bracket/quote auto-close; matching-bracket highlight; double/triple-click word/
   line select; drag-and-drop files onto the window; column/box selection (stretch).

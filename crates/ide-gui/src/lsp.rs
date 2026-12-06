@@ -9,9 +9,16 @@ use std::time::Duration;
 
 use ide_core::config::LspServerConfig;
 use ide_lsp::{
-    CompletionItem, Diagnostic, FileEdits, Location, LspClient, LspEvent, Position, Symbol,
-    TextEdit,
+    CompletionItem, Diagnostic, FileEdits, Location, LspClient, LspEvent, Position, Range, Symbol,
+    SyncKind, TextEdit,
 };
+
+/// One range replacement, computed by the UI from the last synced text.
+#[derive(Debug, Clone)]
+pub struct TextChange {
+    pub range: Range,
+    pub text: String,
+}
 
 /// A message from the manager thread to the UI.
 pub enum LspUpdate {
@@ -63,6 +70,8 @@ enum LspCommand {
     Change {
         path: PathBuf,
         text: String,
+        /// A range replacement when the server syncs incrementally.
+        change: Option<TextChange>,
     },
     Close {
         path: PathBuf,
@@ -131,10 +140,11 @@ impl LspManager {
         });
     }
 
-    pub fn change(&self, path: &Path, text: &str) {
+    pub fn change(&self, path: &Path, text: &str, change: Option<TextChange>) {
         let _ = self.commands.send(LspCommand::Change {
             path: path.to_path_buf(),
             text: text.to_string(),
+            change,
         });
     }
 
@@ -309,13 +319,26 @@ fn run(
                                 .await;
                         }
                     }
-                    Ok(LspCommand::Change { path, text }) => {
+                    Ok(LspCommand::Change { path, text, change }) => {
                         if let Some(active) = active.as_ref() {
                             let version = bump_version(&mut versions, &path);
-                            let _ = active
-                                .client
-                                .did_change(&path_to_uri(&path), version, &text)
-                                .await;
+                            let uri = path_to_uri(&path);
+                            match (&change, active.client.sync_kind()) {
+                                (Some(change), SyncKind::Incremental) => {
+                                    let _ = active
+                                        .client
+                                        .did_change_incremental(
+                                            &uri,
+                                            version,
+                                            change.range,
+                                            &change.text,
+                                        )
+                                        .await;
+                                }
+                                _ => {
+                                    let _ = active.client.did_change(&uri, version, &text).await;
+                                }
+                            }
                         }
                     }
                     Ok(LspCommand::Close { path }) => {

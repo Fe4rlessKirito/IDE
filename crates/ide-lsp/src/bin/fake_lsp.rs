@@ -25,7 +25,7 @@ fn main() {
 
         if let Some(id) = message.get("id").cloned() {
             let result = match method.as_str() {
-                "initialize" => json!({ "capabilities": { "textDocumentSync": 1 } }),
+                "initialize" => json!({ "capabilities": { "textDocumentSync": 2 } }),
                 "textDocument/hover" => {
                     json!({ "contents": { "kind": "plaintext", "value": "fake hover" } })
                 }

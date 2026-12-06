@@ -36,6 +36,27 @@ async fn talks_to_a_real_server_process() {
     assert_eq!(items[0].severity(), Severity::Error);
     assert_eq!(items[0].message, "fake error");
 
+    // The server advertises incremental sync and accepts a range change.
+    assert_eq!(client.sync_kind(), ide_lsp::SyncKind::Incremental);
+    client
+        .did_change_incremental(
+            "file:///fake/a.rs",
+            2,
+            ide_lsp::Range {
+                start: Position {
+                    line: 0,
+                    character: 3,
+                },
+                end: Position {
+                    line: 0,
+                    character: 3,
+                },
+            },
+            "x",
+        )
+        .await
+        .unwrap();
+
     // Request/response round trips.
     let hover = client
         .hover(

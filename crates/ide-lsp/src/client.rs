@@ -28,6 +28,15 @@ pub enum LspEvent {
     Exited,
 }
 
+/// How the server wants document changes (`textDocumentSync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncKind {
+    /// Range-based `didChange`.
+    Incremental,
+    /// Whole-document `didChange`.
+    Full,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LspError {
     #[error(transparent)]
@@ -48,6 +57,7 @@ pub struct LspClient {
     pending: Arc<Mutex<HashMap<i64, oneshot::Sender<Value>>>>,
     events: mpsc::UnboundedReceiver<LspEvent>,
     reader: tokio::task::JoinHandle<()>,
+    sync_kind: SyncKind,
 }
 
 impl LspClient {
@@ -140,9 +150,10 @@ impl LspClient {
             pending,
             events,
             reader,
+            sync_kind: SyncKind::Full,
         };
 
-        let initialized = client
+        let initialized = match client
             .request(
                 "initialize",
                 json!({
@@ -162,13 +173,22 @@ impl LspClient {
                     }
                 }),
             )
-            .await;
-        if let Err(err) = initialized {
-            client.shutdown().await;
-            return Err(err);
-        }
+            .await
+        {
+            Ok(value) => value,
+            Err(err) => {
+                client.shutdown().await;
+                return Err(err);
+            }
+        };
+        client.sync_kind = parse_sync_kind(&initialized);
         client.notify("initialized", json!({})).await?;
         Ok(client)
+    }
+
+    /// How the server wants `didChange` (from its initialize capabilities).
+    pub fn sync_kind(&self) -> SyncKind {
+        self.sync_kind
     }
 
     async fn send(&self, value: Value) -> std::io::Result<()> {
@@ -235,6 +255,24 @@ impl LspClient {
             json!({
                 "textDocument": { "uri": uri, "version": version },
                 "contentChanges": [ { "text": text } ]
+            }),
+        )
+        .await
+    }
+
+    /// Range-based sync (`TextDocumentSyncKind::Incremental`): one replacement.
+    pub async fn did_change_incremental(
+        &self,
+        uri: &str,
+        version: i64,
+        range: Range,
+        text: &str,
+    ) -> std::io::Result<()> {
+        self.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": { "uri": uri, "version": version },
+                "contentChanges": [ { "range": range, "text": text } ]
             }),
         )
         .await
@@ -379,6 +417,22 @@ impl Drop for LspClient {
     fn drop(&mut self) {
         self.reader.abort();
         let _ = self.child.start_kill();
+    }
+}
+
+/// Read the server's `textDocumentSync` from an initialize result.
+fn parse_sync_kind(initialized: &Value) -> SyncKind {
+    let sync = initialized
+        .get("capabilities")
+        .and_then(|caps| caps.get("textDocumentSync"));
+    let change = match sync {
+        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::Object(object)) => object.get("change").and_then(Value::as_u64),
+        _ => None,
+    };
+    match change {
+        Some(2) => SyncKind::Incremental,
+        _ => SyncKind::Full,
     }
 }
 
@@ -633,6 +687,25 @@ mod tests {
             },
         ];
         assert_eq!(apply_text_edits(text, &edits), "hi there");
+    }
+
+    #[test]
+    fn parses_sync_kind() {
+        assert_eq!(
+            parse_sync_kind(&serde_json::json!({ "capabilities": { "textDocumentSync": 2 } })),
+            SyncKind::Incremental
+        );
+        assert_eq!(
+            parse_sync_kind(
+                &serde_json::json!({ "capabilities": { "textDocumentSync": { "change": 2 } } })
+            ),
+            SyncKind::Incremental
+        );
+        assert_eq!(
+            parse_sync_kind(&serde_json::json!({ "capabilities": { "textDocumentSync": 1 } })),
+            SyncKind::Full
+        );
+        assert_eq!(parse_sync_kind(&serde_json::json!({})), SyncKind::Full);
     }
 
     #[test]

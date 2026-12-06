@@ -296,9 +296,14 @@ redirects the config dir (the harness uses a temp one).
   + diagnostics. Read-only (no click-to-scroll yet).
 - **LSP (`ide-lsp` + `ide-gui/lsp.rs`)**: `framing.rs` does `Content-Length`
   encode/read; `client.rs` spawns a server, awaits `initialize` (15s timeout),
-  sends `initialized`, syncs a document (`didOpen`/`didChange`/`didClose`, full
-  sync), streams `publishDiagnostics`, and issues `hover`/`definition`/
-  `completion` requests. Server-initiated requests are answered with `null`. The
+  reads the server's `textDocumentSync` into a `SyncKind`, sends `initialized`,
+  syncs a document (`didOpen`/`didChange`/`didClose`) — **incremental when the
+  server wants it** (`did_change_incremental` with a `range`), full otherwise —
+  streams `publishDiagnostics`, and issues `hover`/`definition`/
+  `completion` requests. The GUI keeps the last-synced text per file
+  (`lsp_synced`) and diffs it into a single range change (`diff_change`:
+  common prefix/suffix, char→UTF-16 positions); the manager picks the wire form
+  from the client's `SyncKind`. Server-initiated requests are answered with `null`. The
   GUI's `LspManager` runs one server on a background thread driving a
   current-thread runtime (20 ms tick so reader events flow while idle), switching
   by file language; `ensure_lsp` (re)starts it per project root. Files sync on

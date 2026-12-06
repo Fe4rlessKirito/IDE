@@ -189,6 +189,14 @@
 
 ### Changed
 
+- **Incremental LSP document sync** — the client now reads the server's
+  `textDocumentSync` kind and, for servers that support it (rust-analyzer,
+  pyright, gopls, tsserver), sends **range-based `didChange`** instead of the
+  whole document on every debounced edit. The GUI keeps the last-synced text per
+  file and diffs it into one range replacement (common prefix/suffix, with
+  char→UTF-16 positions); servers that only do full sync still get the whole
+  document. Covered by a `SyncKind` unit test, a `diff_change`/`position_in`
+  unit test, and the fake-server e2e test.
 - **Rope-backed editor storage** — open files are now stored in
   `ide_editor::TextBuffer` (a `ropey` rope) instead of a `String`. The custom
   editor inserts/removes/replaces by char index through the rope, motions use the

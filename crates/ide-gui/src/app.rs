@@ -431,6 +431,9 @@ pub struct RushApp {
     lsp_dirty_at: Option<Instant>,
     /// Files already sent to the server with `didOpen`.
     lsp_opened: HashSet<String>,
+    /// The text last sent to the server per file, for computing `didChange`
+    /// deltas (incremental sync).
+    lsp_synced: HashMap<String, String>,
     /// Monotonic id for LSP requests.
     lsp_request_id: u64,
     hover_request: Option<u64>,
@@ -715,6 +718,7 @@ impl RushApp {
             lsp_status: None,
             lsp_dirty_at: None,
             lsp_opened: HashSet::new(),
+            lsp_synced: HashMap::new(),
             lsp_request_id: 0,
             hover_request: None,
             definition_request: None,
@@ -1822,13 +1826,23 @@ impl RushApp {
             return;
         };
         let key = path_key(&file.path);
-        let already = self.lsp_opened.contains(&key);
-        if already {
-            lsp.change(&file.path, &file.buffer.text());
+        let current = file.buffer.text();
+        if self.lsp_opened.contains(&key) {
+            let change = self.incremental_change(&key, &current);
+            lsp.change(&file.path, &current, change);
         } else {
-            lsp.open(&file.path, language, &file.buffer.text());
-            self.lsp_opened.insert(key);
+            lsp.open(&file.path, language, &current);
+            self.lsp_opened.insert(key.clone());
         }
+        self.lsp_synced.insert(key, current);
+    }
+
+    /// Diff the current text against what the server last saw, as one range
+    /// replacement (common prefix/suffix). `None` when there is no change or no
+    /// baseline.
+    fn incremental_change(&self, key: &str, new: &str) -> Option<crate::lsp::TextChange> {
+        let old = self.lsp_synced.get(key)?;
+        diff_change(old, new)
     }
 
     /// Push the active buffer's current text to the server.
@@ -2406,6 +2420,7 @@ impl RushApp {
             }
             let key = path_key(&file.path);
             self.lsp_opened.remove(&key);
+            self.lsp_synced.remove(&key);
             crate::backup::remove(&file.path);
         }
         self.files.remove(index);
@@ -8730,6 +8745,57 @@ fn char_index(text: &str, (line, column): (usize, usize)) -> usize {
     text.chars().count()
 }
 
+/// Diff `old` → `new` as a single range replacement (common prefix/suffix).
+/// `None` when the texts are equal.
+fn diff_change(old: &str, new: &str) -> Option<crate::lsp::TextChange> {
+    if old == new {
+        return None;
+    }
+    let a: Vec<char> = old.chars().collect();
+    let b: Vec<char> = new.chars().collect();
+    let mut prefix = 0;
+    while prefix < a.len() && prefix < b.len() && a[prefix] == b[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < a.len() - prefix
+        && suffix < b.len() - prefix
+        && a[a.len() - 1 - suffix] == b[b.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let old_end = a.len() - suffix;
+    let new_end = b.len() - suffix;
+    let start = position_in(old, prefix);
+    let end = position_in(old, old_end);
+    let text: String = b[prefix..new_end].iter().collect();
+    Some(crate::lsp::TextChange {
+        range: ide_lsp::Range { start, end },
+        text,
+    })
+}
+
+/// LSP position (0-based line, UTF-16 character) for a char index.
+fn position_in(text: &str, index: usize) -> ide_lsp::Position {
+    let mut line = 0u32;
+    let mut character = 0u32;
+    if index == 0 {
+        return ide_lsp::Position { line, character };
+    }
+    for (idx, ch) in text.chars().enumerate() {
+        if idx == index {
+            break;
+        }
+        if ch == '\n' {
+            line += 1;
+            character = 0;
+        } else {
+            character += ch.len_utf16() as u32;
+        }
+    }
+    ide_lsp::Position { line, character }
+}
+
 /// 1-based (line, column) for a char index.
 fn line_col_from_index(text: &str, char_index: usize) -> (usize, usize) {
     let mut remaining = char_index;
@@ -9890,6 +9956,78 @@ mod tests {
         assert_eq!(text.text(), "aXbc");
         text.replace(0, 3, "hi");
         assert_eq!(text.text(), "hic");
+    }
+
+    #[test]
+    fn diff_change_is_a_single_range() {
+        let change = diff_change("hello world", "hello brave world").unwrap();
+        assert_eq!(
+            change.range.start,
+            ide_lsp::Position {
+                line: 0,
+                character: 6
+            }
+        );
+        assert_eq!(
+            change.range.end,
+            ide_lsp::Position {
+                line: 0,
+                character: 6
+            }
+        );
+        assert_eq!(change.text, "brave ");
+
+        let change = diff_change("a\nb\nc", "a\nB\nc").unwrap();
+        assert_eq!(
+            change.range.start,
+            ide_lsp::Position {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            change.range.end,
+            ide_lsp::Position {
+                line: 1,
+                character: 1
+            }
+        );
+        assert_eq!(change.text, "B");
+
+        assert!(diff_change("same", "same").is_none());
+    }
+
+    #[test]
+    fn position_in_counts_utf16_units() {
+        let text = "aé\n😀b";
+        assert_eq!(
+            position_in(text, 0),
+            ide_lsp::Position {
+                line: 0,
+                character: 0
+            }
+        );
+        assert_eq!(
+            position_in(text, 2),
+            ide_lsp::Position {
+                line: 0,
+                character: 2
+            }
+        );
+        assert_eq!(
+            position_in(text, 3),
+            ide_lsp::Position {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            position_in(text, 4),
+            ide_lsp::Position {
+                line: 1,
+                character: 2
+            }
+        );
     }
 
     #[test]
