@@ -263,6 +263,22 @@ fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, ToolError> {
             "path `{relative}` escapes the workspace"
         )));
     }
+    // Refuse VCS internals and obvious secret files even inside the root.
+    for component in normalized.components() {
+        if let Component::Normal(name) = component {
+            let name = name.to_string_lossy();
+            if name == ".git" {
+                return Err(ToolError::Failed(format!(
+                    "path `{relative}` is inside .git"
+                )));
+            }
+            if name == ".env" || name.starts_with(".env.") {
+                return Err(ToolError::Failed(format!(
+                    "path `{relative}` looks like a secrets file"
+                )));
+            }
+        }
+    }
     Ok(normalized)
 }
 
@@ -647,6 +663,17 @@ mod tests {
         assert!(safe_path(&root, "../secret").is_err());
         assert!(safe_path(&root, "src/main.rs").is_ok());
         assert!(safe_path(&root, "").is_err());
+    }
+
+    #[test]
+    fn rejects_git_and_secret_paths() {
+        let root = std::env::temp_dir().join("rush-root");
+        assert!(safe_path(&root, ".git/config").is_err());
+        assert!(safe_path(&root, "sub/.git/HEAD").is_err());
+        assert!(safe_path(&root, ".env").is_err());
+        assert!(safe_path(&root, ".env.local").is_err());
+        assert!(safe_path(&root, "src/env.rs").is_ok());
+        assert!(safe_path(&root, "environment.md").is_ok());
     }
 
     #[test]

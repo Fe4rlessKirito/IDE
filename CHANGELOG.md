@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Agent path sandbox + revert** — file tools refuse any path that escapes the
+  workspace root or targets `.git/`/`.env*` (`safe_path`); **Review → Revert all**
+  (or the palette's "Revert agent changes") restores every file the agent edited
+  this turn to its pre-turn content via the `ChangeLedger`, deleting files it
+  created, and reloads the open buffers.
 - **LSP robustness** — completion items now carry the server's `detail` and
   documentation (shown inline / on hover); the server's **stderr is surfaced** as
   log status; and a crashed server **auto-restarts** (300 ms backoff) with every

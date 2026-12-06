@@ -357,6 +357,12 @@ redirects the config dir (the harness uses a temp one).
   `Deny`. `Agent::with_mode` sets it; the GUI maps its autonomy mode in
   `start_turn`. This closed the hole where Plan could run mutating MCP tools
   because `Allow` tools never consulted the gate.
+- **Path sandbox + agent revert.** Every file tool resolves its path through
+  `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
+  (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. The
+  `ChangeLedger` records each file's pre-turn content; **Review → Revert all**
+  (or the palette's "Revert agent changes") restores every edited file to that
+  base (deleting files the agent created) and reloads open buffers.
 - **Token usage**: the agent emits `AgentEvent::Usage(TokenUsage)` per request
   (was dropped); the GUI accumulates it into `turn_usage` and shows a compact
   `1.2k in · 318 out` line in the agent header (`last_usage`, reset on chat

@@ -145,13 +145,16 @@ milestone is done only when those are met and tests cover them.
 ### v0.4 — Agent trust & review  **(L)**
 *The agent must be safe and reviewable, not just capable.*
 
-- **Path sandbox:** file tools confined to the workspace root by default (config:
-  allow-list extra paths); deny `.git/`, secrets patterns; clear errors on escape.
+- **Path sandbox:** ✅ file tools confined to the workspace root by default,
+  deny `.git/` and `.env*` with clear errors (config allow-list still to come).
 - **Structured edits + review:** agent proposes multiple file changes shown as a
   review with **per-hunk accept/reject** (extend the existing review), applied
-  atomically; conflict detection against on-disk state.
-- **Checkpoints & revert:** snapshot before each turn (git or content ledger);
-  one-click revert of a turn; "undo the agent" is always available.
+  atomically; conflict detection against on-disk state. *(Review + per-hunk
+  accept/reject and per-file revert already exist; atomic multi-file apply and
+  conflict detection still to do.)*
+- **Checkpoints & revert:** ✅ snapshot before each turn (the `ChangeLedger`
+  records pre-turn content) and ✅ **Review → Revert all** / palette "Revert
+  agent changes" restores it. *(A per-turn history stack is future work.)*
 - **Context control:** context-budget panel showing what is sent per request;
   summarization/compaction for long sessions; pin files/symbols; `@file`/`@symbol`
   mentions in the composer.

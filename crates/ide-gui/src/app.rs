@@ -3464,6 +3464,44 @@ impl RushApp {
     }
 
     /// Turn this turn's change ledger into reviewable hunks.
+    /// Restore every file the agent edited this turn to its pre-turn state
+    /// (from the change ledger) and refresh the UI.
+    fn revert_agent_changes(&mut self) {
+        let changes = self.change_ledger.snapshot();
+        if changes.is_empty() {
+            self.status = "nothing to revert".into();
+            return;
+        }
+        let mut reverted = 0;
+        for change in &changes {
+            let result = match &change.before {
+                Some(text) => std::fs::write(&change.path, text.as_bytes()),
+                None => std::fs::remove_file(&change.path),
+            };
+            if result.is_ok() {
+                reverted += 1;
+            }
+            let key = path_key(&change.path);
+            if let Some(index) = self
+                .files
+                .iter()
+                .position(|file| path_key(&file.path) == key)
+            {
+                match &change.before {
+                    Some(text) => {
+                        self.files[index].buffer = ide_editor::TextBuffer::from_str(text);
+                        self.files[index].dirty = false;
+                    }
+                    None => self.do_close_file(index),
+                }
+            }
+        }
+        self.change_ledger.clear();
+        self.review.clear();
+        self.refresh_git();
+        self.status = format!("reverted {reverted} file(s)");
+    }
+
     fn collect_changes(&mut self) {
         let changes = self.change_ledger.snapshot();
         if changes.is_empty() {
@@ -3607,6 +3645,7 @@ impl RushApp {
             return;
         }
         let mut keep_all = false;
+        let mut revert_all = false;
         let mut keep_file = None;
         let mut revert_file = None;
         let mut toggle = None;
@@ -3634,6 +3673,9 @@ impl RushApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Keep all").clicked() {
                     keep_all = true;
+                }
+                if theme::ghost_button(ui, "Revert all").clicked() {
+                    revert_all = true;
                 }
                 let label = if self.review_side_by_side {
                     "Unified"
@@ -3810,6 +3852,9 @@ impl RushApp {
         }
         if let Some(index) = revert_file {
             self.review_revert_file(index);
+        }
+        if revert_all {
+            self.revert_agent_changes();
         }
         if let Some((file, hunk)) = toggle {
             self.review_toggle_hunk(file, hunk);
@@ -4295,6 +4340,7 @@ impl RushApp {
             "Fetch models",
             "Test provider",
             "Reconnect MCP",
+            "Revert agent changes",
             "Open settings",
             "Quit",
         ]
@@ -4361,6 +4407,7 @@ impl RushApp {
                 self.start_probe();
             }
             "Reconnect MCP" => self.reconnect_mcp(),
+            "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
