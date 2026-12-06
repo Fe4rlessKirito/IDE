@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Unsaved-changes protection** — closing a dirty file (Ctrl+W, the tab ✕) now
+  asks **Save / Discard / Cancel** instead of silently dropping edits, and
+  quitting with unsaved files shows a **Save all / Discard all / Cancel** prompt
+  (`CancelClose` intercepts the window's close request). The `RUSH_DEMO_UNSAVED`
+  flag seeds the dialog for the screenshot harness.
 - **New project** — a clear **New project** row on Home opens the native folder
   dialog (create + name the folder there), then a small dialog adds it as a
   project named after the folder, with an optional rename. Adds the `rfd`

@@ -73,7 +73,8 @@ plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBL
 sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
 diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
 the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
-startup, for headless agent-path checks). The custom multi-cursor editor is the
+startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
+unsaved edits + the close-confirmation dialog). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any

@@ -479,6 +479,13 @@ pub struct RushApp {
     /// `agent_approve`).
     daemon_approval_tx: Option<Sender<bool>>,
 
+    /// A file awaiting an unsaved-changes decision before it is closed.
+    pending_close: Option<usize>,
+    /// Whether the quit-confirmation dialog is showing.
+    pending_quit: bool,
+    /// Set once the user confirms discarding on quit, so the close proceeds.
+    allow_quit: bool,
+
     /// Last status message. Kept for future surfacing (the footer is gone).
     #[allow(dead_code)]
     status: String,
@@ -712,6 +719,9 @@ impl RushApp {
             approval_rx: None,
             pending_approval: None,
             daemon_approval_tx: None,
+            pending_close: None,
+            pending_quit: false,
+            allow_quit: false,
             status: "ready".into(),
             toast: None,
             show_settings: false,
@@ -1100,6 +1110,18 @@ impl RushApp {
                 sticky: true,
             });
         }
+        // Open a file with unsaved edits and show the close-confirmation dialog.
+        if std::env::var_os("RUSH_DEMO_UNSAVED").is_some() {
+            let root = std::env::current_dir().unwrap_or_default();
+            let file = root.join("crates/ide-gui/src/theme.rs");
+            if file.is_file() {
+                app.open_file(file);
+            }
+            if let Some(active) = app.active_file {
+                app.files[active].dirty = true;
+                app.pending_close = Some(active);
+            }
+        }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
         // turn.
@@ -1334,6 +1356,134 @@ impl RushApp {
             self.request_rename(name);
         } else if cancel || closed {
             self.rename_open = false;
+        }
+    }
+
+    /// Write one open file to disk. Returns whether it succeeded.
+    fn save_file_at(&mut self, index: usize) -> bool {
+        let result = match self.files.get(index) {
+            Some(file) => std::fs::write(&file.path, file.text.as_bytes()),
+            None => return false,
+        };
+        match result {
+            Ok(()) => {
+                if let Some(file) = self.files.get_mut(index) {
+                    file.dirty = false;
+                }
+                self.lsp_change_active();
+                true
+            }
+            Err(err) => {
+                self.report_error(format!("save failed: {err}"));
+                false
+            }
+        }
+    }
+
+    /// Confirm closing one file that has unsaved edits.
+    fn close_confirm_window(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.pending_close else {
+            return;
+        };
+        if index >= self.files.len() {
+            self.pending_close = None;
+            return;
+        }
+        let name = self.files[index]
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "this file".to_string());
+
+        let mut save = false;
+        let mut discard = false;
+        let mut cancel = false;
+        let closed = modal(ctx, "close-confirm", "Unsaved changes", 460.0, |ui| {
+            ui.label(egui::RichText::new(format!("“{name}” has unsaved changes.")).size(13.0));
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("Save it before closing?")
+                    .color(theme::MUTED)
+                    .size(11.5),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                if theme::ghost_button(ui, "Discard").clicked() {
+                    discard = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::primary_button(ui, "Save").clicked() {
+                        save = true;
+                    }
+                });
+            });
+        });
+
+        if save {
+            if self.save_file_at(index) {
+                self.do_close_file(index);
+            }
+            self.pending_close = None;
+        } else if discard {
+            self.do_close_file(index);
+            self.pending_close = None;
+        } else if cancel || closed {
+            self.pending_close = None;
+        }
+    }
+
+    /// Confirm quitting while files have unsaved edits.
+    fn quit_confirm_window(&mut self, ctx: &egui::Context) {
+        if !self.pending_quit {
+            return;
+        }
+        let dirty = self.files.iter().filter(|file| file.dirty).count();
+        let mut save = false;
+        let mut discard = false;
+        let mut cancel = false;
+        let closed = modal(ctx, "quit-confirm", "Unsaved changes", 480.0, |ui| {
+            let noun = if dirty == 1 { "file has" } else { "files have" };
+            ui.label(egui::RichText::new(format!("{dirty} {noun} unsaved changes.")).size(13.0));
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("Save them before quitting?")
+                    .color(theme::MUTED)
+                    .size(11.5),
+            );
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+                if theme::ghost_button(ui, "Discard all").clicked() {
+                    discard = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::primary_button(ui, "Save all").clicked() {
+                        save = true;
+                    }
+                });
+            });
+        });
+
+        if save {
+            self.save_all();
+            if self.any_dirty() {
+                // A write failed; keep the dialog up and let the user retry.
+                return;
+            }
+            self.pending_quit = false;
+            self.allow_quit = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if discard {
+            self.pending_quit = false;
+            self.allow_quit = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else if cancel || closed {
+            self.pending_quit = false;
         }
     }
 
@@ -1847,6 +1997,19 @@ impl RushApp {
         if index >= self.files.len() {
             return;
         }
+        // Don't silently discard unsaved edits: ask first.
+        if self.files[index].dirty {
+            self.pending_close = Some(index);
+            return;
+        }
+        self.do_close_file(index);
+    }
+
+    /// Close a file without prompting (already clean, or the edit was discarded).
+    fn do_close_file(&mut self, index: usize) {
+        if index >= self.files.len() {
+            return;
+        }
         if let Some(file) = self.files.get(index) {
             if let Some(lsp) = &self.lsp {
                 lsp.close(&file.path);
@@ -1860,6 +2023,11 @@ impl RushApp {
         } else {
             Some(index.min(self.files.len() - 1))
         };
+    }
+
+    /// Whether any open file has unsaved edits.
+    fn any_dirty(&self) -> bool {
+        self.files.iter().any(|file| file.dirty)
     }
 
     /// Record an error to surface in the bottom-left pill (and the log).
@@ -7027,6 +7195,13 @@ impl eframe::App for RushApp {
             return;
         }
 
+        // Guard against losing unsaved edits when the window is closed (the
+        // custom title bar, the palette's Quit, or the OS).
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_quit && self.any_dirty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending_quit = true;
+        }
+
         if ctx.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.ctrl) {
             self.save_file();
         }
@@ -7116,6 +7291,8 @@ impl eframe::App for RushApp {
         self.model_manager_modal(ctx);
         self.new_project_modal(ctx);
         self.rename_modal(ctx);
+        self.close_confirm_window(ctx);
+        self.quit_confirm_window(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);
         self.review_window(ctx);
