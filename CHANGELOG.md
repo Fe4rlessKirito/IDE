@@ -457,6 +457,9 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
+- `cargo test -p ide-editor` — includes a **property test** that runs 3,000 random
+  insert/remove/replace edits and asserts the rope `TextBuffer` matches a plain
+  `String` model exactly (data-integrity check for v1.0).
 - `cargo run --release -p ide-editor --example editor_bench` — storage benchmark
   (rope `TextBuffer` vs a flat `String`); `--check` (or
   `scripts/check-perf.ps1`) enforces the perf budgets and exits non-zero.

@@ -226,7 +226,9 @@ milestone is done only when those are met and tests cover them.
 ## 6. Cross-cutting engineering
 
 - **Property tests** for the editor: rope `TextBuffer` vs a reference `String`
-  under random inserts/removes/undo/redo; motion/index invariants.
+  under random inserts/removes/undo/redo; motion/index invariants. *(Landed:
+  `crates/ide-editor/tests/model.rs` runs 3,000 random edits and asserts
+  `buffer.text()` equals the `String` model, plus slice/line and undo/redo tests.)*
 - **UI snapshot tests** for the key screens (Home, three-pane, Settings, dialogs),
   to catch visual regressions from the many `RUSH_DEMO_*` seeds.
 - **Protocol fuzzing** for the daemon transport and JSON-RPC (malformed lines,
