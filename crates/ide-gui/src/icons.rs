@@ -129,6 +129,45 @@ impl Icon {
             Icon::Restore => "restore",
         }
     }
+
+    /// A friendly, plain-language name announced by screen readers for an
+    /// icon-only control (accessibility). Distinct from [`Icon::name`], which is
+    /// a kebab-case id used for texture keys.
+    pub fn accessible_label(self) -> &'static str {
+        match self {
+            Icon::Chat => "Chat",
+            Icon::Plus => "Add",
+            Icon::ArrowUp => "Send",
+            Icon::ArrowLeft => "Back",
+            Icon::Stop => "Stop",
+            Icon::Close => "Close",
+            Icon::Refresh => "Refresh",
+            Icon::Folder => "Folder",
+            Icon::FolderPlus => "New project",
+            Icon::File => "File",
+            Icon::Check => "Accept",
+            Icon::List => "List",
+            Icon::Sliders => "Manage models",
+            Icon::Play => "Run",
+            Icon::Terminal => "Terminal",
+            Icon::Branch => "Branch",
+            Icon::Dot => "Status",
+            Icon::Home => "Home",
+            Icon::Search => "Search",
+            Icon::Globe => "Browser",
+            Icon::ChevronDown => "Expand",
+            Icon::ChevronRight => "Collapse",
+            Icon::Gear => "Settings",
+            Icon::Grid => "Tools",
+            Icon::Panel => "Toggle panel",
+            Icon::Edit => "Edit",
+            Icon::Help => "Help",
+            Icon::Alert => "Problem",
+            Icon::Minimize => "Minimize",
+            Icon::Maximize => "Maximize",
+            Icon::Restore => "Restore",
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -580,8 +619,18 @@ pub fn icon(ui: &mut egui::Ui, icon: Icon, _size: f32, color: Color32) {
 }
 
 /// A clickable icon with a hover background, always at [`GLYPH`] size.
+///
+/// Focusable by keyboard (Tab) and announced to screen readers with the icon's
+/// [`Icon::accessible_label`]; a focused control draws a visible accent ring.
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            ui.is_enabled(),
+            icon.accessible_label(),
+        )
+    });
     let color = if response.hovered() {
         ui.visuals().strong_text_color()
     } else {
@@ -594,8 +643,17 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> 
             ui.visuals().widgets.hovered.bg_fill,
         );
     }
+    if response.has_focus() {
+        // Visible keyboard-focus affordance.
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(6),
+            egui::Stroke::new(1.5, crate::theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
     paint(ui.painter(), rect.center(), GLYPH, color, icon);
-    response
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[cfg(test)]
@@ -616,6 +674,25 @@ mod tests {
             assert_eq!(image.size, [24, 24]);
             let lit = image.pixels.iter().filter(|p| p.a() > 8).count();
             assert!(lit > 8, "{} rendered (almost) empty", icon.name());
+        }
+    }
+
+    #[test]
+    fn every_icon_has_a_screen_reader_label() {
+        for icon in Icon::ALL {
+            assert!(!icon.name().is_empty(), "missing id name");
+            let label = icon.accessible_label();
+            assert!(
+                !label.trim().is_empty(),
+                "{} has no a11y label",
+                icon.name()
+            );
+            // Labels should read like words, not kebab-case ids.
+            assert!(
+                !label.contains('-'),
+                "{} label is an id: {label}",
+                icon.name()
+            );
         }
     }
 }

@@ -213,7 +213,12 @@ milestone is done only when those are met and tests cover them.
 ### v0.7 — Accessibility, onboarding, docs  **(M)**
 - **Accessibility:** full keyboard navigation and visible focus for all core
   surfaces; screen-reader labels for buttons/inputs; high-contrast theme; text
-  scaling; reduced motion (exists) audited.
+  scaling; reduced motion (exists) audited. *Landed: icon-only controls are
+  **Tab-focusable**, draw a **visible accent focus ring** when focused, and carry
+  screen-reader labels (`Icon::accessible_label`); the theme's focus/selection
+  stroke is the accent colour. Headless tests drive Tab/Shift+Tab focus order and
+  assert icon buttons are keyboard-focusable. Remaining: high-contrast theme, text
+  scaling, a full keyboard-only walkthrough of every surface.*
 - **Onboarding:** first-run flow to add a provider key, pick a project, and send a
   first message; keybinding cheatsheet; sample project. *Partly landed: an empty
   chat with no usable provider key shows a "Connect a model provider" CTA that

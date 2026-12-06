@@ -406,6 +406,14 @@ redirects the config dir (the harness uses a temp one).
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.
+- **Accessibility (v0.7)**: `icons::icon_button` registers a screen-reader label
+  (`Icon::accessible_label`, a plain-language name distinct from the kebab-case
+  `Icon::name`) and draws a **visible accent focus ring** with
+  `response.has_focus()`. Because `Sense::click()` includes `FOCUSABLE`, these
+  controls are reachable by **Tab**; the theme's selection/hover strokes are the
+  accent colour. Headless tests (in `app.rs`) drive Tab/Shift+Tab focus order and
+  assert icon buttons are keyboard-focusable. Still open: high-contrast theme,
+  text scaling, a full keyboard-only walkthrough.
 - **Home dashboard** (`home_dashboard`): the search bar sits **above** the
   columns, aligned with the sessions list (placeholder `Search sessions in
   <folder>`). Left rail = **Projects** (header label + `FolderPlus` button, then

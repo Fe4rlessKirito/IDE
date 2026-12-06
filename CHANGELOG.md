@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Accessibility pass** — every icon-only control is now **Tab-focusable**, draws
+  a **visible accent focus ring** while focused, and is announced to screen readers
+  with a friendly label (`Icon::accessible_label`). Headless tests drive Tab and
+  Shift+Tab focus order across controls and assert icon buttons are
+  keyboard-focusable.
 - **Daemon transport hardening** — the pipe server now accepts **async handlers**
   (`serve`/`serve_one` take `FnMut(Request) -> Future`), and the transport is
   **fuzzed**: 500 randomised requests (unicode method names, 8 KB nested params)

@@ -11499,4 +11499,99 @@ mod tests {
             "icons must not produce missing-glyph boxes"
         );
     }
+
+    /// Render three buttons in a frame with the given events; return their ids.
+    fn render_buttons(
+        ctx: &egui::Context,
+        base: &egui::RawInput,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::Id> {
+        let mut raw = base.clone();
+        raw.events = events;
+        let mut ids = Vec::new();
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for label in ["alpha", "beta", "gamma"] {
+                    ids.push(ui.button(label).id);
+                }
+            });
+        });
+        ids
+    }
+
+    fn key_event(shift: bool) -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+        }
+    }
+
+    /// Keyboard-only run-through: Tab and Shift+Tab move focus across controls
+    /// in order, with no pointer input at all.
+    #[test]
+    fn keyboard_tab_cycles_focus_across_controls() {
+        let ctx = egui::Context::default();
+        let base = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let _ = render_buttons(&ctx, &base, vec![]);
+        // Tab walks forward through the three controls...
+        let ids = render_buttons(&ctx, &base, vec![key_event(false)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[0]));
+        let ids = render_buttons(&ctx, &base, vec![key_event(false)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[1]));
+        let ids = render_buttons(&ctx, &base, vec![key_event(false)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[2]));
+        // ...and Shift+Tab walks back to the previous control (applied on the
+        // following frame, per egui's focus model).
+        let _ = render_buttons(&ctx, &base, vec![key_event(true)]);
+        let ids = render_buttons(&ctx, &base, vec![]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[1]));
+    }
+
+    /// Icon buttons are keyboard-focusable (Tab can reach them), so an
+    /// icon-only control is operable without a pointer.
+    #[test]
+    fn icon_buttons_are_keyboard_focusable() {
+        let ctx = egui::Context::default();
+        let base = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        fn render_icons(
+            ctx: &egui::Context,
+            base: &egui::RawInput,
+            events: Vec<egui::Event>,
+        ) -> Vec<egui::Id> {
+            let mut raw = base.clone();
+            raw.events = events;
+            let mut ids = Vec::new();
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for icon in [icons::Icon::Home, icons::Icon::Gear] {
+                        ids.push(icons::icon_button(ui, icon, 24.0, theme::MUTED).id);
+                    }
+                });
+            });
+            ids
+        }
+        let _ = render_icons(&ctx, &base, vec![]);
+        let ids = render_icons(&ctx, &base, vec![key_event(false)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[0]));
+        let ids = render_icons(&ctx, &base, vec![key_event(false)]);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[1]));
+    }
 }
