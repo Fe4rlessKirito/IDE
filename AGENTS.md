@@ -243,7 +243,8 @@ redirects the config dir (the harness uses a temp one).
   equal rows = context) rendered in two `ui.columns`.
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
-  scrolling, its own line-number/diagnostic gutter, multiple carets/selections,
+  scrolling, its own line-number/diagnostic gutter with a faint current-line
+  band, multiple carets/selections,
   and edits at every caret. It is enabled by `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
   places the caret on click, **anchors a selection on drag** (double-click selects

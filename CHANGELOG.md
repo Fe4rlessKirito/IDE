@@ -112,7 +112,8 @@
   gutter, multiple carets) replaces the egui `TextEdit` for the main editor;
   `RUSH_TEXT_EDIT=1` falls back. Pointer input now anchors a selection on drag
   (previously the caret collapsed every frame), double-click selects the word,
-  IME commits insert text, and the minimap is click-to-scroll.
+  IME commits insert text, the current line gets a faint highlight band, and the
+  minimap is click-to-scroll.
 - **Custom multi-cursor editor** (opt-in via `RUSH_CUSTOM_EDITOR`) — a custom
   editor surface that renders the syntax-highlighted galley with its own
   scrolling and a line-number/diagnostic gutter, plus multiple carets and

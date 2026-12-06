@@ -1,4 +1,4 @@
-﻿//! A custom, multi-cursor code editor surface.
+//! A custom, multi-cursor code editor surface.
 //!
 //! Rendering uses an epaint `Galley` (so the existing syntax highlighter still
 //! applies); editing goes through a small rope-free cursor model that supports
@@ -734,6 +734,20 @@ pub fn show(
     }
     let clip = outer.intersect(ui.clip_rect());
     let painter = ui.painter().with_clip_rect(clip);
+
+    // A faint band behind the primary caret's line.
+    {
+        let caret = caret_rect(&galley, state.primary_head()).translate(origin.to_vec2());
+        let band = Rect::from_min_max(
+            Pos2::new(origin.x - 40.0, caret.top()),
+            Pos2::new(outer.right(), caret.bottom()),
+        );
+        painter.rect_filled(
+            band,
+            egui::CornerRadius::same(0),
+            Color32::from_white_alpha(6),
+        );
+    }
 
     // Gutter line numbers and problem dots.
     for (line, row) in galley.rows.iter().enumerate() {
