@@ -417,7 +417,10 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 ### Tooling
 
 - `cargo run --release -p ide-editor --example editor_bench` — storage benchmark
-  (rope `TextBuffer` vs a flat `String`).
+  (rope `TextBuffer` vs a flat `String`); `--check` (or
+  `scripts/check-perf.ps1`) enforces the perf budgets and exits non-zero.
+- `.github/workflows/ci.yml` — windows-latest CI: build all targets, `cargo test
+  --workspace`, then the perf gate.
 - `docs/V1_ROADMAP.md` — the v0.1 → 1.0 plan: release gates, milestones
   (editor perf, LSP maturity, agent trust/review, sessions/settings, daemon &
   platform hardening, accessibility, stabilization), open decisions, and the 1.0

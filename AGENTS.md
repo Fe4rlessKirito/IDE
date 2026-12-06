@@ -50,12 +50,16 @@ Definition of done for the current push: **"solid v0.1, gaps documented."**
 cargo run -p ide-gui                       # open the window
 cargo fmt --all                            # always before building
 cargo build --release -p ide-gui           # fast UI iteration build
-cargo test --workspace                     # 27 suites; must stay green
+cargo test --workspace                     # 33 suites; must stay green
 cargo check --workspace                    # type-check everything
 
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
+powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1  # editor perf gate
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip
 ```
+
+CI: `.github/workflows/ci.yml` (windows-latest) builds all targets, runs
+`cargo test --workspace`, then the perf gate.
 
 Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 `shot-tabs.png`, `shot-icons.png`, …) and are gitignored (`shot*.png`,

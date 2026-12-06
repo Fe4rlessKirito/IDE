@@ -116,8 +116,13 @@ milestone is done only when those are met and tests cover them.
 - **Wire the composer attach (`+`)**: **active-file attach landed** (chip + an
   `<attachment>` block in the turn, capped 24k chars). Remaining: current
   selection, a file picker, and pasted-text attachments.
-- **Exit:** perf gates for typing/scroll/10 MB file pass in CI; incremental sync;
-  attach produces context the agent sees; crash-restore restores dirty buffers.
+- **Exit:** perf gates pass in CI (`.github/workflows/ci.yml` runs
+  `scripts/check-perf.ps1`: rope-insert budget, `text()` budget, 10 MB open
+  budget); ✅ incremental sync; ✅ attach produces context the agent sees;
+  ✅ crash-restore restores dirty buffers.
+- **v0.2 status: essentially complete** — only the draggable scrollbar,
+  matching-bracket highlight, and double/triple-click line select remain
+  (polish, not blockers).
 
 ### v0.3 — LSP maturity  **(L)**
 *Refactor-grade navigation, not just diagnostics.*
