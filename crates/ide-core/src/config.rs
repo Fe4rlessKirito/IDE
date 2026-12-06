@@ -209,6 +209,9 @@ pub struct Config {
     /// `provider/model` keys the user hid from the normal model selector.
     #[serde(default)]
     pub hidden_models: Vec<String>,
+    /// Tool names the user marked "always allow" (skip the approval gate).
+    #[serde(default)]
+    pub allowed_tools: Vec<String>,
     /// General app preferences (theme, controls, startup).
     #[serde(default)]
     pub ui: UiPrefs,
@@ -337,6 +340,7 @@ impl Config {
             skills_dirs: vec![Self::default_skills_dir()],
             mcp_servers: Vec::new(),
             hidden_models: Vec::new(),
+            allowed_tools: Vec::new(),
             ui: UiPrefs::default(),
             lsp_servers: default_lsp_servers(),
         }

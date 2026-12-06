@@ -3315,8 +3315,9 @@ impl RushApp {
 
         let (tier, tier_color) = approval_tier(&request.tool);
         let destructive = tier == "Destructive";
+        let tool = request.tool.clone();
         let mut decision: Option<bool> = None;
-        let mut always = false;
+        let mut allow_tool = false;
 
         let _close = modal(ctx, "approval", "Approval needed", 640.0, |ui| {
             egui::Frame::NONE
@@ -3371,25 +3372,31 @@ impl RushApp {
                     decision = Some(false);
                 }
                 if ui
-                    .small_button("Always allow (Auto)")
-                    .on_hover_text("Run future edits without asking this session")
+                    .small_button("Always allow this tool")
+                    .on_hover_text(format!("Never ask again for `{tool}`"))
                     .clicked()
                 {
-                    always = true;
+                    allow_tool = true;
                     decision = Some(true);
                 }
             });
         });
 
         if let Some(approved) = decision {
-            if always {
-                self.mode = AgentMode::Auto;
+            if allow_tool {
+                {
+                    let list = &mut self.core.config_mut().allowed_tools;
+                    if !list.iter().any(|name| name == &tool) {
+                        list.push(tool.clone());
+                    }
+                }
+                self.save_config();
             }
             if let Some(request) = self.pending_approval.take() {
                 let _ = request.responder.send(approved);
             }
-            self.status = match (approved, always) {
-                (true, true) => "approved · Auto mode".into(),
+            self.status = match (approved, allow_tool) {
+                (true, true) => format!("approved · always allow {tool}"),
                 (true, false) => "approved".into(),
                 (false, _) => "denied".into(),
             };

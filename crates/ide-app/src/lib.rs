@@ -325,6 +325,10 @@ impl Core {
         // Delegation is safe on its own; the sub-agent inherits this mode and
         // enforces permissions on the tools it calls.
         registry.set_permission("task", ide_agent::Permission::Allow);
+        // Tools the user marked "always allow" skip the approval gate.
+        for name in &self.config.allowed_tools {
+            registry.set_permission(name, ide_agent::Permission::Allow);
+        }
         let registry = Arc::new(registry);
 
         let mut system = String::from(

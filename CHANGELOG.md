@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Scoped "always allow" approvals** — the approval dialog can mark a tool as
+  always-allowed; the tool name persists in `Config::allowed_tools` and is sent
+  to the daemon, so `Core::agent` treats it as `Allow` and it never prompts
+  again (instead of the old blunt "switch the whole session to Auto").
 - **Agent path sandbox + revert** — file tools refuse any path that escapes the
   workspace root or targets `.git/`/`.env*` (`safe_path`); **Review → Revert all**
   (or the palette's "Revert agent changes") restores every file the agent edited

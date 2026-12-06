@@ -356,7 +356,10 @@ redirects the config dir (the harness uses a temp one).
   prompts for `Ask` tools via the approval gate, **Auto** applies everything but
   `Deny`. `Agent::with_mode` sets it; the GUI maps its autonomy mode in
   `start_turn`. This closed the hole where Plan could run mutating MCP tools
-  because `Allow` tools never consulted the gate.
+  because `Allow` tools never consulted the gate. The approval dialog's
+  **"Always allow this tool"** appends the tool to `Config::allowed_tools`
+  (persisted, pushed to the daemon); `Core::agent` marks those `Allow`, so they
+  never prompt again.
 - **Path sandbox + agent revert.** Every file tool resolves its path through
   `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
   (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. The
