@@ -35,8 +35,8 @@ Pulled forward from later milestones and verified by tests:
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 
 Still open: M9 step 6 (compare input tokens/latency against the baseline),
-promoting the custom multi-cursor editor to the default and backing `OpenFile`
-with the rope `TextBuffer`, installer/signing. The daemon GUI split is **done**
+backing `OpenFile` with the rope `TextBuffer` (the custom multi-cursor editor is
+now the default; see below), installer/signing. The daemon GUI split is **done**
 (transport + `proto` dispatch + `CoreClient` + turn streaming + session
 persistence + approval round-trips + reattach, and the daemon is **on by
 default** with safe in-process fallback; provider probes stay in-process and MCP
@@ -198,10 +198,11 @@ are not a meaningful share of input.
    **(Partial: minimap with diagnostic markers + click-scroll; line-number
    gutter with diagnostic dots and current-line highlight; and a tested
    rope-backed `MultiCursor` engine. A custom multi-cursor widget now exists
-   (`ide-gui/src/editor.rs`, opt-in via `RUSH_CUSTOM_EDITOR`) with internal
-   scrolling, multiple carets/selections, edits at every caret, and edit-group
-   undo/redo plus copy/cut/paste. Still to do: make it the default after
-   verification, and back `OpenFile` with the rope buffer.)**
+   (`ide-gui/src/editor.rs`) with internal scrolling, multiple carets/selections,
+   edits at every caret, edit-group undo/redo, copy/cut/paste, click/drag
+   selection, double-click word select, IME commit and minimap click-scroll; it
+   is **the default editor** now (`RUSH_TEXT_EDIT=1` falls back). Still to do:
+   back `OpenFile` with the rope buffer.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach. **(Landed: named-pipe JSON-RPC transport (`serve`/`serve_one`,
    `Client::call`), a typed `proto` layer (`dispatch` over `Core` for

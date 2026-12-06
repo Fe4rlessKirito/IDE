@@ -73,8 +73,9 @@ plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBL
 sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
 diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
 the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
-startup, for headless agent-path checks). `RUSH_CUSTOM_EDITOR` switches the
-editor to the custom multi-cursor widget. Agent turns run in the `rushd` daemon
+startup, for headless agent-path checks). The custom multi-cursor editor is the
+default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
+run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
 `RUSH_DEMO*` flag keeps the demo harness in-process). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
@@ -238,22 +239,26 @@ redirects the config dir (the harness uses a temp one).
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
   equal rows = context) rendered in two `ui.columns`.
-- **Custom editor (opt-in)**: `crates/ide-gui/src/editor.rs` is a custom
+- **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
   scrolling, its own line-number/diagnostic gutter, multiple carets/selections,
-  and edits at every caret. Enabled by `custom_editor` (set from
-  `RUSH_CUSTOM_EDITOR`); the `TextEdit` path stays the default until it is
-  verified. Keys: typing/enter/tab, backspace/delete, arrows/home/end, word
+  and edits at every caret. It is enabled by `custom_editor` (on by default; set
+  `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
+  places the caret on click, **anchors a selection on drag** (double-click selects
+  the word), IME commits insert text, and the minimap is click-to-scroll. Keys:
+  typing/enter/tab, backspace/delete, arrows/home/end, word
   motions (Ctrl), shift-selection, Ctrl+A, Ctrl+Alt+Down/Up add cursors, Esc
   collapses, **Ctrl+C/X/V** copy/cut/paste, **Ctrl+Z** undo and **Ctrl+Y /
   Ctrl+Shift+Z** redo. Undo is edit-group based (one group per multi-caret edit,
   with consecutive typing coalesced) in `EditorState`. Per-file state in
   `editor_states: HashMap<path_key, EditorState>`.
-- **Editor gutter**: `paint_editor_gutter` adds a left margin to the `TextEdit`
+- **Editor gutter (egui `TextEdit` path only)**: `paint_editor_gutter` adds a
+  left margin to the `TextEdit`
   and paints line numbers from `output.galley.rows` (a row is numbered only when
   it starts a logical line, so wrapped lines number once), an error/warning dot
   from `diagnostics`, and a faint current-line highlight. All in the scroll
-  content's coordinate space, so it scrolls with the text.
+  content's coordinate space, so it scrolls with the text. The custom editor
+  draws its own gutter (line numbers + problem dots) instead.
 - **Multi-cursor core (`ide-editor::MultiCursor`)**: primary `Selection` plus
   secondaries; `insert`/`backspace`/`delete` apply at every caret (high-to-low,
   dedup/overlap-safe) and recompute carets; `add_below`/`add_above`/`remove_last`

@@ -2,8 +2,8 @@
 //!
 //! Rendering uses an epaint `Galley` (so the existing syntax highlighter still
 //! applies); editing goes through a small rope-free cursor model that supports
-//! several carets/selections. It is opt-in (`RUSH_CUSTOM_EDITOR` / the
-//! `custom_editor` flag) while it stabilises; the egui `TextEdit` path remains.
+//! several carets/selections. It is the **default** editor now; set
+//! `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path.
 
 use std::collections::HashSet;
 
@@ -49,6 +49,9 @@ pub struct EditorState {
     redo: Vec<EditGroup>,
     /// Merge consecutive plain typing into a single undo group.
     coalesce: bool,
+    /// Where a pointer drag began, so dragging extends a selection instead of
+    /// moving a collapsed caret every frame.
+    drag_anchor: Option<usize>,
 }
 
 impl EditorState {
@@ -74,12 +77,65 @@ impl EditorState {
         self.cursors.clear();
         self.cursors.push((index, index));
         self.coalesce = false;
+        self.drag_anchor = None;
     }
 
     pub fn set(&mut self, anchor: usize, head: usize) {
         self.cursors.clear();
         self.cursors.push((anchor, head));
         self.coalesce = false;
+    }
+
+    /// Begin a pointer drag anchored at `index` (selection start).
+    pub fn begin_drag(&mut self, index: usize) {
+        self.cursors.clear();
+        self.cursors.push((index, index));
+        self.coalesce = false;
+        self.drag_anchor = Some(index);
+    }
+
+    /// Extend the active drag selection to `index`.
+    pub fn drag_to(&mut self, index: usize) {
+        let anchor = self.drag_anchor.unwrap_or(index);
+        self.cursors.clear();
+        self.cursors.push((anchor, index));
+        self.coalesce = false;
+    }
+
+    /// End a pointer drag.
+    pub fn end_drag(&mut self) {
+        self.drag_anchor = None;
+    }
+
+    /// Set the vertical scroll offset (used for minimap click-to-scroll).
+    pub fn set_scroll_y(&mut self, y: f32) {
+        self.scroll.y = y.max(0.0);
+    }
+
+    /// Select the word under `index` (or the run of non-word characters there);
+    /// used for double-click.
+    pub fn select_word(&mut self, text: &str, index: usize) {
+        let chars: Vec<char> = text.chars().collect();
+        let len = chars.len();
+        let index = index.min(len);
+        let word_at = |i: usize| i < len && is_word(chars[i]);
+        let (mut start, mut end) = (index, index);
+        if word_at(index) || (index > 0 && word_at(index - 1)) {
+            while start > 0 && is_word(chars[start - 1]) {
+                start -= 1;
+            }
+            while end < len && is_word(chars[end]) {
+                end += 1;
+            }
+        } else {
+            while start > 0 && !is_word(chars[start - 1]) {
+                start -= 1;
+            }
+            while end < len && !is_word(chars[end]) {
+                end += 1;
+            }
+        }
+        self.set(start, end);
     }
 
     pub fn select_all(&mut self, len: usize) {
@@ -512,6 +568,10 @@ pub fn show(
                     state.insert(text, &typed);
                     changed = true;
                 }
+                egui::Event::Ime(egui::ImeEvent::Commit(committed)) => {
+                    state.insert(text, &committed);
+                    changed = true;
+                }
                 egui::Event::Paste(pasted) => {
                     state.insert(text, &pasted);
                     changed = true;
@@ -635,15 +695,35 @@ pub fn show(
     state.scroll = state.scroll.clamp(Vec2::ZERO, max_scroll);
     let origin = outer.min + base - state.scroll;
 
-    // Pointer â†’ cursor.
-    if response.clicked() || response.dragged() {
-        if let Some(pointer) = response.interact_pointer_pos() {
-            let index = galley
-                .cursor_from_pos(pointer - origin)
-                .ccursor
-                .index
-                .min(text.chars().count());
-            if ui.input(|i| i.modifiers.shift) {
+    // Pointer → cursor.
+    let len_chars = text.chars().count();
+    let pointer_index = response.interact_pointer_pos().map(|pointer| {
+        galley
+            .cursor_from_pos(pointer - origin)
+            .ccursor
+            .index
+            .min(len_chars)
+    });
+    let shift = ui.input(|i| i.modifiers.shift);
+    if response.drag_started() {
+        if let Some(index) = pointer_index {
+            state.begin_drag(index);
+        }
+    } else if response.dragged() {
+        if let Some(index) = pointer_index {
+            state.drag_to(index);
+        }
+    }
+    if response.drag_stopped() {
+        state.end_drag();
+    }
+    if response.double_clicked() {
+        if let Some(index) = pointer_index {
+            state.select_word(text, index);
+        }
+    } else if response.clicked() {
+        if let Some(index) = pointer_index {
+            if shift {
                 let anchor = state.primary_anchor();
                 state.set(anchor, index);
             } else {
@@ -821,6 +901,38 @@ mod tests {
         state.reset(0);
         assert!(state.add_below(text));
         assert!(!state.add_below(text)); // line 2 is the last line
+    }
+
+    #[test]
+    fn drag_selects_from_the_anchor() {
+        let mut state = EditorState::default();
+        state.begin_drag(2);
+        // Each drag frame extends from the fixed anchor, not a moving caret.
+        state.drag_to(5);
+        assert_eq!(state.primary_anchor(), 2);
+        assert_eq!(state.primary_head(), 5);
+        state.drag_to(1);
+        assert_eq!(state.primary_anchor(), 2);
+        assert_eq!(state.primary_head(), 1);
+        state.end_drag();
+        // After the drag, a plain reset clears the anchor.
+        state.reset(9);
+        assert_eq!(state.primary_anchor(), 9);
+        assert_eq!(state.primary_head(), 9);
+    }
+
+    #[test]
+    fn double_click_selects_the_word() {
+        let text = "let value = compute(42);";
+        let mut state = EditorState::default();
+        state.select_word(text, 5); // inside `value`
+        let selected = state.selected_text(text);
+        assert_eq!(selected, "value");
+        state.select_word(text, 15); // inside `compute`
+        assert_eq!(state.selected_text(text), "compute");
+        // On punctuation, selects the run of non-word characters.
+        state.select_word(text, 11);
+        assert_eq!(state.selected_text(text), " = ");
     }
 
     #[test]

@@ -658,7 +658,7 @@ impl RushApp {
             hover_text: None,
             completion_items: Vec::new(),
             editor_rect: None,
-            custom_editor: std::env::var_os("RUSH_CUSTOM_EDITOR").is_some(),
+            custom_editor: std::env::var_os("RUSH_TEXT_EDIT").is_none(),
             editor_states: HashMap::new(),
             pending_scroll_frac: None,
             editor_content_height: 0.0,
@@ -4076,6 +4076,8 @@ impl RushApp {
             let mut scroll_y = 0.0;
             let mut content_height = 0.0;
             let mut viewport_height = 0.0;
+            let mut minimap_target: Option<f32> = None;
+            self.editor_rect = Some(ui.available_rect_before_wrap());
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(body_width, available.y),
@@ -4097,7 +4099,7 @@ impl RushApp {
                     },
                 );
                 ui.add_space(4.0);
-                let _ = draw_minimap(
+                minimap_target = draw_minimap(
                     ui,
                     self.files[index].text.as_str(),
                     egui::vec2(minimap_width, available.y),
@@ -4108,6 +4110,12 @@ impl RushApp {
                     &warn_lines,
                 );
             });
+
+            // Click-to-scroll from the minimap: set the editor's scroll offset.
+            if let Some(frac) = minimap_target {
+                let max = (content_height - viewport_height).max(0.0);
+                state.set_scroll_y((frac * content_height).clamp(0.0, max));
+            }
 
             self.editor_states.insert(active_key.clone(), state);
             self.cursor = cursor;

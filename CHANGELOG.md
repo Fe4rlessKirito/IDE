@@ -96,13 +96,18 @@
   has **Ctrl+Z** undo and **Ctrl+Y / Ctrl+Shift+Z** redo, with **Ctrl+C/X/V**
   copy/cut/paste. Undo is edit-group based: one multi-caret edit is one undo
   step, consecutive typing is coalesced, and the history is capped.
+- **The custom multi-cursor editor is now the default** — the app's own editor
+  surface (syntax-highlighted galley, internal scrolling, line-number/diagnostic
+  gutter, multiple carets) replaces the egui `TextEdit` for the main editor;
+  `RUSH_TEXT_EDIT=1` falls back. Pointer input now anchors a selection on drag
+  (previously the caret collapsed every frame), double-click selects the word,
+  IME commits insert text, and the minimap is click-to-scroll.
 - **Custom multi-cursor editor** (opt-in via `RUSH_CUSTOM_EDITOR`) — a custom
   editor surface that renders the syntax-highlighted galley with its own
   scrolling and a line-number/diagnostic gutter, plus multiple carets and
   selections. Typing, enter/tab, backspace/delete, arrows/home/end, word
   motions, shift-selection, Ctrl+A and **Ctrl+Alt+Down/Up** (add cursor) all
-  apply at every caret. The egui `TextEdit` path remains the default until this
-  is verified; the flag is off unless set.
+  apply at every caret. (Was opt-in; now the default — see above.)
 - **Editor gutter** — line numbers in a left margin, aligned via the text
   galley's rows (wrapped lines are numbered once), with a coloured dot on lines
   that have an LSP error/warning and a subtle highlight on the cursor's line.
