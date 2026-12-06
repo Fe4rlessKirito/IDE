@@ -71,7 +71,8 @@ impl ApprovalSink {
 #[derive(Clone)]
 struct OpenFile {
     path: PathBuf,
-    text: String,
+    /// Rope-backed text buffer (the editing core).
+    buffer: ide_editor::TextBuffer,
     dirty: bool,
 }
 
@@ -1018,7 +1019,7 @@ impl RushApp {
                 std::path::PathBuf::from("C:/Users/marko/Downloads/IDE/crates/ide-gui/src/app.rs");
             app.files.push(OpenFile {
                 path: path.clone(),
-                text: String::new(),
+                buffer: ide_editor::TextBuffer::new(),
                 dirty: false,
             });
             app.active_file = Some(0);
@@ -1064,7 +1065,7 @@ impl RushApp {
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             app.files.push(OpenFile {
                 path: path.clone(),
-                text,
+                buffer: ide_editor::TextBuffer::from_str(&text),
                 dirty: false,
             });
             app.active_file = Some(0);
@@ -1396,7 +1397,7 @@ impl RushApp {
     /// Write one open file to disk. Returns whether it succeeded.
     fn save_file_at(&mut self, index: usize) -> bool {
         let result = match self.files.get(index) {
-            Some(file) => std::fs::write(&file.path, file.text.as_bytes()),
+            Some(file) => std::fs::write(&file.path, file.buffer.text().as_bytes()),
             None => return false,
         };
         match result {
@@ -1649,9 +1650,9 @@ impl RushApp {
         let key = path_key(&file.path);
         let already = self.lsp_opened.contains(&key);
         if already {
-            lsp.change(&file.path, &file.text);
+            lsp.change(&file.path, &file.buffer.text());
         } else {
-            lsp.open(&file.path, language, &file.text);
+            lsp.open(&file.path, language, &file.buffer.text());
             self.lsp_opened.insert(key);
         }
     }
@@ -1753,7 +1754,8 @@ impl RushApp {
         let Some(file) = self.files.get_mut(index) else {
             return;
         };
-        file.text = ide_lsp::apply_text_edits(&file.text, &edits);
+        let new_text = ide_lsp::apply_text_edits(&file.buffer.text(), &edits);
+        file.buffer = ide_editor::TextBuffer::from_str(&new_text);
         file.dirty = true;
         self.status = "formatted".into();
         self.lsp_dirty_at = Some(Instant::now());
@@ -1775,8 +1777,9 @@ impl RushApp {
                 .iter()
                 .position(|open| path_key(&open.path) == key)
             {
-                let new_text = ide_lsp::apply_text_edits(&self.files[index].text, &file.edits);
-                self.files[index].text = new_text;
+                let new_text =
+                    ide_lsp::apply_text_edits(&self.files[index].buffer.text(), &file.edits);
+                self.files[index].buffer = ide_editor::TextBuffer::from_str(&new_text);
                 self.files[index].dirty = true;
             } else if let Ok(text) = std::fs::read_to_string(&path) {
                 let new_text = ide_lsp::apply_text_edits(&text, &file.edits);
@@ -1915,19 +1918,11 @@ impl RushApp {
         let Some(file) = self.files.get_mut(index) else {
             return;
         };
-        let caret = char_index(&file.text, self.cursor);
-        let Some(byte) = file
-            .text
-            .char_indices()
-            .nth(caret)
-            .map(|(offset, _)| offset)
-        else {
-            return;
-        };
-        file.text.insert_str(byte, insert);
+        let caret = char_index(&file.buffer.text(), self.cursor);
+        file.buffer.insert(caret, insert);
         file.dirty = true;
         let new_caret = caret + insert.chars().count();
-        self.cursor = line_col_from_index(&file.text, new_caret);
+        self.cursor = line_col_from_index(&file.buffer.text(), new_caret);
         self.pending_caret = Some(new_caret);
         self.completion_items.clear();
         self.completion_request = None;
@@ -1989,12 +1984,12 @@ impl RushApp {
             return;
         };
         let query = self.find_query.clone();
-        let matches = find_matches(&self.files[index].text, &query, false);
+        let matches = find_matches(&self.files[index].buffer.text(), &query, false);
         let query_changed = query != self.find_last_query;
         self.find_matches = matches;
         if query_changed {
             self.find_last_query = query;
-            let caret = char_index(&self.files[index].text, self.cursor);
+            let caret = char_index(&self.files[index].buffer.text(), self.cursor);
             self.find_index = self
                 .find_matches
                 .iter()
@@ -2038,7 +2033,7 @@ impl RushApp {
             return;
         };
         let with = self.find_replace.clone();
-        replace_char_range(&mut self.files[index].text, start, end, &with);
+        self.files[index].buffer.replace(start, end, &with);
         self.files[index].dirty = true;
         self.lsp_dirty_at = Some(Instant::now());
         // The text changed under the matches; recompute and advance.
@@ -2061,9 +2056,9 @@ impl RushApp {
         let with = self.find_replace.clone();
         let matches = self.find_matches.clone();
         {
-            let text = &mut self.files[index].text;
+            let buffer = &mut self.files[index].buffer;
             for &(start, end) in matches.iter().rev() {
-                replace_char_range(text, start, end, &with);
+                buffer.replace(start, end, &with);
             }
         }
         self.files[index].dirty = true;
@@ -2181,7 +2176,7 @@ impl RushApp {
             Ok(text) => {
                 self.files.push(OpenFile {
                     path: path.clone(),
-                    text,
+                    buffer: ide_editor::TextBuffer::from_str(&text),
                     dirty: false,
                 });
                 self.active_file = Some(self.files.len() - 1);
@@ -2200,7 +2195,7 @@ impl RushApp {
             return;
         };
         let path = file.path.clone();
-        let result = std::fs::write(&path, file.text.as_bytes());
+        let result = std::fs::write(&path, file.buffer.text().as_bytes());
         if result.is_ok() {
             file.dirty = false;
         }
@@ -2947,7 +2942,7 @@ impl RushApp {
         let review = &self.review;
         for file in files.iter_mut() {
             if let Some(entry) = review.iter().find(|entry| entry.path == file.path) {
-                file.text = entry.current();
+                file.buffer = ide_editor::TextBuffer::from_str(&entry.current());
                 file.dirty = false;
             }
         }
@@ -2966,7 +2961,7 @@ impl RushApp {
         }
         for file in &mut self.files {
             if file.path == path {
-                file.text = content.clone();
+                file.buffer = ide_editor::TextBuffer::from_str(&content);
                 file.dirty = false;
             }
         }
@@ -3630,7 +3625,7 @@ impl RushApp {
     fn save_all(&mut self) {
         let mut saved = 0;
         for file in &mut self.files {
-            if file.dirty && std::fs::write(&file.path, file.text.as_bytes()).is_ok() {
+            if file.dirty && std::fs::write(&file.path, file.buffer.text().as_bytes()).is_ok() {
                 file.dirty = false;
                 saved += 1;
             }
@@ -4450,11 +4445,11 @@ impl RushApp {
 
         if self.custom_editor {
             let mut state = self.editor_states.remove(&active_key).unwrap_or_default();
-            let len = self.files[index].text.chars().count();
+            let len = self.files[index].buffer.len_chars();
             if let Some(caret) = goto_caret {
                 state.reset(caret.min(len));
             } else if let Some(line) = goto_line {
-                let caret = char_index(&self.files[index].text, (line, 1));
+                let caret = char_index(&self.files[index].buffer.text(), (line, 1));
                 state.reset(caret);
             }
             // A find selection overrides the plain caret.
@@ -4482,7 +4477,7 @@ impl RushApp {
                     |ui| {
                         let out = crate::editor::show(
                             ui,
-                            &mut self.files[index].text,
+                            &mut self.files[index].buffer,
                             language,
                             &mut state,
                             &error_lines,
@@ -4499,7 +4494,7 @@ impl RushApp {
                 ui.add_space(4.0);
                 minimap_target = draw_minimap(
                     ui,
-                    self.files[index].text.as_str(),
+                    &self.files[index].buffer.text(),
                     egui::vec2(minimap_width, available.y),
                     scroll_y,
                     viewport_height,
@@ -4530,8 +4525,8 @@ impl RushApp {
         let mut scroll_offset = 0.0;
         let mut viewport_height = 0.0;
         let mut content_height = 0.0;
+        let mut text = self.files[index].buffer.text();
         {
-            let text = &mut self.files[index].text;
             let goto_index = goto_caret.or_else(|| {
                 goto_line.map(|line| {
                     let mut index = 0usize;
@@ -4571,7 +4566,7 @@ impl RushApp {
                                 .vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
                         }
                         let out = area.show(ui, |ui| {
-                            let output = egui::TextEdit::multiline(text)
+                            let output = egui::TextEdit::multiline(&mut text)
                                 .font(egui::TextStyle::Monospace)
                                 .code_editor()
                                 .desired_width(f32::INFINITY)
@@ -4640,6 +4635,7 @@ impl RushApp {
         }
         self.cursor = cursor;
         if changed {
+            self.files[index].buffer = ide_editor::TextBuffer::from_str(&text);
             self.files[index].dirty = true;
             self.lsp_dirty_at = Some(Instant::now());
         }
@@ -8507,23 +8503,6 @@ fn find_matches(text: &str, query: &str, case_sensitive: bool) -> Vec<(usize, us
     out
 }
 
-/// Byte offset of a char index (or the string's end).
-fn char_to_byte(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(byte, _)| byte)
-        .unwrap_or(text.len())
-}
-
-/// Replace the char range `[start, end)` of `text` with `with`.
-fn replace_char_range(text: &mut String, start: usize, end: usize, with: &str) {
-    let start_byte = char_to_byte(text, start);
-    let end_byte = char_to_byte(text, end).max(start_byte);
-    if start_byte <= end_byte {
-        text.replace_range(start_byte..end_byte, with);
-    }
-}
-
 /// One row in the completion popup.
 fn completion_row(ui: &mut egui::Ui, label: &str) -> bool {
     let (rect, response) =
@@ -9617,12 +9596,12 @@ mod tests {
     }
 
     #[test]
-    fn replace_char_range_handles_unicode() {
-        let mut text = "aébc".to_string();
-        replace_char_range(&mut text, 1, 2, "X"); // replace the é
-        assert_eq!(text, "aXbc");
-        replace_char_range(&mut text, 0, 3, "hi");
-        assert_eq!(text, "hic");
+    fn textbuffer_replace_handles_unicode() {
+        let mut text = ide_editor::TextBuffer::from_str("aébc");
+        text.replace(1, 2, "X"); // replace the é
+        assert_eq!(text.text(), "aXbc");
+        text.replace(0, 3, "hi");
+        assert_eq!(text.text(), "hic");
     }
 
     #[test]

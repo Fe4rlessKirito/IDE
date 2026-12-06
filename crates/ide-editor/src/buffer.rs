@@ -23,6 +23,7 @@ impl Edit {
 
 const HISTORY_LIMIT: usize = 500;
 
+#[derive(Clone)]
 pub struct TextBuffer {
     rope: Rope,
     path: Option<PathBuf>,

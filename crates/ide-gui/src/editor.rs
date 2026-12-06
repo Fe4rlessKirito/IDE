@@ -1,15 +1,17 @@
 //! A custom, multi-cursor code editor surface.
 //!
 //! Rendering uses an epaint `Galley` (so the existing syntax highlighter still
-//! applies); editing goes through a small rope-free cursor model that supports
-//! several carets/selections. It is the **default** editor now; set
-//! `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path.
+//! applies); text lives in a rope-backed [`TextBuffer`] and editing goes through
+//! a small cursor model that supports several carets/selections. It is the
+//! **default** editor now; set `RUSH_TEXT_EDIT=1` to fall back to the egui
+//! `TextEdit` path.
 
 use std::collections::HashSet;
 
 use egui::epaint::text::cursor::PCursor;
 use egui::text::CCursor;
 use egui::{Color32, FontId, Pos2, Rect, Sense, Vec2};
+use ide_editor::TextBuffer;
 
 use crate::highlight::{self, Language};
 use crate::theme;
@@ -114,8 +116,8 @@ impl EditorState {
 
     /// Select the word under `index` (or the run of non-word characters there);
     /// used for double-click.
-    pub fn select_word(&mut self, text: &str, index: usize) {
-        let chars: Vec<char> = text.chars().collect();
+    pub fn select_word(&mut self, text: &TextBuffer, index: usize) {
+        let chars = chars_of(text);
         let len = chars.len();
         let index = index.min(len);
         let word_at = |i: usize| i < len && is_word(chars[i]);
@@ -142,7 +144,7 @@ impl EditorState {
         self.set(0, len);
     }
 
-    pub fn insert(&mut self, text: &mut String, add: &str) {
+    pub fn insert(&mut self, text: &mut TextBuffer, add: &str) {
         let ranges: Vec<Option<(usize, usize)>> = self
             .cursors
             .iter()
@@ -151,7 +153,7 @@ impl EditorState {
         self.apply(text, add, ranges);
     }
 
-    pub fn backspace(&mut self, text: &mut String) {
+    pub fn backspace(&mut self, text: &mut TextBuffer) {
         let ranges: Vec<Option<(usize, usize)>> = self
             .cursors
             .iter()
@@ -169,8 +171,8 @@ impl EditorState {
         self.apply(text, "", ranges);
     }
 
-    pub fn delete(&mut self, text: &mut String) {
-        let len = text.chars().count();
+    pub fn delete(&mut self, text: &mut TextBuffer) {
+        let len = text.len_chars();
         let ranges: Vec<Option<(usize, usize)>> = self
             .cursors
             .iter()
@@ -188,9 +190,9 @@ impl EditorState {
         self.apply(text, "", ranges);
     }
 
-    pub fn move_all(&mut self, text: &str, motion: Motion, extend: bool) {
+    pub fn move_all(&mut self, text: &TextBuffer, motion: Motion, extend: bool) {
         self.coalesce = false;
-        let chars: Vec<char> = text.chars().collect();
+        let chars = chars_of(text);
         let mut result = Vec::with_capacity(self.cursors.len());
         for &(anchor, head) in &self.cursors {
             let next = move_index(&chars, head, motion);
@@ -203,17 +205,17 @@ impl EditorState {
         }
     }
 
-    pub fn add_below(&mut self, text: &str) -> bool {
+    pub fn add_below(&mut self, text: &TextBuffer) -> bool {
         self.add_relative(text, true)
     }
 
-    pub fn add_above(&mut self, text: &str) -> bool {
+    pub fn add_above(&mut self, text: &TextBuffer) -> bool {
         self.add_relative(text, false)
     }
 
-    fn add_relative(&mut self, text: &str, below: bool) -> bool {
+    fn add_relative(&mut self, text: &TextBuffer, below: bool) -> bool {
         self.coalesce = false;
-        let chars: Vec<char> = text.chars().collect();
+        let chars = chars_of(text);
         let Some(extreme) = self.cursors.iter().map(|(_, head)| *head).reduce(|a, b| {
             if below {
                 a.max(b)
@@ -243,7 +245,7 @@ impl EditorState {
         true
     }
 
-    fn apply(&mut self, text: &mut String, add: &str, ranges: Vec<Option<(usize, usize)>>) {
+    fn apply(&mut self, text: &mut TextBuffer, add: &str, ranges: Vec<Option<(usize, usize)>>) {
         let inserted = add.chars().count() as isize;
         let mut sorted: Vec<(usize, usize)> = ranges.into_iter().flatten().collect();
         sorted.sort_by_key(|(start, _)| *start);
@@ -268,7 +270,7 @@ impl EditorState {
         // be undone as one group.
         let mut group: EditGroup = Vec::with_capacity(unique.len());
         for &(start, end) in &unique {
-            let removed: String = text.chars().skip(start).take(end - start).collect();
+            let removed = text.slice(start, end);
             group.push(EditOp {
                 start,
                 removed,
@@ -277,12 +279,8 @@ impl EditorState {
         }
         self.record(group);
 
-        let byte_ranges: Vec<(usize, usize)> = unique
-            .iter()
-            .map(|&(start, end)| (byte_index(text, start), byte_index(text, end)))
-            .collect();
-        for (start, end) in byte_ranges.iter().rev() {
-            text.replace_range(*start..*end, add);
+        for &(start, end) in unique.iter().rev() {
+            text.replace(start, end, add);
         }
 
         let deltas: Vec<isize> = unique
@@ -326,7 +324,7 @@ impl EditorState {
     }
 
     /// Undo the last group; returns true if the text changed.
-    pub fn undo(&mut self, text: &mut String) -> bool {
+    pub fn undo(&mut self, text: &mut TextBuffer) -> bool {
         let Some(group) = self.undo.pop() else {
             return false;
         };
@@ -334,7 +332,7 @@ impl EditorState {
         // recorded offset stays valid.
         for op in &group {
             let end = op.start + op.inserted.chars().count();
-            replace_chars(text, op.start, end, &op.removed);
+            text.replace(op.start, end, &op.removed);
         }
         self.restore_carets(&group, false);
         self.redo.push(group);
@@ -343,14 +341,14 @@ impl EditorState {
     }
 
     /// Redo the last undone group; returns true if the text changed.
-    pub fn redo(&mut self, text: &mut String) -> bool {
+    pub fn redo(&mut self, text: &mut TextBuffer) -> bool {
         let Some(group) = self.redo.pop() else {
             return false;
         };
         // Re-apply in the original highest-start-first order.
         for op in group.iter().rev() {
             let end = op.start + op.removed.chars().count();
-            replace_chars(text, op.start, end, &op.inserted);
+            text.replace(op.start, end, &op.inserted);
         }
         self.restore_carets(&group, true);
         self.undo.push(group);
@@ -376,22 +374,22 @@ impl EditorState {
     }
 
     /// The text covered by every non-empty selection, joined by newlines.
-    pub fn selected_text(&self, text: &str) -> String {
-        let chars: Vec<char> = text.chars().collect();
+    pub fn selected_text(&self, text: &TextBuffer) -> String {
+        let len = text.len_chars();
         let mut parts = Vec::new();
         for &(anchor, head) in &self.cursors {
             let (start, end) = ordered(anchor, head);
-            let end = end.min(chars.len());
+            let end = end.min(len);
             let start = start.min(end);
             if start != end {
-                parts.push(chars[start..end].iter().collect::<String>());
+                parts.push(text.slice(start, end));
             }
         }
         parts.join("\n")
     }
 
     /// Delete every non-empty selection (as one undoable edit).
-    pub fn delete_selections(&mut self, text: &mut String) {
+    pub fn delete_selections(&mut self, text: &mut TextBuffer) {
         let ranges: Vec<Option<(usize, usize)>> = self
             .cursors
             .iter()
@@ -408,24 +406,9 @@ impl EditorState {
     }
 }
 
-fn byte_index(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(offset, _)| offset)
-        .unwrap_or(text.len())
-}
-
-fn replace_chars(text: &mut String, start: usize, end: usize, replace: &str) {
-    let len = text.len();
-    let byte = |index: usize| {
-        text.char_indices()
-            .nth(index)
-            .map(|(offset, _)| offset)
-            .unwrap_or(len)
-    };
-    let start = byte(start);
-    let end = byte(end);
-    text.replace_range(start..end, replace);
+/// The buffer's text as chars, for the index-based motion logic.
+fn chars_of(text: &TextBuffer) -> Vec<char> {
+    text.text().chars().collect()
 }
 
 fn ordered(a: usize, b: usize) -> (usize, usize) {
@@ -541,14 +524,14 @@ pub struct EditorOut {
 /// Draw and drive the editor. Fills the available space and owns its scrolling.
 pub fn show(
     ui: &mut egui::Ui,
-    text: &mut String,
+    text: &mut TextBuffer,
     language: Language,
     state: &mut EditorState,
     error_lines: &HashSet<usize>,
     warn_lines: &HashSet<usize>,
     matches: &[(usize, usize)],
 ) -> EditorOut {
-    let len = text.chars().count();
+    let len = text.len_chars();
     state.ensure(len);
 
     let viewport = ui.available_size();
@@ -641,7 +624,7 @@ pub fn show(
                         egui::Key::Home => state.move_all(text, Motion::LineStart, shift),
                         egui::Key::End => state.move_all(text, Motion::LineEnd, shift),
                         egui::Key::A if ctrl => {
-                            state.select_all(text.chars().count());
+                            state.select_all(text.len_chars());
                         }
                         egui::Key::Z if ctrl && shift => {
                             changed |= state.redo(text);
@@ -665,7 +648,8 @@ pub fn show(
     }
 
     // Lay out the (possibly updated) text.
-    let mut job = highlight::highlight(text, language);
+    let source = text.text();
+    let mut job = highlight::highlight(&source, language);
     job.wrap.max_width = f32::INFINITY;
     let galley = ui.fonts(|fonts| fonts.layout_job(job));
     let content = galley.size() + Vec2::new(gutter + pad * 2.0, pad * 2.0);
@@ -697,7 +681,7 @@ pub fn show(
     let origin = outer.min + base - state.scroll;
 
     // Pointer → cursor.
-    let len_chars = text.chars().count();
+    let len_chars = text.len_chars();
     let pointer_index = response.interact_pointer_pos().map(|pointer| {
         galley
             .cursor_from_pos(pointer - origin)
@@ -825,7 +809,7 @@ pub fn show(
     }
 
     let head = state.primary_head();
-    let (line, col) = line_col(&text.chars().collect::<Vec<_>>(), head);
+    let (line, col) = (text.char_to_line(head), text.char_to_col(head));
     EditorOut {
         changed,
         cursor: (line + 1, col + 1),
@@ -900,34 +884,38 @@ fn draw_range(
 mod tests {
     use super::*;
 
+    fn buffer(text: &str) -> TextBuffer {
+        TextBuffer::from_str(text)
+    }
+
     #[test]
     fn inserts_at_multiple_carets() {
-        let mut text = "aa\nbb".to_string();
+        let mut text = buffer("aa\nbb");
         let mut state = EditorState::default();
         state.reset(0);
         assert!(state.add_below(&text));
         state.insert(&mut text, "X");
-        assert_eq!(text, "Xaa\nXbb");
+        assert_eq!(text.text(), "Xaa\nXbb");
         assert_eq!(state.cursors.len(), 2);
     }
 
     #[test]
     fn backspace_at_multiple_carets() {
-        let mut text = "aa\nbb".to_string();
+        let mut text = buffer("aa\nbb");
         let mut state = EditorState::default();
         state.reset(1);
         assert!(state.add_below(&text));
         state.backspace(&mut text);
-        assert_eq!(text, "a\nb");
+        assert_eq!(text.text(), "a\nb");
     }
 
     #[test]
     fn selection_is_replaced() {
-        let mut text = "hello world".to_string();
+        let mut text = buffer("hello world");
         let mut state = EditorState::default();
         state.set(0, 5);
         state.insert(&mut text, "hi");
-        assert_eq!(text, "hi world");
+        assert_eq!(text.text(), "hi world");
         assert_eq!(state.primary_head(), 2);
     }
 
@@ -945,11 +933,11 @@ mod tests {
 
     #[test]
     fn add_below_rejects_duplicates_and_last_line() {
-        let text = "a\nb";
+        let text = buffer("a\nb");
         let mut state = EditorState::default();
         state.reset(0);
-        assert!(state.add_below(text));
-        assert!(!state.add_below(text)); // line 2 is the last line
+        assert!(state.add_below(&text));
+        assert!(!state.add_below(&text)); // line 2 is the last line
     }
 
     #[test]
@@ -972,93 +960,92 @@ mod tests {
 
     #[test]
     fn double_click_selects_the_word() {
-        let text = "let value = compute(42);";
+        let text = buffer("let value = compute(42);");
         let mut state = EditorState::default();
-        state.select_word(text, 5); // inside `value`
-        let selected = state.selected_text(text);
-        assert_eq!(selected, "value");
-        state.select_word(text, 15); // inside `compute`
-        assert_eq!(state.selected_text(text), "compute");
+        state.select_word(&text, 5); // inside `value`
+        assert_eq!(state.selected_text(&text), "value");
+        state.select_word(&text, 15); // inside `compute`
+        assert_eq!(state.selected_text(&text), "compute");
         // On punctuation, selects the run of non-word characters.
-        state.select_word(text, 11);
-        assert_eq!(state.selected_text(text), " = ");
+        state.select_word(&text, 11);
+        assert_eq!(state.selected_text(&text), " = ");
     }
 
     #[test]
     fn undo_and_redo_a_single_insert() {
-        let mut text = String::new();
+        let mut text = TextBuffer::new();
         let mut state = EditorState::default();
         state.reset(0);
         state.insert(&mut text, "abc");
-        assert_eq!(text, "abc");
+        assert_eq!(text.text(), "abc");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "");
+        assert_eq!(text.text(), "");
         assert!(state.redo(&mut text));
-        assert_eq!(text, "abc");
+        assert_eq!(text.text(), "abc");
     }
 
     #[test]
     fn typing_coalesces_into_one_undo_group() {
-        let mut text = String::new();
+        let mut text = TextBuffer::new();
         let mut state = EditorState::default();
         state.reset(0);
         state.insert(&mut text, "h");
         state.insert(&mut text, "i");
-        assert_eq!(text, "hi");
+        assert_eq!(text.text(), "hi");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "");
+        assert_eq!(text.text(), "");
     }
 
     #[test]
     fn motion_breaks_typing_coalescing() {
-        let mut text = "ab".to_string();
+        let mut text = buffer("ab");
         let mut state = EditorState::default();
         state.reset(2);
         state.insert(&mut text, "c");
         state.move_all(&text, Motion::Left, false);
         state.insert(&mut text, "d");
-        assert_eq!(text, "abdc");
+        assert_eq!(text.text(), "abdc");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "abc");
+        assert_eq!(text.text(), "abc");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "ab");
+        assert_eq!(text.text(), "ab");
     }
 
     #[test]
     fn multi_caret_edit_is_one_undo_group() {
-        let mut text = "aa\nbb".to_string();
+        let mut text = buffer("aa\nbb");
         let mut state = EditorState::default();
         state.reset(0);
         assert!(state.add_below(&text));
         state.insert(&mut text, "X");
-        assert_eq!(text, "Xaa\nXbb");
+        assert_eq!(text.text(), "Xaa\nXbb");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "aa\nbb");
+        assert_eq!(text.text(), "aa\nbb");
         assert_eq!(state.cursors.len(), 2);
         assert!(state.redo(&mut text));
-        assert_eq!(text, "Xaa\nXbb");
+        assert_eq!(text.text(), "Xaa\nXbb");
     }
 
     #[test]
     fn selection_replacement_undoes() {
-        let mut text = "hello world".to_string();
+        let mut text = buffer("hello world");
         let mut state = EditorState::default();
         state.set(6, 11);
         state.insert(&mut text, "rust");
-        assert_eq!(text, "hello rust");
+        assert_eq!(text.text(), "hello rust");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "hello world");
+        assert_eq!(text.text(), "hello world");
     }
 
     #[test]
     fn selected_text_and_cut() {
-        let mut text = "hello world".to_string();
+        let mut text = buffer("hello world");
         let mut state = EditorState::default();
         state.set(0, 5);
         assert_eq!(state.selected_text(&text), "hello");
         state.delete_selections(&mut text);
-        assert_eq!(text, " world");
+        assert_eq!(text.text(), " world");
         assert!(state.undo(&mut text));
-        assert_eq!(text, "hello world");
+        assert_eq!(text.text(), "hello world");
     }
 }

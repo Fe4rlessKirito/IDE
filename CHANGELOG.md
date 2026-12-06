@@ -173,6 +173,12 @@
 
 ### Changed
 
+- **Rope-backed editor storage** — open files are now stored in
+  `ide_editor::TextBuffer` (a `ropey` rope) instead of a `String`. The custom
+  editor inserts/removes/replaces by char index through the rope, and the
+  highlighter, minimap, find/replace and LSP sync read `buffer.text()`. (The
+  egui `TextEdit` fallback materialises a string for the frame and writes it
+  back.) This lands the last "own rope editor core" roadmap item.
 - **Code signing removed** — the supported distribution is the **unsigned
   portable zip + SHA-256 checksums** (`scripts/package.ps1`), verified end to end
   (the extracted app runs and auto-starts its bundled `rushd.exe`). Trusted

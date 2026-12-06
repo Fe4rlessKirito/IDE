@@ -246,7 +246,11 @@ redirects the config dir (the harness uses a temp one).
   multi-cursor editor that renders the same highlighter galley with internal
   scrolling, its own line-number/diagnostic gutter with a faint current-line
   band, multiple carets/selections,
-  and edits at every caret. It is enabled by `custom_editor` (on by default; set
+  and edits at every caret. **Open files are stored in a rope-backed
+  `ide_editor::TextBuffer`** (`OpenFile.buffer`); the editor edits it via
+  `TextBuffer::insert/remove/replace` (char indices) and the highlighter,
+  minimap, find and LSP sync read `buffer.text()`. It is enabled by
+  `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
   places the caret on click, **anchors a selection on drag** (double-click selects
   the word), IME commits insert text, and the minimap is click-to-scroll. Keys:
