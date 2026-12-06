@@ -388,6 +388,10 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
+- `docs/V1_ROADMAP.md` — the v0.1 → 1.0 plan: release gates, milestones
+  (editor perf, LSP maturity, agent trust/review, sessions/settings, daemon &
+  platform hardening, accessibility, stabilization), open decisions, and the 1.0
+  acceptance checklist.
 - `cargo test --workspace` — 60 tests.
 - `cargo run -p ide-agent --example m9_estimate` — offline estimate of the
   input-token share spent on tool schemas (direct MCP injection vs discovery),

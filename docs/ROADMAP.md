@@ -34,7 +34,10 @@ Pulled forward from later milestones and verified by tests:
   discovery (`connect_with_discovery`) that hides large MCP catalogs behind
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 
-Status: **the roadmap is complete for v0.1.** The last item, M9 step 6, is
+Status: **the v0.1 roadmap is complete.** See `docs/V1_ROADMAP.md` for the plan
+from here to **1.0** (editor performance, LSP maturity, agent trust/review,
+sessions/settings, platform hardening, accessibility, stabilization). The last
+v0.1 item, M9 step 6, is
 answered by an offline token estimate (`cargo run -p ide-agent --example
 m9_estimate`): MCP tool schemas are the dominant input cost at every catalog size
 (~69% at 4 tools, ~95% at 64), and discovery saves 39–87% of total input — so the

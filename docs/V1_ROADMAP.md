@@ -1,0 +1,244 @@
+# Rush IDE — the road to 1.0
+
+This is the plan from "solid v0.1" to a **daily-driver 1.0**. v0.1 is feature-complete
+against its original roadmap (see `docs/ROADMAP.md`); 1.0 is about turning a broad,
+working prototype into something a developer can rely on as their primary editor +
+agent without falling back to another IDE.
+
+Read this with `AGENTS.md` §2 (hard constraints). The constraints don't change:
+Rust, Windows-first, own rope editor core, GUI-first, Claude-like *style* only, **no
+branding**, **no accounts**, **no paid services**, unsigned distribution.
+
+---
+
+## 1. What "1.0" means
+
+A 1.0 release ships when all of the following hold:
+
+1. **Daily-driver editing.** A developer can edit a real project for a week in Rush
+   without reaching for another editor for ordinary work (navigation, refactor,
+   diagnostics, search, multi-cursor, undo).
+2. **Trustworthy agent.** The agent can make reviewed, multi-file changes with a
+   clear diff, per-hunk accept, and one-click revert; tool use is bounded and
+   auditable.
+3. **No data loss.** Dirty buffers survive a crash or force-quit; sessions are
+   durable and searchable.
+4. **It feels native.** Startup, typing and scrolling hit explicit budgets; nothing
+   blocks the UI thread.
+5. **Installable and updatable** by a normal user, per-user, no admin — unsigned is
+   acceptable (documented), checksums verify integrity.
+6. **Documented and accessible.** Setup, agent safety, LSP/MCP, keybindings, and
+   full keyboard navigation with visible focus and screen-reader labels for core
+   controls.
+
+---
+
+## 2. Where v0.1 leaves us
+
+**Done and solid:** rope `TextBuffer` editor + custom multi-cursor widget (default),
+find/replace, unsaved guard, minimap/gutter/IME; providers (OpenAI-compatible +
+Anthropic) with rotation/failover/streaming; tools, `task` sub-agents, plans,
+skills, MCP (direct + measured discovery), token capping/budgeting/usage; `rushd`
+daemon on by default with approvals, sessions/config over the pipe, and
+**reattach across restart**; LSP diagnostics/hover/definition/completion/signature
+help/format/rename/outline; git status/diff/review (side-by-side); terminal;
+Home/chat-tabs/three-pane/tools-tabs/Settings/Integrations/Models/palette; portable
+zip + optional NSIS installer, unsigned.
+
+**Known gaps this plan closes:**
+- Composer **attach** is a stub ("attachments are not wired yet").
+- LSP uses **full-document sync**; no references/workspace symbols/code actions.
+- **Sessions are JSON files**; no cross-session search or scale story.
+- Custom editor has **no draggable scrollbar**; large-file path unmeasured.
+- Daemon still leaves **provider probes + live MCP connect** in-process.
+- **No auto-update**, no crash reporting, no accessibility audit, no i18n.
+- **Browser** tools tab is a placeholder.
+- No path sandbox for agent file writes; approvals are per-call only.
+
+---
+
+## 3. Release gates (hard numbers)
+
+These become CI-enforced targets by v1.0. Numbers are on a typical 4-core laptop,
+warm cache unless noted.
+
+| Area | Gate |
+|---|---|
+| Startup | first frame < 300 ms warm, < 1.2 s cold |
+| Typing | < 16 ms p95 keystroke latency at 10k lines |
+| Large file | open 10 MB / 300k lines < 1 s; editing stays interactive |
+| Scroll | no dropped frames on 10k-line smooth scroll |
+| Search | repo search 50k files < 3 s (with ignore rules) |
+| Session search | 1,000 sessions full-text < 200 ms |
+| LSP | no stale diagnostics after edit+save; auto-restart on crash < 2 s |
+| Stability | 30-minute soak + fuzz: zero panics; any panic writes a local dump |
+| Memory | idle < 300 MB; a 10 MB file < 600 MB total |
+
+---
+
+## 4. Non-goals for 1.0
+
+macOS/Linux, accounts or cloud sync, paid code signing, a plugin marketplace,
+collaborative editing, remote/SSH dev, mobile, embedded legacy webview. A light
+theme and i18n *strings* are stretch; actual translations are post-1.0.
+
+---
+
+## 5. Milestones
+
+Sizes are relative (S/M/L/XL), not dates. Each milestone has exit criteria; a
+milestone is done only when those are met and tests cover them.
+
+### v0.2 — Editor as a daily driver  **(XL)**
+*The single most important milestone: 1.0 stands or falls on the editor.*
+
+- **Perf:** measure before optimizing. Add `examples/editor_bench` (open/type/scroll
+  on 1k/10k/100k lines). Introduce a **large-file mode** (disable minimap and
+  rich highlight above a threshold), cache highlight galleys / layout per visible
+  viewport, and avoid whole-file work per frame.
+- **Incremental LSP sync** (range-based `didChange`) so large edits don't resend
+  the whole document; debounced.
+- **Editing polish:** draggable scrollbar in the custom editor; auto-indent;
+  bracket/quote auto-close; matching-bracket highlight; double/triple-click word/
+  line select; drag-and-drop files onto the window; column/box selection (stretch).
+- **Autosave + crash-safe backups:** write a `.rush-bak` beside dirty files (or a
+  shadow dir) so a crash/force-quit can restore; prompt on next open.
+- **Wire the composer attach (`+`)**: attach files / current selection / pasted
+  text as chat context, shown as removable chips; persists per turn.
+- **Exit:** perf gates for typing/scroll/10 MB file pass in CI; incremental sync;
+  attach produces context the agent sees; crash-restore restores dirty buffers.
+
+### v0.3 — LSP maturity  **(L)**
+*Refactor-grade navigation, not just diagnostics.*
+
+- **Requests:** references (find usages), workspace symbols, type
+  definition/implementation, code actions (quick fix / refactor) with a chooser,
+  completion `resolve` for docs/signatures, request cancellation.
+- **Lifecycle:** per-root servers (multi-root), explicit restart/stop, progress
+  notifications, surface server stderr, crash auto-restart with backoff.
+- **Apply edits safely:** code actions / rename / format preview → apply as one
+  undo group; never clobber a dirty buffer silently.
+- **Exit:** a Rust + TypeScript sample project round-trips rename, format, quick
+  fix, find-usages and workspace-symbol search without stale state.
+
+### v0.4 — Agent trust & review  **(L)**
+*The agent must be safe and reviewable, not just capable.*
+
+- **Path sandbox:** file tools confined to the workspace root by default (config:
+  allow-list extra paths); deny `.git/`, secrets patterns; clear errors on escape.
+- **Structured edits + review:** agent proposes multiple file changes shown as a
+  review with **per-hunk accept/reject** (extend the existing review), applied
+  atomically; conflict detection against on-disk state.
+- **Checkpoints & revert:** snapshot before each turn (git or content ledger);
+  one-click revert of a turn; "undo the agent" is always available.
+- **Context control:** context-budget panel showing what is sent per request;
+  summarization/compaction for long sessions; pin files/symbols; `@file`/`@symbol`
+  mentions in the composer.
+- **Robustness:** cancel mid-tool; per-request timeouts; retry/failover UX;
+  resume streaming after reconnect (daemon already buffers).
+- **Approvals:** "always allow" scoped per tool + path, persisted.
+- **Exit:** a 5-file refactor is reviewed, applied, and reverted cleanly; a tool
+  that tries to write outside the root is refused; long sessions stay within the
+  input budget without losing the transcript.
+
+### v0.5 — Sessions, workspace, settings  **(M)**
+*Scale and configurability.*
+
+- **Session store:** move off per-project JSON to an indexed store (SQLite via
+  `rusqlite`, or an append-only log if dependency weight is a concern); migrate
+  existing JSON; full-text search across sessions; export a session (md/json).
+- **Workspace:** multi-root projects; per-project settings (`.rush/settings.json`);
+  ignore rules; recent projects; restore open files/scroll.
+- **Settings & keys:** searchable settings; **keybinding editor** with conflict
+  detection; import/export config; palette gains file-path and symbol modes.
+- **Exit:** 1,000 sessions searchable < 200 ms; settings and keys are editable and
+  survive restart; multi-root works.
+
+### v0.6 — Daemon & platform hardening  **(M)**
+*Make the GUI a thin client and the app installable/updatable.*
+
+- **Finish daemon parity:** MCP connect and provider probe/list over the pipe (the
+  last in-process Core calls), live reload on config change; the GUI holds no
+  provider clients for turns.
+- **Crash handling:** local crash dump + optional, opt-in diagnostics (no paid
+  service — write to a local file the user can share); structured log viewer.
+- **Auto-update:** unsigned self-update from GitHub Releases with SHA-256
+  verification, per-user, no admin; keep the portable zip as the fallback.
+- **Security:** named-pipe ACL so only the user can connect; secrets stay in env;
+  document proxy/custom-CA support for corporate networks.
+- **Exit:** kill any component and recover; update installs a new build and
+  relaunches preserving state; a second local user can't talk to the pipe.
+
+### v0.7 — Accessibility, onboarding, docs  **(M)**
+- **Accessibility:** full keyboard navigation and visible focus for all core
+  surfaces; screen-reader labels for buttons/inputs; high-contrast theme; text
+  scaling; reduced motion (exists) audited.
+- **Onboarding:** first-run flow to add a provider key, pick a project, and send a
+  first message; keybinding cheatsheet; sample project.
+- **Docs:** getting started, agent safety & approvals, LSP setup, MCP, keybindings,
+  troubleshooting, packaging/update.
+- **Exit:** keyboard-only run-through of the core flows; docs cover every gate.
+
+### v1.0 — Stabilization  **(L)**
+- Feature freeze; bug bash; soak/fuzz; performance budgets enforced in CI; UI
+  snapshot regression suite; migration from 0.x; release candidate on Windows
+  10/11 across Intel/AMD/NVIDIA and high-DPI; final docs and changelog.
+- **Exit:** every §3 gate met, no open P0/P1, upgrade from v0.1 verified.
+
+---
+
+## 6. Cross-cutting engineering
+
+- **Property tests** for the editor: rope `TextBuffer` vs a reference `String`
+  under random inserts/removes/undo/redo; motion/index invariants.
+- **UI snapshot tests** for the key screens (Home, three-pane, Settings, dialogs),
+  to catch visual regressions from the many `RUSH_DEMO_*` seeds.
+- **Protocol fuzzing** for the daemon transport and JSON-RPC (malformed lines,
+  huge params, disconnects).
+- **Perf CI**: the editor bench and startup timing fail the build past budget.
+- **Error budget**: every `report_error` path has a test or a manual check.
+- **No telemetry by default**; anything sent is opt-in and local-first.
+
+---
+
+## 7. Sequencing
+
+```
+v0.2 editor ─┬─> v0.3 LSP ──> v0.4 agent trust ──> v0.5 sessions/settings ──> v0.6 daemon/platform ──> v0.7 a11y/docs ──> v1.0
+             └─ attach / autosave            (indep.)        (indep.)             (indep.)
+```
+
+- v0.2 first: it is the product. Everything else assumes an editor people trust.
+- v0.3 and v0.4 can run in parallel (different surfaces) but both feed v0.5.
+- v0.6 (auto-update, thin client) is independent and can start once v0.2 lands.
+- v0.7 and v1.0 gather the loose ends; don't defer accessibility to the very end.
+
+---
+
+## 8. Decisions to settle early
+
+| Decision | Options | Leaning |
+|---|---|---|
+| Session store | SQLite (`rusqlite`) vs append-only log | SQLite for search/index; accept the C dependency |
+| Sandbox default | hard deny outside root vs warn | hard deny, with a config allow-list |
+| Auto-update | self-replace exe vs rename-and-relaunch helper | rename-and-relaunch helper (safe on Windows locks) |
+| LSP sync | incremental range vs stay full | incremental (needed for large-file gate) |
+| Browser tab | build a webview vs remove the placeholder | remove unless a free webview fits the "no branding/paid" rule |
+| Light theme | add vs stay warm-dark only | stretch; keep warm dark as the identity |
+| Multi-window | one window vs per-root windows | one window for 1.0; revisit after |
+
+---
+
+## 9. 1.0 acceptance checklist
+
+- [ ] §3 gates all met and CI-enforced.
+- [ ] Dirty buffers survive crash/force-quit.
+- [ ] Agent multi-file change → per-hunk review → apply → revert, all clean.
+- [ ] Files outside the workspace root are refused by default.
+- [ ] Incremental LSP sync; references, workspace symbols, code actions work.
+- [ ] Sessions indexed and searchable; settings + keybindings editable/exportable.
+- [ ] Daemon owns turns, providers, MCP, sessions, config; GUI is a thin client.
+- [ ] Auto-update works per-user without admin; checksums verified.
+- [ ] Keyboard-only core flows; visible focus; screen-reader labels.
+- [ ] Docs cover setup, safety, LSP, MCP, keys, troubleshooting.
+- [ ] No open P0/P1; upgrade from v0.1 verified; unsigned build + checksums.
