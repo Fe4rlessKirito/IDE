@@ -240,6 +240,10 @@ pub struct UiPrefs {
     /// a conversation would exceed it.
     #[serde(default = "default_input_budget")]
     pub input_budget_tokens: u32,
+    /// Keybinding overrides: action id → key spec (e.g. `ctrl+p`). Missing
+    /// actions use the built-in defaults.
+    #[serde(default)]
+    pub keybindings: std::collections::HashMap<String, String>,
 }
 
 fn default_input_budget() -> u32 {
@@ -254,6 +258,7 @@ impl Default for UiPrefs {
             default_mode: String::new(),
             reduce_motion: false,
             input_budget_tokens: default_input_budget(),
+            keybindings: std::collections::HashMap::new(),
         }
     }
 }

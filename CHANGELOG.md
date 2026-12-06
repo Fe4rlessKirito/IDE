@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Keybinding editor** — Settings → Controls lets you rebind Save, Close,
+  Command palette, Find, Send and Toggle terminal; specs (like `ctrl+shift+s`)
+  persist in `UiPrefs::keybindings` and are matched via `parse_key_spec`. Other
+  shortcuts are listed read-only below.
 - **Export a session** — the command palette's **Export session (markdown)** /
   **(JSON)** writes the active transcript (live `chat`, not just the saved copy)
   through a native save dialog; Markdown gives a title, per-role headings and

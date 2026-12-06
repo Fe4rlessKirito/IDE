@@ -2071,6 +2071,16 @@ impl RushApp {
         }
     }
 
+    /// The key spec for an action: the user's override or the built-in default.
+    fn binding(&self, action: &str) -> String {
+        if let Some(spec) = self.core.config().ui.keybindings.get(action) {
+            if !spec.trim().is_empty() {
+                return spec.clone();
+            }
+        }
+        default_binding(action).to_string()
+    }
+
     /// Open a location's file and remember the line to jump to.
     fn goto_location(&mut self, location: &ide_lsp::Location) {
         if let Some(path) = crate::lsp::uri_to_path(&location.uri) {
@@ -7845,6 +7855,58 @@ impl RushApp {
 
     fn settings_controls(&mut self, ui: &mut egui::Ui) {
         self.settings_heading(ui, "Controls", "Keyboard shortcuts");
+
+        // Rebindable actions (persisted in `UiPrefs::keybindings`).
+        let editable = [
+            ("save", "Save the active file"),
+            ("close", "Close the active file"),
+            ("palette", "Command palette"),
+            ("find", "Find in the file"),
+            ("send", "Send the message"),
+            ("terminal", "Toggle the terminal"),
+        ];
+        ui.label(
+            egui::RichText::new("Rebind (e.g. ctrl+shift+s)")
+                .color(theme::MUTED)
+                .size(11.0),
+        );
+        ui.add_space(4.0);
+        let mut changed = false;
+        egui::Grid::new("settings-keybindings")
+            .num_columns(2)
+            .spacing([28.0, 7.0])
+            .show(ui, |ui| {
+                for (action, label) in editable {
+                    let mut spec = self.binding(action);
+                    if ui
+                        .add_sized(
+                            egui::vec2(170.0, 24.0),
+                            egui::TextEdit::singleline(&mut spec).font(egui::TextStyle::Monospace),
+                        )
+                        .changed()
+                    {
+                        self.core
+                            .config_mut()
+                            .ui
+                            .keybindings
+                            .insert(action.to_string(), spec.trim().to_string());
+                        changed = true;
+                    }
+                    ui.label(egui::RichText::new(label).color(theme::MUTED).size(12.0));
+                    ui.end_row();
+                }
+            });
+        if changed {
+            self.save_config();
+        }
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new("Fixed shortcuts")
+                .color(theme::MUTED)
+                .size(11.0),
+        );
+        ui.add_space(2.0);
+
         let rows = [
             ("Ctrl+P", "Command palette"),
             ("Ctrl+S", "Save the active file"),
@@ -8231,16 +8293,19 @@ impl eframe::App for RushApp {
             }
         }
 
-        if ctx.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.ctrl) {
+        let save_binding = self.binding("save");
+        if key_spec_matches(ctx, &save_binding) {
             self.save_file();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::W) && i.modifiers.ctrl) {
+        let close_binding = self.binding("close");
+        if key_spec_matches(ctx, &close_binding) {
             if let Some(index) = self.active_file {
                 self.close_file(index);
             }
         }
         // In-file find/replace.
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
+        let find_binding = self.binding("find");
+        if key_spec_matches(ctx, &find_binding) {
             self.find_open = true;
             self.find_request_focus = true;
         }
@@ -8269,10 +8334,12 @@ impl eframe::App for RushApp {
             }
             self.recompute_find();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl) {
+        let send_binding = self.binding("send");
+        if key_spec_matches(ctx, &send_binding) {
             self.send();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::P) && i.modifiers.ctrl) {
+        let palette_binding = self.binding("palette");
+        if key_spec_matches(ctx, &palette_binding) {
             self.palette_open = !self.palette_open;
             self.palette_query.clear();
             self.palette_index = 0;
@@ -8344,8 +8411,9 @@ impl eframe::App for RushApp {
         if self.busy && !self.palette_open && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.stop_agent();
         }
-        // Ctrl+` toggles the integrated terminal.
-        if ctx.input(|i| i.key_pressed(egui::Key::Backtick) && i.modifiers.ctrl) {
+        // Toggle the integrated terminal (default Ctrl+`).
+        let terminal_binding = self.binding("terminal");
+        if key_spec_matches(ctx, &terminal_binding) {
             self.toggle_terminal();
         }
 
@@ -9246,6 +9314,110 @@ fn session_markdown(session: &ide_core::Session) -> String {
         }
     }
     out
+}
+
+/// Built-in default key spec for an action.
+fn default_binding(action: &str) -> &'static str {
+    match action {
+        "save" => "ctrl+s",
+        "close" => "ctrl+w",
+        "palette" => "ctrl+p",
+        "find" => "ctrl+f",
+        "send" => "ctrl+enter",
+        "terminal" => "ctrl+`",
+        _ => "",
+    }
+}
+
+/// Parse a key spec like `ctrl+shift+p` into `(key, ctrl, shift, alt)`.
+fn parse_key_spec(spec: &str) -> Option<(egui::Key, bool, bool, bool)> {
+    let (mut ctrl, mut shift, mut alt) = (false, false, false);
+    let mut key = None;
+    for part in spec.split('+') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "shift" => shift = true,
+            "alt" | "option" => alt = true,
+            "" => {}
+            other => key = key_from_name(other),
+        }
+    }
+    key.map(|key| (key, ctrl, shift, alt))
+}
+
+fn key_from_name(name: &str) -> Option<egui::Key> {
+    use egui::Key;
+    Some(match name {
+        "a" => Key::A,
+        "b" => Key::B,
+        "c" => Key::C,
+        "d" => Key::D,
+        "e" => Key::E,
+        "f" => Key::F,
+        "g" => Key::G,
+        "h" => Key::H,
+        "i" => Key::I,
+        "j" => Key::J,
+        "k" => Key::K,
+        "l" => Key::L,
+        "m" => Key::M,
+        "n" => Key::N,
+        "o" => Key::O,
+        "p" => Key::P,
+        "q" => Key::Q,
+        "r" => Key::R,
+        "s" => Key::S,
+        "t" => Key::T,
+        "u" => Key::U,
+        "v" => Key::V,
+        "w" => Key::W,
+        "x" => Key::X,
+        "y" => Key::Y,
+        "z" => Key::Z,
+        "0" => Key::Num0,
+        "1" => Key::Num1,
+        "2" => Key::Num2,
+        "3" => Key::Num3,
+        "4" => Key::Num4,
+        "5" => Key::Num5,
+        "6" => Key::Num6,
+        "7" => Key::Num7,
+        "8" => Key::Num8,
+        "9" => Key::Num9,
+        "enter" | "return" => Key::Enter,
+        "`" | "backquote" | "backtick" => Key::Backtick,
+        "." | "period" => Key::Period,
+        "," | "comma" => Key::Comma,
+        "space" => Key::Space,
+        "escape" | "esc" => Key::Escape,
+        "tab" => Key::Tab,
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f5" => Key::F5,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f10" => Key::F10,
+        "f11" => Key::F11,
+        "f12" => Key::F12,
+        _ => return None,
+    })
+}
+
+/// Whether the current input matches a key spec.
+fn key_spec_matches(ctx: &egui::Context, spec: &str) -> bool {
+    let Some((key, ctrl, shift, alt)) = parse_key_spec(spec) else {
+        return false;
+    };
+    ctx.input(|i| {
+        i.key_pressed(key)
+            && i.modifiers.ctrl == ctrl
+            && i.modifiers.shift == shift
+            && i.modifiers.alt == alt
+    })
 }
 
 /// Turn a session title into a filesystem-safe file stem.
@@ -10591,6 +10763,25 @@ mod tests {
         assert_eq!(sanitize_filename("Hello / World: v2"), "Hello - World- v2");
         assert_eq!(sanitize_filename("..."), "session");
         assert_eq!(sanitize_filename(""), "session");
+    }
+
+    #[test]
+    fn parses_key_specs() {
+        assert!(matches!(
+            parse_key_spec("ctrl+shift+p"),
+            Some((egui::Key::P, true, true, false))
+        ));
+        assert!(matches!(
+            parse_key_spec("ctrl+`"),
+            Some((egui::Key::Backtick, true, false, false))
+        ));
+        assert!(matches!(
+            parse_key_spec("f12"),
+            Some((egui::Key::F12, false, false, false))
+        ));
+        assert!(parse_key_spec("ctrl+nope").is_none());
+        assert_eq!(default_binding("save"), "ctrl+s");
+        assert_eq!(default_binding("terminal"), "ctrl+`");
     }
 
     #[test]

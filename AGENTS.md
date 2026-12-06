@@ -407,6 +407,10 @@ redirects the config dir (the harness uses a temp one).
   their own nav sections. The old `settings_window` modal and its `add_account`
   UI are gone; the advanced provider fields (base URL / default model /
   rotation / Test connection) moved into the Integrations connect view.
+  **Settings → Controls** has a small **keybinding editor**: `save`/`close`/
+  `palette`/`find`/`send`/`terminal` are rebindable, stored in
+  `UiPrefs::keybindings` (action → spec like `ctrl+shift+s`) and routed through
+  `binding`/`key_spec_matches`; other shortcuts stay fixed.
 - **Side panel slides**: `panel_anim` (0..1) eases the extras panel's width in
   and out (~150 ms, ease-out); `panel_open_width` tracks the user's resize.
   `reduce_motion` (Settings → Appearance) snaps instead. The toggle only shows

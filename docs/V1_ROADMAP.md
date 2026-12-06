@@ -180,6 +180,9 @@ milestone is done only when those are met and tests cover them.
   ignore rules; recent projects; restore open files/scroll.
 - **Settings & keys:** searchable settings; **keybinding editor** with conflict
   detection; import/export config; palette gains file-path and symbol modes.
+  *Partly landed: a **keybinding editor** for six actions in Settings → Controls
+  (`UiPrefs::keybindings`). Remaining: searchable settings, conflict detection,
+  config import/export.*
 - **Exit:** 1,000 sessions searchable < 200 ms; settings and keys are editable and
   survive restart; multi-root works.
 
