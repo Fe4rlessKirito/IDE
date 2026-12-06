@@ -337,6 +337,16 @@ const SETTINGS_INDEX: &[(&str, &str, SettingsSection)] = &[
         SettingsSection::Appearance,
     ),
     (
+        "High contrast",
+        "accessibility contrast theme a11y",
+        SettingsSection::Appearance,
+    ),
+    (
+        "Text size",
+        "accessibility zoom scale font text size a11y",
+        SettingsSection::Appearance,
+    ),
+    (
         "Keybindings",
         "shortcuts keys rebind keyboard controls",
         SettingsSection::Controls,
@@ -739,6 +749,12 @@ impl RushApp {
             tracing::error!(error = %err, "core boot failed, using defaults");
             Core::from_config(Config::with_defaults())
         });
+        // Apply the saved accessibility preferences (high contrast / text scale).
+        theme::apply_prefs(
+            &cc.egui_ctx,
+            core.config().ui.high_contrast,
+            core.config().ui.text_scale,
+        );
 
         let provider_id = core.provider_ids().first().cloned().unwrap_or_default();
         let model = core
@@ -1235,6 +1251,22 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_LOGS").is_some() {
             app.logs_open = true;
+        }
+        // Accessibility demo: force high contrast and/or a text scale for shots.
+        let demo_scale = std::env::var("RUSH_TEXT_SCALE")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok());
+        let demo_hc = std::env::var_os("RUSH_HIGH_CONTRAST").is_some();
+        if demo_hc || demo_scale.is_some() {
+            let ui = &mut app.core.config_mut().ui;
+            if demo_hc {
+                ui.high_contrast = true;
+            }
+            if let Some(scale) = demo_scale {
+                ui.text_scale = scale;
+            }
+            let (hc, scale) = (ui.high_contrast, ui.text_scale);
+            theme::apply_prefs(&cc.egui_ctx, hc, scale);
         }
         if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
             let path = std::path::PathBuf::from(
@@ -8067,6 +8099,12 @@ impl RushApp {
             self.mode = AgentMode::from_key(&prefs.default_mode);
             self.show_extras = prefs.show_side_panel;
             self.reduce_motion = prefs.reduce_motion;
+            // Re-apply the theme when accessibility preferences change.
+            if prefs.high_contrast != snapshot.high_contrast
+                || prefs.text_scale != snapshot.text_scale
+            {
+                theme::apply_prefs(ui.ctx(), prefs.high_contrast, prefs.text_scale);
+            }
             self.core.config_mut().ui = prefs;
             self.save_config();
         }
@@ -8186,7 +8224,7 @@ impl RushApp {
     }
 
     fn settings_appearance(&mut self, ui: &mut egui::Ui, prefs: &mut UiPrefs) {
-        self.settings_heading(ui, "Appearance", "Theme and motion");
+        self.settings_heading(ui, "Appearance", "Theme, text size and motion");
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
@@ -8206,6 +8244,37 @@ impl RushApp {
                     egui::RichText::new("Warm dark")
                         .color(theme::MUTED)
                         .size(12.0),
+                );
+            });
+        });
+        ui.add_space(8.0);
+        self.settings_toggle_row(
+            ui,
+            "High contrast",
+            "Pure-black surfaces, brighter borders and text, thicker focus strokes.",
+            &mut prefs.high_contrast,
+        );
+        ui.add_space(4.0);
+        // Text / UI scale.
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Text size")
+                        .strong()
+                        .size(12.5)
+                        .color(theme::TEXT),
+                );
+                ui.label(
+                    egui::RichText::new("Scales the whole interface.")
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(
+                    egui::Slider::new(&mut prefs.text_scale, 0.8..=1.6)
+                        .fixed_decimals(2)
+                        .suffix("×"),
                 );
             });
         });
@@ -11734,5 +11803,56 @@ mod tests {
         assert_eq!(ctx.memory(|m| m.focused()), Some(ids[0]));
         let ids = render_icons(&ctx, &base, vec![key_event(false)]);
         assert_eq!(ctx.memory(|m| m.focused()), Some(ids[1]));
+    }
+
+    fn escape_event() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::default(),
+        }
+    }
+
+    /// A keyboard-only walkthrough must not trap focus: Escape always releases
+    /// it, and Tab reaches text inputs as well as buttons.
+    #[test]
+    fn escape_releases_focus_and_tab_reaches_inputs() {
+        let ctx = egui::Context::default();
+        let base = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut text = String::new();
+        fn render(
+            ctx: &egui::Context,
+            base: &egui::RawInput,
+            events: Vec<egui::Event>,
+            text: &mut String,
+        ) -> Vec<egui::Id> {
+            let mut raw = base.clone();
+            raw.events = events;
+            let mut ids = Vec::new();
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ids.push(ui.button("first").id);
+                    ids.push(ui.add(egui::TextEdit::singleline(text)).id);
+                });
+            });
+            ids
+        }
+        let _ = render(&ctx, &base, vec![], &mut text);
+        // Tab reaches the button, then the text input.
+        let ids = render(&ctx, &base, vec![key_event(false)], &mut text);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[0]));
+        let ids = render(&ctx, &base, vec![key_event(false)], &mut text);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(ids[1]));
+        // Escape releases focus — no trap.
+        let _ = render(&ctx, &base, vec![escape_event()], &mut text);
+        assert_eq!(ctx.memory(|m| m.focused()), None);
     }
 }

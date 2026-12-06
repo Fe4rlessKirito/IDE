@@ -219,9 +219,11 @@ milestone is done only when those are met and tests cover them.
   scaling; reduced motion (exists) audited. *Landed: icon-only controls are
   **Tab-focusable**, draw a **visible accent focus ring** when focused, and carry
   screen-reader labels (`Icon::accessible_label`); the theme's focus/selection
-  stroke is the accent colour. Headless tests drive Tab/Shift+Tab focus order and
-  assert icon buttons are keyboard-focusable. Remaining: high-contrast theme, text
-  scaling, a full keyboard-only walkthrough of every surface.*
+  stroke is the accent colour. ✅ **high-contrast** theme and **text/UI scaling**
+  (Settings → Appearance; `theme::apply_prefs` + `ctx.set_zoom_factor`). Headless
+  tests drive Tab/Shift+Tab focus order, assert icon buttons are keyboard-focusable
+  and text inputs are reachable, and that **Escape releases focus** (no trap).
+  Remaining: a full manual keyboard-only walkthrough of every surface.*
 - **Onboarding:** first-run flow to add a provider key, pick a project, and send a
   first message; keybinding cheatsheet; sample project. *Partly landed: an empty
   chat with no usable provider key shows a "Connect a model provider" CTA that

@@ -222,7 +222,7 @@ pub struct Config {
 
 /// Persisted, user-facing app preferences (the Settings → General/Appearance
 /// sections). Provider/model configuration does not live here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiPrefs {
     /// Reopen the most recently used project on launch.
     #[serde(default = "default_true")]
@@ -247,10 +247,20 @@ pub struct UiPrefs {
     /// GitHub `owner/name` to check for updates against (empty = disabled).
     #[serde(default)]
     pub update_repo: String,
+    /// High-contrast chrome (stronger borders, higher-contrast selection/text).
+    #[serde(default)]
+    pub high_contrast: bool,
+    /// UI zoom / text scale (1.0 = default).
+    #[serde(default = "default_text_scale")]
+    pub text_scale: f32,
 }
 
 fn default_input_budget() -> u32 {
     48_000
+}
+
+fn default_text_scale() -> f32 {
+    1.0
 }
 
 impl Default for UiPrefs {
@@ -263,6 +273,8 @@ impl Default for UiPrefs {
             input_budget_tokens: default_input_budget(),
             keybindings: std::collections::HashMap::new(),
             update_repo: String::new(),
+            high_contrast: false,
+            text_scale: default_text_scale(),
         }
     }
 }
@@ -467,6 +479,25 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+
+    #[test]
+    fn ui_prefs_accessibility_defaults_and_round_trip() {
+        let prefs = UiPrefs::default();
+        assert!(!prefs.high_contrast);
+        assert_eq!(prefs.text_scale, 1.0);
+        // Old configs without the fields still deserialize (serde defaults).
+        let parsed: UiPrefs = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.high_contrast);
+        assert_eq!(parsed.text_scale, 1.0);
+        // New fields round-trip.
+        let mut edited = UiPrefs::default();
+        edited.high_contrast = true;
+        edited.text_scale = 1.25;
+        let json = serde_json::to_string(&edited).unwrap();
+        let back: UiPrefs = serde_json::from_str(&json).unwrap();
+        assert!(back.high_contrast);
+        assert_eq!(back.text_scale, 1.25);
     }
 
     #[test]

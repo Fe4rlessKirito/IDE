@@ -84,7 +84,8 @@ with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
 in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
-`RUSH_DEMO_LOGS` (the logs modal). The custom multi-cursor editor is the
+`RUSH_DEMO_LOGS` (the logs modal), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
+`RUSH_TEXT_SCALE=<n>` (UI zoom). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
@@ -412,9 +413,14 @@ redirects the config dir (the harness uses a temp one).
   `Icon::name`) and draws a **visible accent focus ring** with
   `response.has_focus()`. Because `Sense::click()` includes `FOCUSABLE`, these
   controls are reachable by **Tab**; the theme's selection/hover strokes are the
-  accent colour. Headless tests (in `app.rs`) drive Tab/Shift+Tab focus order and
-  assert icon buttons are keyboard-focusable. Still open: high-contrast theme,
-  text scaling, a full keyboard-only walkthrough.
+  accent colour. **High contrast** and **text scaling** live in Settings →
+  Appearance (`UiPrefs::high_contrast` / `text_scale`): `theme::apply` installs
+  fonts once, `theme::apply_prefs(ctx, high_contrast, text_scale)` rebuilds the
+  visuals (pure-black surfaces + thicker strokes when high contrast) and calls
+  `ctx.set_zoom_factor(text_scale)`. Headless tests (in `app.rs`) drive Tab/Shift+Tab
+  focus order, assert icon buttons and text inputs are reachable, and that
+  **Escape releases focus** (no trap). Still open: a manual keyboard-only
+  walkthrough of every surface.
 - **Home dashboard** (`home_dashboard`): the search bar sits **above** the
   columns, aligned with the sessions list (placeholder `Search sessions in
   <folder>`). Left rail = **Projects** (header label + `FolderPlus` button, then

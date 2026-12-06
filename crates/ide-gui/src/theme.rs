@@ -136,23 +136,50 @@ pub fn section_label(ui: &mut egui::Ui, text: &str) {
 // Apply
 // ---------------------------------------------------------------------------
 
+/// Apply the base theme once at startup (fonts + default visual preferences).
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
+    apply_prefs(ctx, false, 1.0);
+}
+
+/// (Re)apply the visual style for the current accessibility preferences.
+/// Fonts are assumed already installed (see [`apply`]); safe to call whenever
+/// the user changes Appearance settings.
+///
+/// `high_contrast` switches to pure-black surfaces, near-white text, brighter
+/// borders and thicker interactive strokes. `text_scale` zooms the whole UI.
+pub fn apply_prefs(ctx: &egui::Context, high_contrast: bool, text_scale: f32) {
+    let (bg, panel, panel_alt, elevated, border, text, selection_bg, stroke_w) = if high_contrast {
+        (
+            Color32::from_rgb(0, 0, 0),
+            Color32::from_rgb(8, 8, 8),
+            Color32::from_rgb(18, 18, 18),
+            Color32::from_rgb(30, 30, 30),
+            Color32::from_rgb(158, 158, 158),
+            Color32::from_rgb(255, 255, 255),
+            Color32::from_rgb(120, 62, 40),
+            1.6,
+        )
+    } else {
+        (
+            BG, PANEL, PANEL_ALT, ELEVATED, BORDER, TEXT, ACCENT_DIM, 1.0,
+        )
+    };
 
     let mut visuals = Visuals::dark();
 
-    visuals.panel_fill = PANEL;
-    visuals.window_fill = ELEVATED;
-    visuals.extreme_bg_color = BG;
-    visuals.faint_bg_color = PANEL_ALT;
-    visuals.override_text_color = Some(TEXT);
+    visuals.panel_fill = panel;
+    visuals.window_fill = elevated;
+    visuals.extreme_bg_color = bg;
+    visuals.faint_bg_color = panel_alt;
+    visuals.override_text_color = Some(text);
     visuals.hyperlink_color = ACCENT;
-    visuals.selection.bg_fill = ACCENT_DIM;
-    visuals.selection.stroke = Stroke::new(1.0, ACCENT);
+    visuals.selection.bg_fill = selection_bg;
+    visuals.selection.stroke = Stroke::new(stroke_w, ACCENT);
 
     visuals.window_corner_radius = CornerRadius::same(12);
     visuals.menu_corner_radius = CornerRadius::same(9);
-    visuals.window_stroke = Stroke::new(1.0, BORDER);
+    visuals.window_stroke = Stroke::new(stroke_w, border);
     visuals.window_shadow = Shadow {
         offset: [0, 18],
         blur: 48,
@@ -166,28 +193,28 @@ pub fn apply(ctx: &egui::Context) {
         color: Color32::from_black_alpha(160),
     };
 
-    visuals.widgets.noninteractive.bg_fill = PANEL;
-    visuals.widgets.noninteractive.weak_bg_fill = PANEL;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.noninteractive.bg_fill = panel;
+    visuals.widgets.noninteractive.weak_bg_fill = panel;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(stroke_w, border);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(stroke_w, text);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.inactive.bg_fill = PANEL_ALT;
-    visuals.widgets.inactive.weak_bg_fill = PANEL_ALT;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.inactive.bg_fill = panel_alt;
+    visuals.widgets.inactive.weak_bg_fill = panel_alt;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(stroke_w, border);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(stroke_w, text);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.hovered.bg_fill = ELEVATED;
-    visuals.widgets.hovered.weak_bg_fill = ELEVATED;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.hovered.bg_fill = elevated;
+    visuals.widgets.hovered.weak_bg_fill = elevated;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(stroke_w, ACCENT);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(stroke_w, text);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.active.bg_fill = ACCENT_DIM;
-    visuals.widgets.active.weak_bg_fill = ACCENT_DIM;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+    visuals.widgets.active.bg_fill = selection_bg;
+    visuals.widgets.active.weak_bg_fill = selection_bg;
+    visuals.widgets.active.bg_stroke = Stroke::new(stroke_w, ACCENT);
+    visuals.widgets.active.fg_stroke = Stroke::new(stroke_w, text);
     visuals.widgets.active.corner_radius = CornerRadius::same(8);
 
     ctx.set_visuals(visuals);
@@ -228,6 +255,9 @@ pub fn apply(ctx: &egui::Context) {
         .insert(TextStyle::Monospace, FontId::monospace(13.0));
 
     ctx.set_style(style);
+
+    // Text/UI scaling: zoom the whole UI (fonts and layout together).
+    ctx.set_zoom_factor(text_scale.clamp(0.8, 2.0));
 }
 
 /// Load system UI, monospace and serif fonts, keeping egui's bundled fonts as

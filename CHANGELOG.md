@@ -4,6 +4,13 @@
 
 ### Added
 
+- **High-contrast theme + text scaling** — Settings → Appearance gains a **High
+  contrast** toggle (pure-black surfaces, brighter borders/text, thicker focus
+  strokes) and a **Text size** slider (0.8×–1.6×) that zooms the whole UI. Both
+  persist in `UiPrefs` (`high_contrast`, `text_scale`) and re-apply live via
+  `theme::apply_prefs`.
+- **Keyboard-only focus tests** — headless tests assert Tab reaches buttons and
+  text inputs and that **Escape releases focus** (no trap).
 - **Stability soak harness** — `scripts/soak.ps1` loops until a time budget
   (default 30 min) runs out, each iteration running the perf-gated editor bench
   and a headless GUI launch under a rotating `RUSH_DEMO*` flag, and fails if the
