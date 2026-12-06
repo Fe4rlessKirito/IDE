@@ -4,6 +4,12 @@
 
 ### Added
 
+- **In-file find/replace** — **Ctrl+F** opens a find bar (and **Ctrl+H** adds a
+  replace row). Case-insensitive, non-overlapping matches are highlighted in the
+  editor and counted (`3/49`); **Enter**/**F3** go to the next match,
+  **Shift+Enter**/**Shift+F3** to the previous, **Esc** closes. **Replace** /
+  **All** edit the active buffer (marking it dirty and re-syncing the language
+  server). `RUSH_DEMO_FIND` seeds it for the screenshot harness.
 - **Unsaved-changes protection** — closing a dirty file (Ctrl+W, the tab ✕) now
   asks **Save / Discard / Cancel** instead of silently dropping edits, and
   quitting with unsaved files shows a **Save all / Discard all / Cancel** prompt

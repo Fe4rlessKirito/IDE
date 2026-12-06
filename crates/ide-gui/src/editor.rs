@@ -546,6 +546,7 @@ pub fn show(
     state: &mut EditorState,
     error_lines: &HashSet<usize>,
     warn_lines: &HashSet<usize>,
+    matches: &[(usize, usize)],
 ) -> EditorOut {
     let len = text.chars().count();
     state.ensure(len);
@@ -762,55 +763,32 @@ pub fn show(
         }
     }
 
+    // Find-match highlights (under the selection, over the gutter).
+    for &(start, end) in matches {
+        draw_range(
+            &painter,
+            &galley,
+            origin,
+            start,
+            end,
+            Color32::from_rgba_unmultiplied(232, 181, 103, 58),
+        );
+    }
+
     // Selections.
     for &(anchor, head) in &state.cursors {
         let (start, end) = ordered(anchor, head);
         if start == end {
             continue;
         }
-        let start_para = galley.from_ccursor(CCursor::new(start)).pcursor;
-        let end_para = galley.from_ccursor(CCursor::new(end)).pcursor;
-        for paragraph in start_para.paragraph..=end_para.paragraph {
-            let Some(row) = galley.rows.get(paragraph) else {
-                break;
-            };
-            let row_len = row.glyphs.len();
-            let from = if paragraph == start_para.paragraph {
-                start_para.offset
-            } else {
-                0
-            };
-            let to = if paragraph == end_para.paragraph {
-                end_para.offset
-            } else {
-                row_len
-            };
-            let x0 = origin.x
-                + galley
-                    .pos_from_pcursor(PCursor {
-                        paragraph,
-                        offset: from.min(row_len),
-                        prefer_next_row: false,
-                    })
-                    .left();
-            let x1 = origin.x
-                + galley
-                    .pos_from_pcursor(PCursor {
-                        paragraph,
-                        offset: to.min(row_len),
-                        prefer_next_row: false,
-                    })
-                    .left();
-            let y = origin.y + row.rect.top();
-            painter.rect_filled(
-                Rect::from_min_max(
-                    Pos2::new(x0, y),
-                    Pos2::new(x1.max(x0 + 2.0), y + row.rect.height()),
-                ),
-                egui::CornerRadius::same(0),
-                Color32::from_rgba_unmultiplied(127, 168, 217, 60),
-            );
-        }
+        draw_range(
+            &painter,
+            &galley,
+            origin,
+            start,
+            end,
+            Color32::from_rgba_unmultiplied(127, 168, 217, 60),
+        );
     }
 
     painter.galley(origin, galley.clone(), Color32::WHITE);
@@ -845,6 +823,63 @@ pub fn show(
 
 fn caret_rect(galley: &egui::Galley, index: usize) -> Rect {
     galley.pos_from_cursor(&galley.from_ccursor(CCursor::new(index)))
+}
+
+/// Fill one char range `[start, end)` as a rectangle over the galley's rows.
+fn draw_range(
+    painter: &egui::Painter,
+    galley: &egui::Galley,
+    origin: Pos2,
+    start: usize,
+    end: usize,
+    color: Color32,
+) {
+    if start == end {
+        return;
+    }
+    let start_para = galley.from_ccursor(CCursor::new(start)).pcursor;
+    let end_para = galley.from_ccursor(CCursor::new(end)).pcursor;
+    for paragraph in start_para.paragraph..=end_para.paragraph {
+        let Some(row) = galley.rows.get(paragraph) else {
+            break;
+        };
+        let row_len = row.glyphs.len();
+        let from = if paragraph == start_para.paragraph {
+            start_para.offset
+        } else {
+            0
+        };
+        let to = if paragraph == end_para.paragraph {
+            end_para.offset
+        } else {
+            row_len
+        };
+        let x0 = origin.x
+            + galley
+                .pos_from_pcursor(PCursor {
+                    paragraph,
+                    offset: from.min(row_len),
+                    prefer_next_row: false,
+                })
+                .left();
+        let x1 = origin.x
+            + galley
+                .pos_from_pcursor(PCursor {
+                    paragraph,
+                    offset: to.min(row_len),
+                    prefer_next_row: false,
+                })
+                .left();
+        let y = origin.y + row.rect.top();
+        painter.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(x0, y),
+                Pos2::new(x1.max(x0 + 2.0), y + row.rect.height()),
+            ),
+            egui::CornerRadius::same(0),
+            color,
+        );
+    }
 }
 
 #[cfg(test)]

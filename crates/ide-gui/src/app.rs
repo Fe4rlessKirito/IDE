@@ -486,6 +486,19 @@ pub struct RushApp {
     /// Set once the user confirms discarding on quit, so the close proceeds.
     allow_quit: bool,
 
+    /// In-file find/replace state.
+    find_open: bool,
+    find_replace_open: bool,
+    find_query: String,
+    find_last_query: String,
+    find_replace: String,
+    /// Matches for the active file as char ranges (start, end).
+    find_matches: Vec<(usize, usize)>,
+    find_index: usize,
+    find_request_focus: bool,
+    /// A selection to apply to the custom editor on the next frame.
+    pending_selection: Option<(usize, usize)>,
+
     /// Last status message. Kept for future surfacing (the footer is gone).
     #[allow(dead_code)]
     status: String,
@@ -722,6 +735,15 @@ impl RushApp {
             pending_close: None,
             pending_quit: false,
             allow_quit: false,
+            find_open: false,
+            find_replace_open: false,
+            find_query: String::new(),
+            find_last_query: String::new(),
+            find_replace: String::new(),
+            find_matches: Vec::new(),
+            find_index: 0,
+            find_request_focus: false,
+            pending_selection: None,
             status: "ready".into(),
             toast: None,
             show_settings: false,
@@ -1121,6 +1143,18 @@ impl RushApp {
                 app.files[active].dirty = true;
                 app.pending_close = Some(active);
             }
+        }
+        // Open the find bar with a query and highlighted matches.
+        if std::env::var_os("RUSH_DEMO_FIND").is_some() {
+            let root = std::env::current_dir().unwrap_or_default();
+            let file = root.join("crates/ide-gui/src/theme.rs");
+            if file.is_file() {
+                app.open_file(file);
+            }
+            app.find_open = true;
+            app.find_replace_open = true;
+            app.find_query = "Color32".into();
+            app.recompute_find();
         }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
@@ -1943,6 +1977,192 @@ impl RushApp {
         if dismiss {
             self.completion_items.clear();
             self.completion_request = None;
+        }
+    }
+
+    /// Recompute in-file matches for the active file from the current query,
+    /// preserving or resetting the current match.
+    fn recompute_find(&mut self) {
+        let Some(index) = self.active_file else {
+            self.find_matches.clear();
+            self.find_index = 0;
+            return;
+        };
+        let query = self.find_query.clone();
+        let matches = find_matches(&self.files[index].text, &query, false);
+        let query_changed = query != self.find_last_query;
+        self.find_matches = matches;
+        if query_changed {
+            self.find_last_query = query;
+            let caret = char_index(&self.files[index].text, self.cursor);
+            self.find_index = self
+                .find_matches
+                .iter()
+                .position(|&(start, _)| start >= caret)
+                .unwrap_or(0);
+            self.select_current_match();
+        } else if self.find_index >= self.find_matches.len() {
+            self.find_index = self.find_matches.len().saturating_sub(1);
+        }
+    }
+
+    fn select_current_match(&mut self) {
+        if let Some(&(start, end)) = self.find_matches.get(self.find_index) {
+            self.pending_selection = Some((start, end));
+        }
+    }
+
+    fn find_next(&mut self) {
+        if self.find_matches.is_empty() {
+            return;
+        }
+        self.find_index = (self.find_index + 1) % self.find_matches.len();
+        self.select_current_match();
+    }
+
+    fn find_prev(&mut self) {
+        if self.find_matches.is_empty() {
+            return;
+        }
+        let len = self.find_matches.len();
+        self.find_index = (self.find_index + len - 1) % len;
+        self.select_current_match();
+    }
+
+    /// Replace the current match with the replace text and advance.
+    fn replace_current(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(&(start, end)) = self.find_matches.get(self.find_index) else {
+            return;
+        };
+        let with = self.find_replace.clone();
+        replace_char_range(&mut self.files[index].text, start, end, &with);
+        self.files[index].dirty = true;
+        self.lsp_dirty_at = Some(Instant::now());
+        // The text changed under the matches; recompute and advance.
+        self.find_last_query.clear();
+        let total = self.find_matches.len();
+        self.recompute_find();
+        if !self.find_matches.is_empty() && total > 1 {
+            self.find_next();
+        }
+    }
+
+    /// Replace every match in the active file.
+    fn replace_all(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        if self.find_matches.is_empty() || self.find_query.is_empty() {
+            return;
+        }
+        let with = self.find_replace.clone();
+        let matches = self.find_matches.clone();
+        {
+            let text = &mut self.files[index].text;
+            for &(start, end) in matches.iter().rev() {
+                replace_char_range(text, start, end, &with);
+            }
+        }
+        self.files[index].dirty = true;
+        self.lsp_dirty_at = Some(Instant::now());
+        self.find_last_query.clear();
+        self.recompute_find();
+    }
+
+    /// The floating find/replace bar, anchored to the editor's top-right.
+    fn find_bar(&mut self, ctx: &egui::Context) {
+        if !self.find_open {
+            return;
+        }
+        let anchor = self
+            .editor_rect
+            .map(|rect| rect.right_top())
+            .unwrap_or_else(|| egui::pos2(900.0, 60.0));
+        let pos = egui::pos2(anchor.x - 372.0, anchor.y + 8.0);
+        let mut close = false;
+        let mut next = false;
+        let mut prev = false;
+        let mut replace_one = false;
+        let mut replace_every = false;
+        let total = self.find_matches.len();
+        let current = self.find_index;
+        egui::Area::new(egui::Id::new("find-bar"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(340.0);
+                        ui.horizontal(|ui| {
+                            let field = ui.add(
+                                egui::TextEdit::singleline(&mut self.find_query)
+                                    .desired_width(150.0)
+                                    .hint_text("Find"),
+                            );
+                            if self.find_request_focus {
+                                field.request_focus();
+                                self.find_request_focus = false;
+                            }
+                            let label = if total == 0 {
+                                "0/0".to_string()
+                            } else {
+                                format!("{}/{}", current + 1, total)
+                            };
+                            ui.label(egui::RichText::new(label).color(theme::MUTED).size(11.5));
+                            if ui
+                                .small_button("◀")
+                                .on_hover_text("Previous (Shift+Enter)")
+                                .clicked()
+                            {
+                                prev = true;
+                            }
+                            if ui.small_button("▶").on_hover_text("Next (Enter)").clicked() {
+                                next = true;
+                            }
+                            if ui.small_button("✕").clicked() {
+                                close = true;
+                            }
+                        });
+                        if self.find_replace_open {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.find_replace)
+                                        .desired_width(150.0)
+                                        .hint_text("Replace"),
+                                );
+                                if theme::ghost_button(ui, "Replace").clicked() {
+                                    replace_one = true;
+                                }
+                                if theme::ghost_button(ui, "All").clicked() {
+                                    replace_every = true;
+                                }
+                            });
+                        }
+                    });
+            });
+        if next {
+            self.find_next();
+        }
+        if prev {
+            self.find_prev();
+        }
+        if replace_one {
+            self.replace_current();
+        }
+        if replace_every {
+            self.replace_all();
+        }
+        if close {
+            self.find_open = false;
         }
     }
 
@@ -4230,13 +4450,22 @@ impl RushApp {
 
         if self.custom_editor {
             let mut state = self.editor_states.remove(&active_key).unwrap_or_default();
+            let len = self.files[index].text.chars().count();
             if let Some(caret) = goto_caret {
-                let len = self.files[index].text.chars().count();
                 state.reset(caret.min(len));
             } else if let Some(line) = goto_line {
                 let caret = char_index(&self.files[index].text, (line, 1));
                 state.reset(caret);
             }
+            // A find selection overrides the plain caret.
+            if let Some((start, end)) = self.pending_selection.take() {
+                state.set(start.min(len), end.min(len));
+            }
+            let find_matches = if self.find_open {
+                self.find_matches.clone()
+            } else {
+                Vec::new()
+            };
 
             let available = ui.available_size();
             let minimap_width = 70.0;
@@ -4258,6 +4487,7 @@ impl RushApp {
                             &mut state,
                             &error_lines,
                             &warn_lines,
+                            &find_matches,
                         );
                         changed = out.changed;
                         cursor = out.cursor;
@@ -7210,6 +7440,36 @@ impl eframe::App for RushApp {
                 self.close_file(index);
             }
         }
+        // In-file find/replace.
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::F)) {
+            self.find_open = true;
+            self.find_request_focus = true;
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::H)) {
+            self.find_open = true;
+            self.find_replace_open = true;
+            self.find_request_focus = true;
+        }
+        if self.find_open {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.find_open = false;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::F3)) {
+                if ctx.input(|i| i.modifiers.shift) {
+                    self.find_prev();
+                } else {
+                    self.find_next();
+                }
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if ctx.input(|i| i.modifiers.shift) {
+                    self.find_prev();
+                } else {
+                    self.find_next();
+                }
+            }
+            self.recompute_find();
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.ctrl) {
             self.send();
         }
@@ -7301,6 +7561,7 @@ impl eframe::App for RushApp {
         self.model_menu(ctx);
         self.effort_menu(ctx);
         self.completion_popup(ctx);
+        self.find_bar(ctx);
         self.error_pill(ctx);
 
         // Poll the shell while the terminal tab is visible; egui otherwise
@@ -8219,6 +8480,48 @@ fn line_col_from_index(text: &str, char_index: usize) -> (usize, usize) {
         .map(|part| part.chars().count())
         .unwrap_or(0);
     (line, column + 1)
+}
+
+/// Case-insensitive (ASCII/simple-fold) char equality.
+fn chars_eq(a: char, b: char, case_sensitive: bool) -> bool {
+    a == b || (!case_sensitive && a.to_lowercase().eq(b.to_lowercase()))
+}
+
+/// All non-overlapping matches of `query` in `text`, as char ranges.
+fn find_matches(text: &str, query: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
+    let hay: Vec<char> = text.chars().collect();
+    let needle: Vec<char> = query.chars().collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + needle.len() <= hay.len() {
+        if (0..needle.len()).all(|k| chars_eq(hay[i + k], needle[k], case_sensitive)) {
+            out.push((i, i + needle.len()));
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Byte offset of a char index (or the string's end).
+fn char_to_byte(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+/// Replace the char range `[start, end)` of `text` with `with`.
+fn replace_char_range(text: &mut String, start: usize, end: usize, with: &str) {
+    let start_byte = char_to_byte(text, start);
+    let end_byte = char_to_byte(text, end).max(start_byte);
+    if start_byte <= end_byte {
+        text.replace_range(start_byte..end_byte, with);
+    }
 }
 
 /// One row in the completion popup.
@@ -9291,6 +9594,35 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn find_matches_is_case_insensitive_and_non_overlapping() {
+        let text = "let Foo = foo(); // FOO";
+        let matches = find_matches(text, "foo", false);
+        assert_eq!(matches.len(), 3);
+        assert_eq!(matches[0], (4, 7)); // Foo
+        assert_eq!(matches[1], (10, 13)); // foo
+        assert_eq!(matches[2], (20, 23)); // FOO
+        assert!(find_matches(text, "foo", true).len() == 1);
+        assert!(find_matches(text, "", false).is_empty());
+    }
+
+    #[test]
+    fn find_matches_uses_char_indices_for_unicode() {
+        // `é` is one char but two bytes; ranges must stay in char space.
+        let text = "é é";
+        let matches = find_matches(text, "é", false);
+        assert_eq!(matches, vec![(0, 1), (2, 3)]);
+    }
+
+    #[test]
+    fn replace_char_range_handles_unicode() {
+        let mut text = "aébc".to_string();
+        replace_char_range(&mut text, 1, 2, "X"); // replace the é
+        assert_eq!(text, "aXbc");
+        replace_char_range(&mut text, 0, 3, "hi");
+        assert_eq!(text, "hic");
     }
 
     #[test]
