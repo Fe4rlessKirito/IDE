@@ -86,13 +86,22 @@ pub struct FileEdits {
     pub edits: Vec<TextEdit>,
 }
 
-/// One entry in a document outline.
+/// One entry in a document outline (or a workspace symbol search).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Symbol {
     pub name: String,
     /// LSP `SymbolKind` (1 = file … 26 = type parameter).
     pub kind: u32,
     pub line: u32,
+    /// Source file URI, set for workspace symbols; `None` for document symbols.
+    pub uri: Option<String>,
+}
+
+/// A code action (quick fix / refactor): a title and the edits it applies.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeAction {
+    pub title: String,
+    pub files: Vec<FileEdits>,
 }
 
 #[cfg(test)]

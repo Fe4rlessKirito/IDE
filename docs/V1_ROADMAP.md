@@ -127,8 +127,9 @@ milestone is done only when those are met and tests cover them.
 ### v0.3 — LSP maturity  **(L)**
 *Refactor-grade navigation, not just diagnostics.*
 
-- **Requests:** references (find usages), workspace symbols, type
-  definition/implementation, code actions (quick fix / refactor) with a chooser,
+- **Requests:** ✅ references (Shift+F12, floating list), ✅ workspace symbols
+  (Ctrl+T), ✅ type definition (Ctrl+F12) / implementation (Ctrl+Shift+F12),
+  ✅ code actions (Ctrl+.) with a chooser. Remaining:
   completion `resolve` for docs/signatures, request cancellation.
 - **Lifecycle:** per-root servers (multi-root), explicit restart/stop, progress
   notifications, surface server stderr, crash auto-restart with backoff.

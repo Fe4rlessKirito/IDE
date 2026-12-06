@@ -69,6 +69,63 @@ fn main() {
                         }]
                     }
                 }),
+                "textDocument/references" => json!([
+                    {
+                        "uri": "file:///fake/a.rs",
+                        "range": {
+                            "start": { "line": 0, "character": 3 },
+                            "end": { "line": 0, "character": 7 }
+                        }
+                    },
+                    {
+                        "uri": "file:///fake/b.rs",
+                        "range": {
+                            "start": { "line": 5, "character": 1 },
+                            "end": { "line": 5, "character": 5 }
+                        }
+                    }
+                ]),
+                "textDocument/typeDefinition" => json!([{
+                    "uri": "file:///fake/types.rs",
+                    "range": {
+                        "start": { "line": 2, "character": 0 },
+                        "end": { "line": 2, "character": 3 }
+                    }
+                }]),
+                "textDocument/implementation" => json!([{
+                    "uri": "file:///fake/impl.rs",
+                    "range": {
+                        "start": { "line": 7, "character": 0 },
+                        "end": { "line": 7, "character": 3 }
+                    }
+                }]),
+                "workspace/symbol" => json!([
+                    {
+                        "name": "FakeSymbol",
+                        "kind": 12,
+                        "location": {
+                            "uri": "file:///fake/lib.rs",
+                            "range": {
+                                "start": { "line": 9, "character": 0 },
+                                "end": { "line": 9, "character": 10 }
+                            }
+                        }
+                    }
+                ]),
+                "textDocument/codeAction" => json!([{
+                    "title": "Fix it",
+                    "edit": {
+                        "changes": {
+                            "file:///fake/a.rs": [{
+                                "range": {
+                                    "start": { "line": 0, "character": 0 },
+                                    "end": { "line": 0, "character": 2 }
+                                },
+                                "newText": "fixed"
+                            }]
+                        }
+                    }
+                }]),
                 "shutdown" => Value::Null,
                 _ => Value::Null,
             };

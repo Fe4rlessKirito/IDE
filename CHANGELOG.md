@@ -4,6 +4,12 @@
 
 ### Added
 
+- **LSP navigation pack** — go to **type definition** (Ctrl+F12) and
+  **implementation** (Ctrl+Shift+F12); **find references** (Shift+F12) in a
+  floating list; **workspace symbols** (Ctrl+T, a searchable list whose results
+  open the right file); and **code actions / quick fix** (Ctrl+.) that applies the
+  server's workspace edits. All are in the command palette too. The `fake-lsp`
+  e2e test now covers every one of these.
 - **Editing polish** — Enter **auto-indents** (the line's indent, plus one level
   after `{`/`(`/`[`/`:`); typing `(`/`[`/`{`/`"` with no selection **auto-closes**
   the pair with the caret between; and files/folders **dropped on the window**

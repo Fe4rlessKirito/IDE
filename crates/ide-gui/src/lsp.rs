@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use ide_core::config::LspServerConfig;
 use ide_lsp::{
-    CompletionItem, Diagnostic, FileEdits, Location, LspClient, LspEvent, Position, Range, Symbol,
-    SyncKind, TextEdit,
+    CodeAction, CompletionItem, Diagnostic, FileEdits, Location, LspClient, LspEvent, Position,
+    Range, Symbol, SyncKind, TextEdit,
 };
 
 /// One range replacement, computed by the UI from the last synced text.
@@ -58,6 +58,26 @@ pub enum LspUpdate {
     Rename {
         id: u64,
         files: Vec<FileEdits>,
+    },
+    References {
+        id: u64,
+        locations: Vec<Location>,
+    },
+    TypeDefinition {
+        id: u64,
+        locations: Vec<Location>,
+    },
+    Implementation {
+        id: u64,
+        locations: Vec<Location>,
+    },
+    WorkspaceSymbols {
+        id: u64,
+        symbols: Vec<Symbol>,
+    },
+    CodeActions {
+        id: u64,
+        actions: Vec<CodeAction>,
     },
 }
 
@@ -109,6 +129,31 @@ enum LspCommand {
         path: PathBuf,
         position: Position,
         new_name: String,
+    },
+    References {
+        id: u64,
+        path: PathBuf,
+        position: Position,
+    },
+    TypeDefinition {
+        id: u64,
+        path: PathBuf,
+        position: Position,
+    },
+    Implementation {
+        id: u64,
+        path: PathBuf,
+        position: Position,
+    },
+    WorkspaceSymbols {
+        id: u64,
+        query: String,
+    },
+    CodeActions {
+        id: u64,
+        path: PathBuf,
+        range: Range,
+        diagnostics: Vec<Diagnostic>,
     },
     Shutdown,
 }
@@ -206,6 +251,46 @@ impl LspManager {
             path: path.to_path_buf(),
             position,
             new_name: new_name.to_string(),
+        });
+    }
+
+    pub fn references(&self, id: u64, path: &Path, position: Position) {
+        let _ = self.commands.send(LspCommand::References {
+            id,
+            path: path.to_path_buf(),
+            position,
+        });
+    }
+
+    pub fn type_definition(&self, id: u64, path: &Path, position: Position) {
+        let _ = self.commands.send(LspCommand::TypeDefinition {
+            id,
+            path: path.to_path_buf(),
+            position,
+        });
+    }
+
+    pub fn implementation(&self, id: u64, path: &Path, position: Position) {
+        let _ = self.commands.send(LspCommand::Implementation {
+            id,
+            path: path.to_path_buf(),
+            position,
+        });
+    }
+
+    pub fn workspace_symbols(&self, id: u64, query: &str) {
+        let _ = self.commands.send(LspCommand::WorkspaceSymbols {
+            id,
+            query: query.to_string(),
+        });
+    }
+
+    pub fn code_actions(&self, id: u64, path: &Path, range: Range, diagnostics: &[Diagnostic]) {
+        let _ = self.commands.send(LspCommand::CodeActions {
+            id,
+            path: path.to_path_buf(),
+            range,
+            diagnostics: diagnostics.to_vec(),
         });
     }
 
@@ -429,6 +514,66 @@ fn run(
                             None => Vec::new(),
                         };
                         let _ = updates.send(LspUpdate::Rename { id, files });
+                    }
+                    Ok(LspCommand::References { id, path, position }) => {
+                        let locations = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .references(&path_to_uri(&path), position, true)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::References { id, locations });
+                    }
+                    Ok(LspCommand::TypeDefinition { id, path, position }) => {
+                        let locations = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .type_definition(&path_to_uri(&path), position)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::TypeDefinition { id, locations });
+                    }
+                    Ok(LspCommand::Implementation { id, path, position }) => {
+                        let locations = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .implementation(&path_to_uri(&path), position)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::Implementation { id, locations });
+                    }
+                    Ok(LspCommand::WorkspaceSymbols { id, query }) => {
+                        let symbols = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .workspace_symbols(&query)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::WorkspaceSymbols { id, symbols });
+                    }
+                    Ok(LspCommand::CodeActions {
+                        id,
+                        path,
+                        range,
+                        diagnostics,
+                    }) => {
+                        let actions = match active.as_mut() {
+                            Some(active) => active
+                                .client
+                                .code_actions(&path_to_uri(&path), range, &diagnostics)
+                                .await
+                                .unwrap_or_default(),
+                            None => Vec::new(),
+                        };
+                        let _ = updates.send(LspUpdate::CodeActions { id, actions });
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {

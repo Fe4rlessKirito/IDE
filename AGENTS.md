@@ -319,7 +319,10 @@ redirects the config dir (the harness uses a temp one).
   / add / remove + reload). Diagnostics land in `diagnostics` (keyed by
   `path_key`) and show as the **Problems** tools tab plus per-file counts in the
   editor toolbar. `RUSH_DEMO_PROBLEMS` seeds the pane. Navigation keys: **F12**
-  go-to-definition (opens the target file + line), **Ctrl+Space** completion
+  go-to-definition, **Ctrl+F12** type definition, **Ctrl+Shift+F12** implementation,
+  **Shift+F12** find references (a floating list), **Ctrl+T** workspace symbols
+  (a search list; results carry their file), **Ctrl+.** code actions (quick fix;
+  applies the workspace edits), **Ctrl+Space** completion
   (floating list anchored to `editor_rect`, inserts at the cursor, restores the
   caret via `pending_caret`), **Ctrl+Alt+H** hover (inline card, Esc dismisses),
   **Ctrl+Shift+Space** signature help (inline card), **F2** rename (dialog →
@@ -328,8 +331,9 @@ redirects the config dir (the harness uses a temp one).
   (`textDocument/formatting` → `TextEdit[]`). A document-symbol **Outline** tab
   lists symbols with click-to-jump. `ide-lsp` ships a `fake-lsp` bin and an
   end-to-end integration test that exercises initialize, diagnostics, hover,
-  definition, completion, signature help, symbols, formatting and rename through
-  a real child process.
+  definition, type/implementation definition, references, workspace symbols,
+  code actions, completion, signature help, symbols, formatting and rename
+  through a real child process.
 - **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
   at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
   server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`

@@ -11,6 +11,6 @@ pub mod types;
 
 pub use client::{apply_text_edits, LspClient, LspError, LspEvent, SyncKind};
 pub use types::{
-    CompletionItem, Diagnostic, FileEdits, Location, Position, PublishDiagnosticsParams, Range,
-    Severity, Symbol, TextEdit,
+    CodeAction, CompletionItem, Diagnostic, FileEdits, Location, Position,
+    PublishDiagnosticsParams, Range, Severity, Symbol, TextEdit,
 };

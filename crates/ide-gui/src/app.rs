@@ -438,6 +438,19 @@ pub struct RushApp {
     lsp_request_id: u64,
     hover_request: Option<u64>,
     definition_request: Option<u64>,
+    type_definition_request: Option<u64>,
+    implementation_request: Option<u64>,
+    references_request: Option<u64>,
+    /// Reference locations shown in the floating list.
+    references: Vec<ide_lsp::Location>,
+    references_open: bool,
+    workspace_symbols_request: Option<u64>,
+    workspace_symbols: Vec<ide_lsp::Symbol>,
+    workspace_symbols_open: bool,
+    workspace_query: String,
+    code_actions_request: Option<u64>,
+    code_actions: Vec<ide_lsp::CodeAction>,
+    code_actions_open: bool,
     completion_request: Option<u64>,
     hover_text: Option<String>,
     completion_items: Vec<ide_lsp::CompletionItem>,
@@ -722,6 +735,18 @@ impl RushApp {
             lsp_request_id: 0,
             hover_request: None,
             definition_request: None,
+            type_definition_request: None,
+            implementation_request: None,
+            references_request: None,
+            references: Vec::new(),
+            references_open: false,
+            workspace_symbols_request: None,
+            workspace_symbols: Vec::new(),
+            workspace_symbols_open: false,
+            workspace_query: String::new(),
+            code_actions_request: None,
+            code_actions: Vec::new(),
+            code_actions_open: false,
             completion_request: None,
             hover_text: None,
             completion_items: Vec::new(),
@@ -1077,6 +1102,7 @@ impl RushApp {
                 name: name.into(),
                 kind,
                 line,
+                uri: None,
             };
             app.symbols = vec![
                 symbol("struct RushApp", 23, 318),
@@ -1878,16 +1904,52 @@ impl RushApp {
                 LspUpdate::Definition { id, locations } => {
                     if self.definition_request == Some(id) {
                         self.definition_request = None;
-                        match locations.first().and_then(|location| {
-                            crate::lsp::uri_to_path(&location.uri)
-                                .map(|path| (path, location.range.start.line + 1))
-                        }) {
-                            Some((path, line)) => {
-                                self.open_file(path);
-                                self.pending_goto_line = Some(line as usize);
-                            }
+                        match locations.first() {
+                            Some(location) => self.goto_location(location),
                             None => self.status = "no definition found".into(),
                         }
+                    }
+                }
+                LspUpdate::TypeDefinition { id, locations } => {
+                    if self.type_definition_request == Some(id) {
+                        self.type_definition_request = None;
+                        match locations.first() {
+                            Some(location) => self.goto_location(location),
+                            None => self.status = "no type definition found".into(),
+                        }
+                    }
+                }
+                LspUpdate::Implementation { id, locations } => {
+                    if self.implementation_request == Some(id) {
+                        self.implementation_request = None;
+                        match locations.first() {
+                            Some(location) => self.goto_location(location),
+                            None => self.status = "no implementation found".into(),
+                        }
+                    }
+                }
+                LspUpdate::References { id, locations } => {
+                    if self.references_request == Some(id) {
+                        self.references_request = None;
+                        self.status = format!("{} reference(s)", locations.len());
+                        self.references = locations;
+                        self.references_open = true;
+                    }
+                }
+                LspUpdate::WorkspaceSymbols { id, symbols } => {
+                    if self.workspace_symbols_request == Some(id) {
+                        self.workspace_symbols_request = None;
+                        self.workspace_symbols = symbols;
+                    }
+                }
+                LspUpdate::CodeActions { id, actions } => {
+                    if self.code_actions_request == Some(id) {
+                        self.code_actions_request = None;
+                        if actions.is_empty() {
+                            self.status = "no code actions".into();
+                        }
+                        self.code_actions = actions;
+                        self.code_actions_open = !self.code_actions.is_empty();
                     }
                 }
                 LspUpdate::Completion { id, items } => {
@@ -1954,6 +2016,14 @@ impl RushApp {
             self.status = "nothing to rename".into();
             return;
         }
+        let changed = self.apply_file_edits(files);
+        self.status = format!("renamed {changed} file(s)");
+    }
+
+    /// Apply a set of workspace edits across open buffers and files on disk.
+    /// Returns how many files were changed on disk (open buffers are counted
+    /// separately by the caller's message).
+    fn apply_file_edits(&mut self, files: Vec<ide_lsp::FileEdits>) -> usize {
         let mut changed = 0;
         for file in files {
             let Some(path) = crate::lsp::uri_to_path(&file.uri) else {
@@ -1976,9 +2046,10 @@ impl RushApp {
                 }
             }
             self.lsp_opened.remove(&key);
+            self.lsp_synced.remove(&key);
         }
         self.lsp_dirty_at = Some(Instant::now());
-        self.status = format!("renamed {changed} file(s)");
+        changed
     }
 
     /// The LSP position for the editor cursor (0-based line/character).
@@ -1986,6 +2057,14 @@ impl RushApp {
         ide_lsp::Position {
             line: self.cursor.0.saturating_sub(1) as u32,
             character: self.cursor.1.saturating_sub(1) as u32,
+        }
+    }
+
+    /// Open a location's file and remember the line to jump to.
+    fn goto_location(&mut self, location: &ide_lsp::Location) {
+        if let Some(path) = crate::lsp::uri_to_path(&location.uri) {
+            self.open_file(path);
+            self.pending_goto_line = Some(location.range.start.line as usize + 1);
         }
     }
 
@@ -2016,6 +2095,86 @@ impl RushApp {
         self.definition_request = Some(id);
         if let Some(lsp) = self.lsp.as_ref() {
             lsp.definition(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_type_definition(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.type_definition_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.type_definition(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_implementation(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.implementation_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.implementation(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_references(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.references_request = Some(id);
+        self.status = "finding references…".into();
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.references(id, &path, self.lsp_position());
+        }
+    }
+
+    fn request_workspace_symbols(&mut self) {
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.workspace_symbols_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.workspace_symbols(id, &self.workspace_query);
+        }
+    }
+
+    fn request_code_actions(&mut self) {
+        let Some(index) = self.active_file else {
+            return;
+        };
+        let Some(path) = self.files.get(index).map(|file| file.path.clone()) else {
+            return;
+        };
+        let position = self.lsp_position();
+        let range = ide_lsp::Range {
+            start: position,
+            end: position,
+        };
+        let diagnostics: Vec<ide_lsp::Diagnostic> = self
+            .diagnostics
+            .get(&path_key(&path))
+            .map(|entry| entry.items.clone())
+            .unwrap_or_default();
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.code_actions_request = Some(id);
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.code_actions(id, &path, range, &diagnostics);
         }
     }
 
@@ -2160,6 +2319,203 @@ impl RushApp {
         if dismiss {
             self.completion_items.clear();
             self.completion_request = None;
+        }
+    }
+
+    /// Floating list of reference locations (Shift+F12).
+    fn references_window(&mut self, ctx: &egui::Context) {
+        if !self.references_open {
+            return;
+        }
+        let pos = self
+            .editor_rect
+            .map(|rect| rect.left_top() + egui::vec2(28.0, 24.0))
+            .unwrap_or_else(|| egui::pos2(320.0, 160.0));
+        let mut chosen: Option<usize> = None;
+        let mut close = false;
+        egui::Area::new(egui::Id::new("references"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(380.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} references",
+                                    self.references.len()
+                                ))
+                                .strong()
+                                .size(12.0),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if icons::icon_button(
+                                        ui,
+                                        icons::Icon::Close,
+                                        16.0,
+                                        theme::MUTED,
+                                    )
+                                    .clicked()
+                                    {
+                                        close = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for (index, location) in self.references.iter().enumerate() {
+                                    if completion_row(ui, &reference_label(location)) {
+                                        chosen = Some(index);
+                                    }
+                                }
+                            });
+                    });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        if let Some(index) = chosen {
+            if let Some(location) = self.references.get(index).cloned() {
+                self.goto_location(&location);
+            }
+            self.references_open = false;
+        }
+        if close {
+            self.references_open = false;
+        }
+    }
+
+    /// Workspace symbol search (Ctrl+T).
+    fn workspace_symbols_window(&mut self, ctx: &egui::Context) {
+        if !self.workspace_symbols_open {
+            return;
+        }
+        let mut chosen: Option<usize> = None;
+        let mut close = false;
+        let mut requery = false;
+        let width = 460.0_f32;
+        let x = (ctx.screen_rect().width() - width) * 0.5;
+        egui::Area::new(egui::Id::new("workspace-symbols"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x.max(20.0), 120.0))
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut self.workspace_query)
+                                .hint_text("Search symbols across the workspace")
+                                .desired_width(f32::INFINITY),
+                        );
+                        if field.changed() {
+                            requery = true;
+                        }
+                        field.request_focus();
+                        ui.add_space(4.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(360.0)
+                            .show(ui, |ui| {
+                                for (index, symbol) in self.workspace_symbols.iter().enumerate() {
+                                    let label =
+                                        format!("{}   ·   line {}", symbol.name, symbol.line + 1);
+                                    if completion_row(ui, &label) {
+                                        chosen = Some(index);
+                                    }
+                                }
+                            });
+                    });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        if requery {
+            self.request_workspace_symbols();
+        }
+        if let Some(index) = chosen {
+            if let Some(symbol) = self.workspace_symbols.get(index).cloned() {
+                if let Some(uri) = symbol.uri.as_deref() {
+                    if let Some(path) = crate::lsp::uri_to_path(uri) {
+                        self.open_file(path);
+                        self.pending_goto_line = Some(symbol.line as usize + 1);
+                    }
+                }
+            }
+            self.workspace_symbols_open = false;
+        }
+        if close {
+            self.workspace_symbols_open = false;
+        }
+    }
+
+    /// Code-action list at the cursor (Ctrl+.).
+    fn code_actions_window(&mut self, ctx: &egui::Context) {
+        if !self.code_actions_open {
+            return;
+        }
+        let pos = self
+            .editor_rect
+            .map(|rect| rect.left_top() + egui::vec2(28.0, 24.0))
+            .unwrap_or_else(|| egui::pos2(320.0, 160.0));
+        let mut chosen: Option<usize> = None;
+        let mut close = false;
+        egui::Area::new(egui::Id::new("code-actions"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos)
+            .movable(false)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(320.0);
+                        ui.label(
+                            egui::RichText::new("Code actions")
+                                .color(theme::MUTED)
+                                .size(11.0),
+                        );
+                        ui.add_space(2.0);
+                        for (index, action) in self.code_actions.iter().enumerate() {
+                            if completion_row(ui, &action.title) {
+                                chosen = Some(index);
+                            }
+                        }
+                    });
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+            });
+        if let Some(index) = chosen {
+            let files = self
+                .code_actions
+                .get(index)
+                .map(|action| (action.title.clone(), action.files.clone()))
+                .unwrap_or_default();
+            let changed = self.apply_file_edits(files.1);
+            self.status = format!("applied “{}” ({changed} file(s))", files.0);
+            self.code_actions_open = false;
+            self.code_actions.clear();
+            self.collect_changes();
+        }
+        if close {
+            self.code_actions_open = false;
         }
     }
 
@@ -3922,6 +4278,11 @@ impl RushApp {
             "Problems",
             "Outline",
             "Go to definition",
+            "Find references",
+            "Go to type definition",
+            "Go to implementation",
+            "Code actions",
+            "Workspace symbols",
             "Completion",
             "Format document",
             "Rename symbol",
@@ -3969,6 +4330,15 @@ impl RushApp {
             "Problems" => self.open_tool_tab(SidebarTab::Diagnostics),
             "Outline" => self.open_tool_tab(SidebarTab::Outline),
             "Go to definition" => self.request_definition(),
+            "Find references" => self.request_references(),
+            "Go to type definition" => self.request_type_definition(),
+            "Go to implementation" => self.request_implementation(),
+            "Code actions" => self.request_code_actions(),
+            "Workspace symbols" => {
+                self.workspace_symbols_open = true;
+                self.workspace_query.clear();
+                self.request_workspace_symbols();
+            }
             "Completion" => self.request_completion(),
             "Format document" => self.request_format(),
             "Rename symbol" => {
@@ -7359,6 +7729,11 @@ impl RushApp {
             ("Ctrl+Alt+T", "Toggle the terminal tab"),
             ("Ctrl+Alt+H", "Hover at the cursor"),
             ("F12", "Go to definition"),
+            ("Ctrl+F12", "Go to type definition"),
+            ("Ctrl+Shift+F12", "Go to implementation"),
+            ("Shift+F12", "Find references"),
+            ("Ctrl+T", "Workspace symbols"),
+            ("Ctrl+.", "Code actions / quick fix"),
             ("Ctrl+Space", "Completion"),
             ("Ctrl+Shift+Space", "Signature help"),
             ("F2", "Rename symbol"),
@@ -7778,7 +8153,25 @@ impl eframe::App for RushApp {
         }
         // Language-server actions.
         if ctx.input(|i| i.key_pressed(egui::Key::F12)) {
-            self.request_definition();
+            if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift) {
+                self.request_implementation();
+            } else if ctx.input(|i| i.modifiers.ctrl) {
+                self.request_type_definition();
+            } else if ctx.input(|i| i.modifiers.shift) {
+                self.request_references();
+            } else {
+                self.request_definition();
+            }
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::T)) {
+            self.workspace_symbols_open = !self.workspace_symbols_open;
+            if self.workspace_symbols_open {
+                self.workspace_query.clear();
+                self.request_workspace_symbols();
+            }
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Period)) {
+            self.request_code_actions();
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::Space)) {
             self.request_signature();
@@ -7860,6 +8253,9 @@ impl eframe::App for RushApp {
         self.model_menu(ctx);
         self.effort_menu(ctx);
         self.completion_popup(ctx);
+        self.references_window(ctx);
+        self.workspace_symbols_window(ctx);
+        self.code_actions_window(ctx);
         self.find_bar(ctx);
         self.error_pill(ctx);
 
@@ -8685,6 +9081,21 @@ fn describe_tool(name: &str, input: &serde_json::Value) -> (String, String) {
             None => (name.to_string(), path.to_string()),
         },
     }
+}
+
+/// `file.rs  ·  line:col` for a reference location.
+fn reference_label(location: &ide_lsp::Location) -> String {
+    let name = crate::lsp::uri_to_path(&location.uri)
+        .and_then(|path| {
+            path.file_name()
+                .map(|file| file.to_string_lossy().to_string())
+        })
+        .unwrap_or_else(|| location.uri.clone());
+    format!(
+        "{name}   ·   {}:{}",
+        location.range.start.line + 1,
+        location.range.start.character + 1
+    )
 }
 
 /// Short display name for a model id (`anthropic/claude-sonnet-4.5` → `claude-sonnet-4.5`).
@@ -9927,6 +10338,26 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn reference_label_uses_file_name_and_line() {
+        let location = ide_lsp::Location {
+            uri: "file:///C:/proj/src/main.rs".into(),
+            range: ide_lsp::Range {
+                start: ide_lsp::Position {
+                    line: 4,
+                    character: 2,
+                },
+                end: ide_lsp::Position {
+                    line: 4,
+                    character: 5,
+                },
+            },
+        };
+        let label = reference_label(&location);
+        assert!(label.contains("main.rs"), "{label}");
+        assert!(label.contains("5:3"), "{label}");
     }
 
     #[test]

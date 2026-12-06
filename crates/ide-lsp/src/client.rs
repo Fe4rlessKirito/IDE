@@ -14,8 +14,8 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 
 use crate::framing;
 use crate::types::{
-    CompletionItem, Diagnostic, FileEdits, Location, Position, PublishDiagnosticsParams, Range,
-    Symbol, TextEdit,
+    CodeAction, CompletionItem, Diagnostic, FileEdits, Location, Position,
+    PublishDiagnosticsParams, Range, Symbol, TextEdit,
 };
 
 #[derive(Debug, Clone)]
@@ -165,11 +165,20 @@ impl LspClient {
                             "publishDiagnostics": { "relatedInformation": false },
                             "hover": { "contentFormat": ["plaintext"] },
                             "definition": { "linkSupport": true },
+                            "typeDefinition": { "linkSupport": true },
+                            "implementation": { "linkSupport": true },
+                            "references": {},
+                            "codeAction": {
+                                "codeActionLiteralSupport": {
+                                    "codeActionKind": { "valueSet": ["quickfix", "refactor", "source"] }
+                                }
+                            },
                             "completion": { "completionItem": { "snippetSupport": false } },
                             "signatureHelp": { "signatureInformation": { "documentationFormat": ["plaintext"] } },
                             "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                             "rename": { "prepareSupport": false }
-                        }
+                        },
+                        "workspace": { "symbol": {} }
                     }
                 }),
             )
@@ -395,6 +404,84 @@ impl LspClient {
         Ok(parse_workspace_edit(&result))
     }
 
+    /// All references to the symbol at a position.
+    pub async fn references(
+        &mut self,
+        uri: &str,
+        position: Position,
+        include_declaration: bool,
+    ) -> Result<Vec<Location>, LspError> {
+        let result = self
+            .request(
+                "textDocument/references",
+                json!({
+                    "textDocument": { "uri": uri },
+                    "position": position,
+                    "context": { "includeDeclaration": include_declaration }
+                }),
+            )
+            .await?;
+        Ok(parse_locations(&result))
+    }
+
+    /// The type-definition location(s) for the symbol at a position.
+    pub async fn type_definition(
+        &mut self,
+        uri: &str,
+        position: Position,
+    ) -> Result<Vec<Location>, LspError> {
+        let result = self
+            .request(
+                "textDocument/typeDefinition",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(parse_locations(&result))
+    }
+
+    /// The implementation location(s) for the symbol at a position.
+    pub async fn implementation(
+        &mut self,
+        uri: &str,
+        position: Position,
+    ) -> Result<Vec<Location>, LspError> {
+        let result = self
+            .request(
+                "textDocument/implementation",
+                json!({ "textDocument": { "uri": uri }, "position": position }),
+            )
+            .await?;
+        Ok(parse_locations(&result))
+    }
+
+    /// Workspace-wide symbol search.
+    pub async fn workspace_symbols(&mut self, query: &str) -> Result<Vec<Symbol>, LspError> {
+        let result = self
+            .request("workspace/symbol", json!({ "query": query }))
+            .await?;
+        Ok(parse_symbols(&result))
+    }
+
+    /// Code actions available for a range, given the diagnostics there.
+    pub async fn code_actions(
+        &mut self,
+        uri: &str,
+        range: Range,
+        diagnostics: &[Diagnostic],
+    ) -> Result<Vec<CodeAction>, LspError> {
+        let result = self
+            .request(
+                "textDocument/codeAction",
+                json!({
+                    "textDocument": { "uri": uri },
+                    "range": range,
+                    "context": { "diagnostics": diagnostics }
+                }),
+            )
+            .await?;
+        Ok(parse_code_actions(&result))
+    }
+
     /// Non-blocking poll of the event stream (diagnostics, logs, exit).
     pub fn try_recv(&mut self) -> Option<LspEvent> {
         self.events.try_recv().ok()
@@ -554,8 +641,18 @@ fn collect_symbol(item: &Value, out: &mut Vec<Symbol>) {
                 .and_then(Value::as_u64)
         })
         .unwrap_or(0) as u32;
+    let uri = item
+        .get("location")
+        .and_then(|location| location.get("uri"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if !name.is_empty() {
-        out.push(Symbol { name, kind, line });
+        out.push(Symbol {
+            name,
+            kind,
+            line,
+            uri,
+        });
     }
     if let Some(children) = item.get("children").and_then(Value::as_array) {
         for child in children {
@@ -612,6 +709,23 @@ fn parse_workspace_edit(value: &Value) -> Vec<FileEdits> {
         }
     }
     out
+}
+
+fn parse_code_actions(value: &Value) -> Vec<CodeAction> {
+    let Some(array) = value.as_array() else {
+        return Vec::new();
+    };
+    array
+        .iter()
+        .filter_map(|item| {
+            let title = item.get("title")?.as_str()?.to_string();
+            let files = item
+                .get("edit")
+                .map(parse_workspace_edit)
+                .unwrap_or_default();
+            Some(CodeAction { title, files })
+        })
+        .collect()
 }
 
 /// Apply LSP text edits to a buffer. Edits are applied back-to-front so earlier
