@@ -72,8 +72,10 @@ plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBL
 (Problems tab with sample diagnostics), `RUSH_DEMO_OUTLINE` (Outline tab with
 sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
 diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
-the explorer tree shows expanded folders). `RUSH_CUSTOM_EDITOR` switches the
-editor to the custom multi-cursor widget. `RUSH_CONFIG_DIR`
+the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
+startup, for headless agent-path checks). `RUSH_CUSTOM_EDITOR` switches the
+editor to the custom multi-cursor widget. `RUSH_DAEMON` runs agent turns in the
+`rushd` daemon over the pipe instead of in-process. `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -191,8 +193,11 @@ redirects the config dir (the harness uses a temp one).
   now `Serialize`/`Deserialize`. `CoreClient` is the typed pipe client. The
   `rushd` bin boots one `Daemon` and serves clients in a loop. Tested with a pipe
   round-trip, an end-to-end `CoreClient`↔`Core` test, and turn-control polling
-  (`#[cfg(all(test, windows))]`). Next slice: point the GUI at `CoreClient`
-  instead of constructing `Core`.
+  (`#[cfg(all(test, windows))]`). The GUI can run turns through the daemon with
+  `RUSH_DAEMON=1` (`start_turn_daemon` spawns a thread that drives `CoreClient`
+  and forwards events to the same `UiMsg` channel); everything else still uses
+  the in-process `Core`. Next: move the remaining state (config/sessions/tools)
+  onto the client and make the daemon the default.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,

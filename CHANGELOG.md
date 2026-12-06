@@ -47,12 +47,17 @@
   failures come back as `Response::error`). A `Daemon` owns the `Core` plus a
   `turns::TurnManager` and adds the turn protocol — `agent_start` spawns the
   agent run on the runtime and returns immediately, `agent_poll` returns the
-  buffered `AgentEvent`s plus a `done` flag, and `agent_stop` cancels. `AgentEvent`
-  is now serializable. The `rushd` binary boots one `Daemon` and serves clients
-  in a loop; the transport gained a `serve` loop and end-of-stream reporting.
-  Covered by unit tests plus end-to-end `CoreClient`↔`Core` pipe tests, including
-  turn-control polling. The GUI still links `Core` in-process; pointing it at
-  `CoreClient` is the next slice.
+  buffered `AgentEvent`s, the final history and a `done` flag, and `agent_stop`
+  cancels. `AgentEvent` is now serializable. The `rushd` binary boots one
+  `Daemon` and serves clients in a loop; the transport gained a `serve` loop and
+  end-of-stream reporting. Covered by unit tests plus end-to-end
+  `CoreClient`↔`Core` pipe tests, including turn-control polling.
+- **Daemon-backed agent turns in the GUI** (opt-in via `RUSH_DAEMON`) — when set,
+  the GUI runs each turn in the `rushd` daemon over the named pipe
+  (`start_turn_daemon` drives `CoreClient` on a background thread and forwards
+  events to the same `UiMsg` channel as the in-process path), and surfaces an
+  error if the daemon is unreachable. Everything else still uses the in-process
+  `Core`.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.

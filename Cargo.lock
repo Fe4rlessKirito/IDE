@@ -1537,6 +1537,7 @@ dependencies = [
  "ide-core",
  "ide-editor",
  "ide-lsp",
+ "ide-server",
  "ide-terminal",
  "ide-vcs",
  "raw-window-handle",

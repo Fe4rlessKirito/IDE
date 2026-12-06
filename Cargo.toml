@@ -33,6 +33,7 @@ ide-lsp = { path = "crates/ide-lsp" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-terminal = { path = "crates/ide-terminal" }
 ide-app = { path = "crates/ide-app" }
+ide-server = { path = "crates/ide-server" }
 
 # serialization / errors
 serde = { version = "1", features = ["derive"] }

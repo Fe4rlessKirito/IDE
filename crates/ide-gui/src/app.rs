@@ -504,6 +504,10 @@ pub struct RushApp {
     /// Per-chat terminal shells, parked alongside the workspaces.
     terminals: HashMap<SessionId, Terminal>,
 
+    /// When set (`RUSH_DAEMON=1`), agent turns run in the `rushd` daemon over
+    /// the named pipe instead of in-process.
+    daemon: bool,
+
     rt: tokio::runtime::Runtime,
     probe_tx: Sender<(String, String)>,
     probe_rx: Receiver<(String, String)>,
@@ -706,6 +710,8 @@ impl RushApp {
 
             workspaces: HashMap::new(),
             terminals: HashMap::new(),
+
+            daemon: std::env::var_os("RUSH_DAEMON").is_some(),
 
             rt: tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -1045,6 +1051,12 @@ impl RushApp {
                 born: std::time::Instant::now(),
                 sticky: true,
             });
+        }
+        // Kick off a turn at startup, so a headless harness can exercise the
+        // agent path (in-process or, with `RUSH_DAEMON`, over the pipe).
+        if std::env::var_os("RUSH_DEMO_SEND").is_some() {
+            app.input = "say hi".into();
+            app.send();
         }
 
         app
@@ -1716,6 +1728,10 @@ impl RushApp {
     }
 
     fn start_turn(&mut self, text: String) {
+        if self.daemon {
+            self.start_turn_daemon(text);
+            return;
+        }
         let root = self.active_project_path();
         let Some(agent) = self.core.agent(&self.provider_id, self.model.clone(), root) else {
             self.report_error(format!("unknown provider `{}`", self.provider_id));
@@ -1782,6 +1798,111 @@ impl RushApp {
                 let result = agent.run(history, Some(event_tx)).await;
                 let _ = forward.await;
                 let _ = ui_tx.send(UiMsg::Done(result.map_err(|e| e.to_string())));
+            });
+        });
+
+        self.rx = Some(rx);
+    }
+
+    /// Run the turn in the `rushd` daemon (over the named pipe) and forward its
+    /// events to the same `UiMsg` channel the in-process path uses. Enabled by
+    /// `RUSH_DAEMON`. State that would need an approval round-trip (Ask mode) is
+    /// not yet carried over the wire; the daemon proceeds headless.
+    fn start_turn_daemon(&mut self, text: String) {
+        let provider = self.provider_id.clone();
+        let model = self.model.clone();
+        let root = self.active_project_path().display().to_string();
+        let mode = match self.mode {
+            AgentMode::Auto => "auto",
+            AgentMode::Ask => "ask",
+            AgentMode::Plan => "plan",
+        }
+        .to_string();
+
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.approval_rx = None;
+        self.pending_approval = None;
+        self.change_ledger.clear();
+
+        self.chat.push(Message::user(text));
+        self.input.clear();
+        self.streaming.clear();
+        self.reasoning.clear();
+        self.activity.clear();
+        self.turn_usage = TokenUsage::default();
+        self.turn_started = Some(Instant::now());
+        self.busy = true;
+        self.status = format!("running · {} mode · daemon", self.mode.label());
+
+        let history = self.chat.clone();
+        let cancel = self.cancel.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
+        let ui_tx: Sender<UiMsg> = tx;
+
+        std::thread::spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime,
+                Err(err) => {
+                    let _ = ui_tx.send(UiMsg::Done(Err(err.to_string())));
+                    return;
+                }
+            };
+
+            runtime.block_on(async move {
+                use ide_server::proto::CoreClient;
+
+                let mut client =
+                    match CoreClient::connect(ide_server::transport::DEFAULT_PIPE).await {
+                        Ok(client) => client,
+                        Err(err) => {
+                            let _ = ui_tx.send(UiMsg::Done(Err(format!(
+                                "daemon not reachable: {err} (start rushd or unset RUSH_DAEMON)"
+                            ))));
+                            return;
+                        }
+                    };
+
+                if let Err(err) = client
+                    .agent_start(&provider, &model, &root, &history, Some(&mode))
+                    .await
+                {
+                    let _ = ui_tx.send(UiMsg::Done(Err(err)));
+                    return;
+                }
+
+                let mut stopping = false;
+                loop {
+                    if !stopping && cancel.load(Ordering::SeqCst) {
+                        stopping = true;
+                        let _ = client.agent_stop().await;
+                    }
+                    match client.agent_poll().await {
+                        Ok(poll) => {
+                            for event in poll.events {
+                                if ui_tx.send(UiMsg::Event(event)).is_err() {
+                                    return;
+                                }
+                            }
+                            if poll.done {
+                                let result = match poll.messages {
+                                    Some(Ok(messages)) => Ok(messages),
+                                    Some(Err(err)) => Err(err),
+                                    None => Err("daemon turn ended without a result".into()),
+                                };
+                                let _ = ui_tx.send(UiMsg::Done(result));
+                                return;
+                            }
+                        }
+                        Err(err) => {
+                            let _ = ui_tx.send(UiMsg::Done(Err(err)));
+                            return;
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                }
             });
         });
 

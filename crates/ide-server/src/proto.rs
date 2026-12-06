@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
+use ide_agent::PermissionMode;
 use ide_app::Core;
 use ide_core::config::Config;
 use ide_core::ids::{ProjectId, SessionId};
@@ -75,6 +76,9 @@ struct AgentStartParams {
     root: PathBuf,
     #[serde(default)]
     messages: Vec<Message>,
+    /// `"plan"` / `"ask"` / `"auto"`; defaults to ask.
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 /// Run one request against the core. Failures become `Response::error`, so the
@@ -183,16 +187,27 @@ impl Daemon {
         let Some(agent) = self.core.agent(&params.provider, params.model, params.root) else {
             return Response::error(request.id, format!("unknown provider: {}", params.provider));
         };
+        let agent = match params.mode.as_deref() {
+            Some("plan") => agent.with_mode(PermissionMode::Plan),
+            Some("auto") => agent.with_mode(PermissionMode::Auto),
+            _ => agent.with_mode(PermissionMode::Ask),
+        };
 
         let cancel = Arc::new(AtomicBool::new(false));
         let agent = agent.with_cancel(cancel.clone());
         let (tx, rx) = unbounded_channel();
-        self.turns = TurnManager::begin(rx, cancel);
+        let finished = Arc::new(Mutex::new(None));
+        self.turns = TurnManager::begin(rx, cancel, finished.clone());
         let messages = params.messages;
         tokio::spawn(async move {
-            // A failed turn surfaces as a final `Error` event; the dropped
-            // sender also marks the turn done.
-            let _ = agent.run(messages, Some(tx)).await;
+            // Keep a sender alive so the channel only closes (marking the turn
+            // done) after the result is stored — then `done` and `messages`
+            // always agree.
+            let outcome = agent.run(messages, Some(tx.clone())).await;
+            if let Ok(mut slot) = finished.lock() {
+                *slot = Some(outcome.map_err(|err| err.to_string()));
+            }
+            drop(tx);
         });
         Response::ok(request.id, Value::Null)
     }
@@ -315,6 +330,7 @@ mod client {
             model: &str,
             root: &str,
             messages: &[ide_core::message::Message],
+            mode: Option<&str>,
         ) -> Result<(), String> {
             self.raw(
                 method::AGENT_START,
@@ -323,6 +339,7 @@ mod client {
                     "model": model,
                     "root": root,
                     "messages": messages,
+                    "mode": mode,
                 }),
             )
             .await
@@ -521,7 +538,10 @@ mod pipe_tests {
                 assert!(poll.done);
                 assert!(poll.events.is_empty());
                 // Starting against an unknown provider is a clean error.
-                assert!(client.agent_start("ghost", "m", ".", &[]).await.is_err());
+                assert!(client
+                    .agent_start("ghost", "m", ".", &[], None)
+                    .await
+                    .is_err());
                 assert!(client.agent_stop().await.is_ok());
             },
         );
