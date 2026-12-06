@@ -2302,7 +2302,12 @@ impl RushApp {
                         ui.set_max_height(260.0);
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (index, item) in self.completion_items.iter().enumerate() {
-                                if completion_row(ui, &item.label) {
+                                if completion_row_detail(
+                                    ui,
+                                    &item.label,
+                                    item.detail.as_deref(),
+                                    item.documentation.as_deref(),
+                                ) {
                                     chosen = Some(index);
                                 }
                             }
@@ -9284,6 +9289,43 @@ fn completion_row(ui: &mut egui::Ui, label: &str) -> bool {
         theme::TEXT,
     );
     response.clicked()
+}
+
+/// A completion row with an optional type `detail` (right-aligned) and hover
+/// documentation.
+fn completion_row_detail(
+    ui: &mut egui::Ui,
+    label: &str,
+    detail: Option<&str>,
+    docs: Option<&str>,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(5), theme::ELEVATED);
+    }
+    let painter = ui.painter();
+    painter.text(
+        egui::pos2(rect.left() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::monospace(12.0),
+        theme::TEXT,
+    );
+    if let Some(detail) = detail.filter(|detail| !detail.is_empty()) {
+        painter.text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            detail,
+            egui::FontId::proportional(11.0),
+            theme::MUTED,
+        );
+    }
+    match docs.filter(|docs| !docs.is_empty()) {
+        Some(docs) => response.on_hover_text(docs).clicked(),
+        None => response.clicked(),
+    }
 }
 
 /// Line numbers and problem dots in the editor's left gutter, plus a subtle

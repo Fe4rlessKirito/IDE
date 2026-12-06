@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{mpsc, oneshot, Mutex};
 
@@ -68,16 +68,33 @@ impl LspClient {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()?;
         let stdin = child.stdin.take().expect("stdin piped");
         let stdout = child.stdout.take().expect("stdout piped");
+        let stderr = child.stderr.take();
         let writer = Arc::new(Mutex::new(stdin));
 
         let pending: Arc<Mutex<HashMap<i64, oneshot::Sender<Value>>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (tx, events) = mpsc::unbounded_channel();
+
+        // Surface the server's stderr as log events so failures are visible.
+        if let Some(stderr) = stderr {
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+                    let text = line.trim_end().to_string();
+                    if !text.is_empty() {
+                        let _ = tx.send(LspEvent::Log(text));
+                    }
+                    line.clear();
+                }
+            });
+        }
 
         let reader_writer = writer.clone();
         let reader_pending = pending.clone();
@@ -590,9 +607,34 @@ fn parse_completions(value: &Value) -> Vec<CompletionItem> {
                 .and_then(Value::as_str)
                 .unwrap_or(&label)
                 .to_string();
-            Some(CompletionItem { label, insert_text })
+            let detail = item
+                .get("detail")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let documentation = documentation_text(item.get("documentation"));
+            Some(CompletionItem {
+                label,
+                insert_text,
+                detail,
+                documentation,
+            })
         })
         .collect()
+}
+
+/// LSP `documentation` is a string, a `{ value }` object, or a MarkupContent.
+fn documentation_text(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Object(object) => object
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    };
+    (!text.trim().is_empty()).then_some(text)
 }
 
 fn parse_signatures(value: &Value) -> Vec<String> {

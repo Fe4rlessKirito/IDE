@@ -95,6 +95,15 @@ async fn talks_to_a_real_server_process() {
         .await
         .unwrap();
     assert!(completions.iter().any(|item| item.label == "println!"));
+    let println_item = completions
+        .iter()
+        .find(|item| item.label == "println!")
+        .unwrap();
+    assert_eq!(println_item.detail.as_deref(), Some("macro"));
+    assert_eq!(
+        println_item.documentation.as_deref(),
+        Some("Print to stdout.")
+    );
 
     let signatures = client
         .signature_help(

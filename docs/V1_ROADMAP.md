@@ -129,10 +129,14 @@ milestone is done only when those are met and tests cover them.
 
 - **Requests:** ✅ references (Shift+F12, floating list), ✅ workspace symbols
   (Ctrl+T), ✅ type definition (Ctrl+F12) / implementation (Ctrl+Shift+F12),
-  ✅ code actions (Ctrl+.) with a chooser. Remaining:
-  completion `resolve` for docs/signatures, request cancellation.
+  ✅ code actions (Ctrl+.) with a chooser. Remaining: completion
+  `completionItem/resolve` (inline `detail`/documentation now shown), request
+  cancellation.
 - **Lifecycle:** per-root servers (multi-root), explicit restart/stop, progress
   notifications, surface server stderr, crash auto-restart with backoff.
+  **Partly landed:** server **stderr is captured** and a crashed server
+  **auto-restarts** with backoff and re-opens open documents. Remaining: explicit
+  restart/stop, progress notifications, per-root (multi-root) servers.
 - **Apply edits safely:** code actions / rename / format preview → apply as one
   undo group; never clobber a dirty buffer silently.
 - **Exit:** a Rust + TypeScript sample project round-trips rename, format, quick

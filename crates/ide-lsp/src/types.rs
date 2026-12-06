@@ -65,11 +65,15 @@ pub struct Location {
     pub range: Range,
 }
 
-/// A completion candidate (label shown, `insert_text` inserted).
+/// A completion candidate (label shown, `insert_text` inserted, plus any docs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletionItem {
     pub label: String,
     pub insert_text: String,
+    /// Short type/detail string the server provides inline.
+    pub detail: Option<String>,
+    /// Longer documentation, if provided.
+    pub documentation: Option<String>,
 }
 
 /// A text replacement at a range (formatting, rename).

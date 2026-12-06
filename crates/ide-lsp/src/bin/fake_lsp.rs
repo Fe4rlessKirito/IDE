@@ -37,7 +37,7 @@ fn main() {
                     }
                 }]),
                 "textDocument/completion" => json!([
-                    { "label": "println!", "insertText": "println!" },
+                    { "label": "println!", "insertText": "println!", "detail": "macro", "documentation": "Print to stdout." },
                     { "label": "panic!", "insertText": "panic!" }
                 ]),
                 "textDocument/signatureHelp" => {

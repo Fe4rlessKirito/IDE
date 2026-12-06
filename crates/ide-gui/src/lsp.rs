@@ -338,6 +338,8 @@ fn run(
         let root_uri = path_to_uri(&root);
         let mut active: Option<Active> = None;
         let mut versions: HashMap<String, i64> = HashMap::new();
+        // Open documents, so a crashed server can be restarted and re-synced.
+        let mut documents: HashMap<String, (PathBuf, String, String)> = HashMap::new();
 
         loop {
             // Sleeping drives the current-thread runtime so the reader task can
@@ -403,8 +405,12 @@ fn run(
                                 .did_open(&path_to_uri(&path), &language, version, &text)
                                 .await;
                         }
+                        documents.insert(path_key(&path), (path, language, text));
                     }
                     Ok(LspCommand::Change { path, text, change }) => {
+                        if let Some(entry) = documents.get_mut(&path_key(&path)) {
+                            entry.2 = text.clone();
+                        }
                         if let Some(active) = active.as_ref() {
                             let version = bump_version(&mut versions, &path);
                             let uri = path_to_uri(&path);
@@ -431,6 +437,7 @@ fn run(
                             let _ = active.client.did_close(&path_to_uri(&path)).await;
                             versions.remove(&path_key(&path));
                         }
+                        documents.remove(&path_key(&path));
                     }
                     Ok(LspCommand::Hover { id, path, position }) => {
                         let text = match active.as_mut() {
@@ -606,7 +613,53 @@ fn run(
                 }
             }
             if exited {
+                let language = active.as_ref().map(|active| active.language.clone());
                 active = None;
+                if let Some(language) = language {
+                    let _ = updates.send(LspUpdate::Status(format!(
+                        "{language} server exited; restarting…"
+                    )));
+                    // Back off so a crashing server cannot spin.
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if let Some(config) = configs.iter().find(|config| {
+                        config.enabled && config.language.eq_ignore_ascii_case(&language)
+                    }) {
+                        match LspClient::spawn(&config.command, &config.args, &root_uri).await {
+                            Ok(client) => {
+                                let _ = updates.send(LspUpdate::Status(format!(
+                                    "{} restarted",
+                                    config.command
+                                )));
+                                let restarted = Active {
+                                    language: language.clone(),
+                                    client,
+                                };
+                                // Re-sync every open document for this language.
+                                for (path, doc_language, text) in documents.values() {
+                                    if doc_language.eq_ignore_ascii_case(&language) {
+                                        let version = bump_version(&mut versions, path);
+                                        let _ = restarted
+                                            .client
+                                            .did_open(
+                                                &path_to_uri(path),
+                                                doc_language,
+                                                version,
+                                                text,
+                                            )
+                                            .await;
+                                    }
+                                }
+                                active = Some(restarted);
+                            }
+                            Err(err) => {
+                                let _ = updates.send(LspUpdate::Failed {
+                                    language: language.clone(),
+                                    message: err.to_string(),
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
 

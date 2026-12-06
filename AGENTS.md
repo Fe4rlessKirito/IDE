@@ -312,7 +312,10 @@ redirects the config dir (the harness uses a temp one).
   from the client's `SyncKind`. Server-initiated requests are answered with `null`. The
   GUI's `LspManager` runs one server on a background thread driving a
   current-thread runtime (20 ms tick so reader events flow while idle), switching
-  by file language; `ensure_lsp` (re)starts it per project root. Files sync on
+  by file language; `ensure_lsp` (re)starts it per project root. It tracks every
+  open document (`documents`) and the server's stderr, and on a crash
+  (`LspEvent::Exited`) **auto-restarts the server** (300 ms backoff) and re-opens
+  all documents for that language. Files sync on
   open, debounced edits (`lsp_dirty_at`), save and close. Servers come from
   `Config::lsp_servers` (defaults: rust-analyzer, typescript-language-server,
   pyright-langserver, gopls), editable in **Settings → Languages** (enable / edit

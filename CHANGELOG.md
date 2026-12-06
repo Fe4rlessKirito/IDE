@@ -4,6 +4,10 @@
 
 ### Added
 
+- **LSP robustness** — completion items now carry the server's `detail` and
+  documentation (shown inline / on hover); the server's **stderr is surfaced** as
+  log status; and a crashed server **auto-restarts** (300 ms backoff) with every
+  open document re-opened. The `fake-lsp` e2e test asserts completion detail/doc.
 - **LSP navigation pack** — go to **type definition** (Ctrl+F12) and
   **implementation** (Ctrl+Shift+F12); **find references** (Shift+F12) in a
   floating list; **workspace symbols** (Ctrl+T, a searchable list whose results
