@@ -3520,6 +3520,53 @@ impl RushApp {
         self.status = format!("reverted {reverted} file(s)");
     }
 
+    /// Write the current session to a file the user picks (Markdown or JSON).
+    fn export_session(&mut self, markdown: bool) {
+        let Some(session) = self.current_session_for_export() else {
+            self.report_error("no active session to export");
+            return;
+        };
+        let stem = sanitize_filename(&session.title);
+        let (contents, default_name, filter_name, extensions) = if markdown {
+            (
+                session_markdown(&session),
+                format!("{stem}.md"),
+                "Markdown",
+                vec!["md"],
+            )
+        } else {
+            (
+                serde_json::to_string_pretty(&session).unwrap_or_default(),
+                format!("{stem}.json"),
+                "JSON",
+                vec!["json"],
+            )
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter(filter_name, &extensions)
+            .save_file()
+        else {
+            return; // cancelled
+        };
+        match std::fs::write(&path, contents) {
+            Ok(()) => self.status = format!("exported {}", path.display()),
+            Err(err) => self.report_error(format!("export failed: {err}")),
+        }
+    }
+
+    /// The active session with its live transcript (not just the persisted one).
+    fn current_session_for_export(&mut self) -> Option<ide_core::Session> {
+        let project = self.active_project?;
+        let session_id = self.session_id?;
+        let mut session = self
+            .project_sessions(project)
+            .into_iter()
+            .find(|session| session.id == session_id)?;
+        session.messages = self.chat.clone();
+        Some(session)
+    }
+
     fn collect_changes(&mut self) {
         let changes = self.change_ledger.snapshot();
         if changes.is_empty() {
@@ -4358,6 +4405,8 @@ impl RushApp {
             "Fetch models",
             "Test provider",
             "Reconnect MCP",
+            "Export session (markdown)",
+            "Export session (JSON)",
             "Revert agent changes",
             "Open settings",
             "Quit",
@@ -4425,6 +4474,8 @@ impl RushApp {
                 self.start_probe();
             }
             "Reconnect MCP" => self.reconnect_mcp(),
+            "Export session (markdown)" => self.export_session(true),
+            "Export session (JSON)" => self.export_session(false),
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -9158,6 +9209,65 @@ fn describe_tool(name: &str, input: &serde_json::Value) -> (String, String) {
     }
 }
 
+/// A session as Markdown: a title header and each message by role.
+fn session_markdown(session: &ide_core::Session) -> String {
+    let mut out = format!("# {}\n\n", session.title.trim());
+    for message in &session.messages {
+        let role = match message.role {
+            ide_core::message::Role::User => "User",
+            ide_core::message::Role::Assistant => "Assistant",
+            ide_core::message::Role::System => "System",
+            ide_core::message::Role::Tool => "Tool",
+        };
+        out.push_str(&format!("## {role}\n\n"));
+        for block in &message.content {
+            match block {
+                ContentBlock::Text { text } => {
+                    out.push_str(text);
+                    out.push_str("\n\n");
+                }
+                ContentBlock::ToolUse { name, input, .. } => {
+                    out.push_str(&format!(
+                        "**tool `{name}`**\n\n```json\n{}\n```\n\n",
+                        serde_json::to_string_pretty(input).unwrap_or_default()
+                    ));
+                }
+                ContentBlock::ToolResult {
+                    content, is_error, ..
+                } => {
+                    let label = if *is_error {
+                        "tool error"
+                    } else {
+                        "tool result"
+                    };
+                    out.push_str(&format!("*{label}*\n\n```\n{content}\n```\n\n"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Turn a session title into a filesystem-safe file stem.
+fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '.') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "session".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// All text blocks of a message, joined — for session search.
 fn message_search_text(message: &Message) -> String {
     message
@@ -10463,6 +10573,24 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn session_markdown_renders_messages() {
+        let mut session = ide_core::Session::new(ProjectId::new(), "Test session");
+        session.messages = vec![Message::user("hello"), Message::assistant("hi there")];
+        let markdown = session_markdown(&session);
+        assert!(markdown.starts_with("# Test session"), "{markdown}");
+        assert!(markdown.contains("## User"));
+        assert!(markdown.contains("## Assistant"));
+        assert!(markdown.contains("hi there"));
+    }
+
+    #[test]
+    fn sanitize_filename_strips_bad_chars() {
+        assert_eq!(sanitize_filename("Hello / World: v2"), "Hello - World- v2");
+        assert_eq!(sanitize_filename("..."), "session");
+        assert_eq!(sanitize_filename(""), "session");
     }
 
     #[test]

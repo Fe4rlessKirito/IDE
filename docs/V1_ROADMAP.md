@@ -174,8 +174,8 @@ milestone is done only when those are met and tests cover them.
   `rusqlite`, or an append-only log if dependency weight is a concern); migrate
   existing JSON; full-text search across sessions; export a session (md/json).
   **Partly landed:** Home search now matches **message text** (not just titles),
-  and sessions are cached in-process (no per-frame IPC). Remaining: a dedicated
-  indexed store and export.
+  and sessions are cached in-process (no per-frame IPC); the palette can
+  **export a session** (Markdown/JSON). Remaining: a dedicated indexed store.
 - **Workspace:** multi-root projects; per-project settings (`.rush/settings.json`);
   ignore rules; recent projects; restore open files/scroll.
 - **Settings & keys:** searchable settings; **keybinding editor** with conflict

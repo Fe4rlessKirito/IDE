@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Export a session** — the command palette's **Export session (markdown)** /
+  **(JSON)** writes the active transcript (live `chat`, not just the saved copy)
+  through a native save dialog; Markdown gives a title, per-role headings and
+  fenced tool calls/results.
 - **Session search finds message text** — Home's search now matches a session's
   title *or* the text of its messages, not just the title.
 - **Scoped "always allow" approvals** — the approval dialog can mark a tool as
