@@ -76,6 +76,34 @@ struct OpenFile {
     dirty: bool,
 }
 
+/// One piece of context attached to the next chat message.
+struct Attachment {
+    label: String,
+    text: String,
+}
+
+/// Fold the user's text and any attachments into one message body the agent
+/// sees. Attachments are wrapped in tags so the model can tell them apart.
+fn compose_user_message(text: &str, attachments: &[Attachment]) -> String {
+    if attachments.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    if !text.is_empty() {
+        out.push_str(text);
+    }
+    for attachment in attachments {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "<attachment name=\"{}\">\n{}\n</attachment>",
+            attachment.label, attachment.text
+        ));
+    }
+    out
+}
+
 /// Problems reported for one file by a language server.
 #[derive(Clone)]
 struct FileDiagnostics {
@@ -500,6 +528,9 @@ pub struct RushApp {
     /// A selection to apply to the custom editor on the next frame.
     pending_selection: Option<(usize, usize)>,
 
+    /// Files attached to the next chat message as context.
+    attachments: Vec<Attachment>,
+
     /// Last status message. Kept for future surfacing (the footer is gone).
     #[allow(dead_code)]
     status: String,
@@ -745,6 +776,7 @@ impl RushApp {
             find_index: 0,
             find_request_focus: false,
             pending_selection: None,
+            attachments: Vec::new(),
             status: "ready".into(),
             toast: None,
             show_settings: false,
@@ -1156,6 +1188,16 @@ impl RushApp {
             app.find_replace_open = true;
             app.find_query = "Color32".into();
             app.recompute_find();
+        }
+        // Attach the active file to the composer as context.
+        if std::env::var_os("RUSH_DEMO_ATTACH").is_some() {
+            let root = std::env::current_dir().unwrap_or_default();
+            let file = root.join("crates/ide-gui/src/theme.rs");
+            if file.is_file() {
+                app.open_file(file);
+            }
+            app.input = "Summarize the attached file.".into();
+            app.attach_active_file();
         }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
@@ -2257,8 +2299,8 @@ impl RushApp {
     }
 
     fn send(&mut self) {
-        let text = self.input.trim().to_string();
-        if text.is_empty() {
+        let typed = self.input.trim().to_string();
+        if typed.is_empty() && self.attachments.is_empty() {
             return;
         }
         if self.provider_id.is_empty() {
@@ -2266,6 +2308,9 @@ impl RushApp {
             return;
         }
         self.model_menu_open = false;
+        // Fold any attached files into the message, then clear the chips.
+        let text = compose_user_message(&typed, &self.attachments);
+        self.attachments.clear();
         // Busy but listening: queue the message for after the current turn.
         if self.busy {
             self.queued.push(text);
@@ -2274,6 +2319,33 @@ impl RushApp {
             return;
         }
         self.start_turn(text);
+    }
+
+    /// Attach the active file's current contents to the next message (capped so
+    /// one big file can't blow the context).
+    fn attach_active_file(&mut self) {
+        let Some(index) = self.active_file else {
+            self.report_error("open a file to attach it as context");
+            return;
+        };
+        let Some(file) = self.files.get(index) else {
+            return;
+        };
+        let label = file
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        if self.attachments.iter().any(|item| item.label == label) {
+            return;
+        }
+        let mut text = file.buffer.text();
+        const MAX_ATTACH_CHARS: usize = 24_000;
+        if text.chars().count() > MAX_ATTACH_CHARS {
+            text = text.chars().take(MAX_ATTACH_CHARS).collect();
+            text.push_str("\n… (truncated)");
+        }
+        self.attachments.push(Attachment { label, text });
     }
 
     fn start_turn(&mut self, text: String) {
@@ -5316,6 +5388,41 @@ impl RushApp {
             .corner_radius(egui::CornerRadius::same(14))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
+                if !self.attachments.is_empty() {
+                    let mut remove: Option<usize> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for (index, attachment) in self.attachments.iter().enumerate() {
+                            egui::Frame::NONE
+                                .fill(theme::ELEVATED)
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.label(
+                                            egui::RichText::new(&attachment.label)
+                                                .color(theme::MUTED)
+                                                .size(11.0),
+                                        );
+                                        if icons::icon_button(
+                                            ui,
+                                            icons::Icon::Close,
+                                            14.0,
+                                            theme::MUTED,
+                                        )
+                                        .clicked()
+                                        {
+                                            remove = Some(index);
+                                        }
+                                    });
+                                });
+                        }
+                    });
+                    if let Some(index) = remove {
+                        self.attachments.remove(index);
+                    }
+                    ui.add_space(4.0);
+                }
                 ui.add(
                     egui::TextEdit::multiline(&mut self.input)
                         .frame(false)
@@ -5337,10 +5444,10 @@ impl RushApp {
                         // Keep the controls close together.
                         ui.spacing_mut().item_spacing.x = 4.0;
                         if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
-                            .on_hover_text("Attach context")
+                            .on_hover_text("Attach the active file as context")
                             .clicked()
                         {
-                            self.report_error("attachments are not wired yet");
+                            self.attach_active_file();
                         }
 
                         // Model selector: a borderless label that gains a soft
@@ -9573,6 +9680,23 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn compose_user_message_wraps_attachments() {
+        let attachment = Attachment {
+            label: "a.rs".into(),
+            text: "fn a() {}".into(),
+        };
+        let out = compose_user_message("explain this", std::slice::from_ref(&attachment));
+        assert!(out.contains("explain this"));
+        assert!(out.contains("<attachment name=\"a.rs\">"));
+        assert!(out.contains("fn a() {}"));
+        // An attachment-only message still carries content.
+        let only = compose_user_message("", std::slice::from_ref(&attachment));
+        assert!(only.starts_with("<attachment"));
+        // No attachments returns the text unchanged.
+        assert_eq!(compose_user_message("hi", &[]), "hi");
     }
 
     #[test]

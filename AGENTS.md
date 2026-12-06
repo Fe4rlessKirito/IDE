@@ -142,7 +142,11 @@ redirects the config dir (the harness uses a temp one).
   The content itself stays square and is clipped by DWM.
 - **Clean composer row**: attach `+`, then borderless model and effort labels —
   no scope label, no chevrons, no sliders icon, no filled chips/boxes, and no
-  placeholder text. Everything shares one font/size (14px); model and effort are
+  placeholder text. The `+` attaches the **active file**'s contents to the next
+  message (a removable chip above the field; the file is wrapped in an
+  `<attachment name="…">` block in the user turn, capped at 24k chars). Attach is
+  file-only for now (selection/file-picker later).
+  Everything shares one font/size (14px); model and effort are
   the same muted colour and sit close together, gaining a soft background on hover
   (and while open) as the click affordance. The row is a fixed-height centred
   layout so the `+` sits level with the labels. The effort control opens a

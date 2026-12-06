@@ -92,10 +92,14 @@ milestone is done only when those are met and tests cover them.
 ### v0.2 — Editor as a daily driver  **(XL)**
 *The single most important milestone: 1.0 stands or falls on the editor.*
 
-- **Perf:** measure before optimizing. Add `examples/editor_bench` (open/type/scroll
-  on 1k/10k/100k lines). Introduce a **large-file mode** (disable minimap and
-  rich highlight above a threshold), cache highlight galleys / layout per visible
-  viewport, and avoid whole-file work per frame.
+- **Perf:** measure before optimizing. **Bench landed**
+  (`cargo run --release -p ide-editor --example editor_bench`). Baseline on this
+  machine: rope insert ~0.3–0.75 µs flat from 1k→100k lines vs String insert
+  0.36→37 µs (100×); whole-text `text()` is 3.6 µs / 127 µs / 1.9 ms at
+  1k/10k/100k (so per-frame highlight must not materialise + lay out the whole
+  file on large files); `char_at` ~0.03 µs. Next: **large-file mode** (disable
+  minimap and rich highlight above a threshold), cache highlight galleys / layout
+  per visible viewport, and avoid whole-file work per frame.
 - **Incremental LSP sync** (range-based `didChange`) so large edits don't resend
   the whole document; debounced.
 - **Editing polish:** draggable scrollbar in the custom editor; auto-indent;
@@ -103,8 +107,9 @@ milestone is done only when those are met and tests cover them.
   line select; drag-and-drop files onto the window; column/box selection (stretch).
 - **Autosave + crash-safe backups:** write a `.rush-bak` beside dirty files (or a
   shadow dir) so a crash/force-quit can restore; prompt on next open.
-- **Wire the composer attach (`+`)**: attach files / current selection / pasted
-  text as chat context, shown as removable chips; persists per turn.
+- **Wire the composer attach (`+`)**: **active-file attach landed** (chip + an
+  `<attachment>` block in the turn, capped 24k chars). Remaining: current
+  selection, a file picker, and pasted-text attachments.
 - **Exit:** perf gates for typing/scroll/10 MB file pass in CI; incremental sync;
   attach produces context the agent sees; crash-restore restores dirty buffers.
 

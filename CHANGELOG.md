@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Attach the active file to a message** — the composer's `+` adds the current
+  file's contents as context (a removable chip above the field); send folds it
+  into the user turn inside an `<attachment name="…">` block, capped at 24k
+  chars, so the agent sees the file without a manual copy-paste. File-only for
+  now (selection and a file picker come in v0.2). `RUSH_DEMO_ATTACH` seeds it.
 - **In-file find/replace** — **Ctrl+F** opens a find bar (and **Ctrl+H** adds a
   replace row). Case-insensitive, non-overlapping matches are highlighted in the
   editor and counted (`3/49`); **Enter**/**F3** go to the next match,
@@ -388,6 +393,8 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
+- `cargo run --release -p ide-editor --example editor_bench` — storage benchmark
+  (rope `TextBuffer` vs a flat `String`).
 - `docs/V1_ROADMAP.md` — the v0.1 → 1.0 plan: release gates, milestones
   (editor perf, LSP maturity, agent trust/review, sessions/settings, daemon &
   platform hardening, accessibility, stabilization), open decisions, and the 1.0
