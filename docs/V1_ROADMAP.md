@@ -240,6 +240,11 @@ milestone is done only when those are met and tests cover them.
   perf-gated bench + headless GUI launches under rotating demo seeds, failing on
   early exit or any crash dump). Remaining: run the 30-minute soak, Windows/GPU
   matrix, upgrade from v0.1, final docs/changelog.
+- **Blocked on external input:** the **upgrade-from-v0.1** check needs a
+  *published* v0.1 release artifact to install and then update (none exists yet —
+  the repo has no release); the **Windows/GPU matrix** (Intel/AMD/NVIDIA, high-DPI)
+  needs hardware this environment does not have. The soak is reproducible locally
+  via `scripts/soak.ps1` (verified: 33 iterations in 3 min, 0 crash dumps).
 - **Exit:** every §3 gate met, no open P0/P1, upgrade from v0.1 verified.
 
 ---
