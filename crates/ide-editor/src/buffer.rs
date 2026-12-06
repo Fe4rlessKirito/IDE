@@ -122,6 +122,16 @@ impl TextBuffer {
             .line_to_char(line.min(self.len_lines().saturating_sub(1)))
     }
 
+    /// The char at `index`, or `None` past the end. Cheap (rope lookup), so
+    /// motion/word scanning stays off the full-text path.
+    pub fn char_at(&self, index: usize) -> Option<char> {
+        if index < self.rope.len_chars() {
+            Some(self.rope.char(index))
+        } else {
+            None
+        }
+    }
+
     pub fn char_to_line(&self, char_idx: usize) -> usize {
         self.rope.char_to_line(char_idx.min(self.rope.len_chars()))
     }
@@ -294,5 +304,14 @@ mod tests {
         assert!(!buffer.is_dirty());
         buffer.insert(1, "b");
         assert!(buffer.is_dirty());
+    }
+
+    #[test]
+    fn char_at_bounds() {
+        let buffer = TextBuffer::from_str("aé\nb");
+        assert_eq!(buffer.char_at(0), Some('a'));
+        assert_eq!(buffer.char_at(1), Some('é'));
+        assert_eq!(buffer.char_at(3), Some('b'));
+        assert_eq!(buffer.char_at(4), None);
     }
 }

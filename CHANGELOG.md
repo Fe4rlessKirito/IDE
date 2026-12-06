@@ -175,7 +175,8 @@
 
 - **Rope-backed editor storage** — open files are now stored in
   `ide_editor::TextBuffer` (a `ropey` rope) instead of a `String`. The custom
-  editor inserts/removes/replaces by char index through the rope, and the
+  editor inserts/removes/replaces by char index through the rope, motions use the
+  rope's line/char APIs (no whole-text scan per keypress), and the
   highlighter, minimap, find/replace and LSP sync read `buffer.text()`. (The
   egui `TextEdit` fallback materialises a string for the frame and writes it
   back.) This lands the last "own rope editor core" roadmap item.

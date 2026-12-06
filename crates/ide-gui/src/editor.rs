@@ -117,23 +117,22 @@ impl EditorState {
     /// Select the word under `index` (or the run of non-word characters there);
     /// used for double-click.
     pub fn select_word(&mut self, text: &TextBuffer, index: usize) {
-        let chars = chars_of(text);
-        let len = chars.len();
+        let len = text.len_chars();
         let index = index.min(len);
-        let word_at = |i: usize| i < len && is_word(chars[i]);
+        let word_at = |i: usize| text.char_at(i).map_or(false, is_word);
         let (mut start, mut end) = (index, index);
         if word_at(index) || (index > 0 && word_at(index - 1)) {
-            while start > 0 && is_word(chars[start - 1]) {
+            while start > 0 && word_at(start - 1) {
                 start -= 1;
             }
-            while end < len && is_word(chars[end]) {
+            while end < len && word_at(end) {
                 end += 1;
             }
         } else {
-            while start > 0 && !is_word(chars[start - 1]) {
+            while start > 0 && !word_at(start - 1) {
                 start -= 1;
             }
-            while end < len && !is_word(chars[end]) {
+            while end < len && !word_at(end) {
                 end += 1;
             }
         }
@@ -192,10 +191,9 @@ impl EditorState {
 
     pub fn move_all(&mut self, text: &TextBuffer, motion: Motion, extend: bool) {
         self.coalesce = false;
-        let chars = chars_of(text);
         let mut result = Vec::with_capacity(self.cursors.len());
         for &(anchor, head) in &self.cursors {
-            let next = move_index(&chars, head, motion);
+            let next = move_index(text, head, motion);
             result.push(if extend { (anchor, next) } else { (next, next) });
         }
         let mut seen = HashSet::new();
@@ -215,7 +213,6 @@ impl EditorState {
 
     fn add_relative(&mut self, text: &TextBuffer, below: bool) -> bool {
         self.coalesce = false;
-        let chars = chars_of(text);
         let Some(extreme) = self.cursors.iter().map(|(_, head)| *head).reduce(|a, b| {
             if below {
                 a.max(b)
@@ -225,7 +222,8 @@ impl EditorState {
         }) else {
             return false;
         };
-        let (line, col) = line_col(&chars, extreme);
+        let line = text.char_to_line(extreme);
+        let col = text.char_to_col(extreme);
         let target_line = if below {
             line + 1
         } else if line > 0 {
@@ -233,11 +231,10 @@ impl EditorState {
         } else {
             return false;
         };
-        let line_count = chars.iter().filter(|c| **c == '\n').count() + 1;
-        if target_line >= line_count {
+        if target_line >= text.len_lines() {
             return false;
         }
-        let index = line_start(&chars, target_line) + col.min(line_len(&chars, target_line));
+        let index = text.line_to_char(target_line) + col.min(text.line_len(target_line));
         if self.cursors.iter().any(|(_, head)| *head == index) {
             return false;
         }
@@ -406,11 +403,6 @@ impl EditorState {
     }
 }
 
-/// The buffer's text as chars, for the index-based motion logic.
-fn chars_of(text: &TextBuffer) -> Vec<char> {
-    text.text().chars().collect()
-}
-
 fn ordered(a: usize, b: usize) -> (usize, usize) {
     if a <= b {
         (a, b)
@@ -419,93 +411,58 @@ fn ordered(a: usize, b: usize) -> (usize, usize) {
     }
 }
 
-fn line_col(chars: &[char], index: usize) -> (usize, usize) {
-    let index = index.min(chars.len());
-    let mut line = 0;
-    let mut col = 0;
-    for &ch in &chars[..index] {
-        if ch == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    (line, col)
-}
-
-fn line_start(chars: &[char], line: usize) -> usize {
-    let mut current = 0;
-    let mut index = 0;
-    while index < chars.len() && current < line {
-        if chars[index] == '\n' {
-            current += 1;
-        }
-        index += 1;
-    }
-    index
-}
-
-fn line_len(chars: &[char], line: usize) -> usize {
-    let start = line_start(chars, line);
-    let mut end = start;
-    while end < chars.len() && chars[end] != '\n' {
-        end += 1;
-    }
-    end - start
-}
-
 fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-fn move_index(chars: &[char], index: usize, motion: Motion) -> usize {
-    let len = chars.len();
+fn move_index(text: &TextBuffer, index: usize, motion: Motion) -> usize {
+    let len = text.len_chars();
     let index = index.min(len);
     match motion {
         Motion::Left => index.saturating_sub(1),
         Motion::Right => (index + 1).min(len),
         Motion::Up => {
-            let (line, col) = line_col(chars, index);
+            let line = text.char_to_line(index);
             if line == 0 {
                 index
             } else {
-                line_start(chars, line - 1) + col.min(line_len(chars, line - 1))
+                let col = text.char_to_col(index);
+                text.line_to_char(line - 1) + col.min(text.line_len(line - 1))
             }
         }
         Motion::Down => {
-            let (line, col) = line_col(chars, index);
-            let count = chars.iter().filter(|c| **c == '\n').count() + 1;
-            if line + 1 >= count {
+            let line = text.char_to_line(index);
+            if line + 1 >= text.len_lines() {
                 index
             } else {
-                line_start(chars, line + 1) + col.min(line_len(chars, line + 1))
+                let col = text.char_to_col(index);
+                text.line_to_char(line + 1) + col.min(text.line_len(line + 1))
             }
         }
         Motion::LineStart => {
-            let (line, _) = line_col(chars, index);
-            line_start(chars, line)
+            let line = text.char_to_line(index);
+            text.line_to_char(line)
         }
         Motion::LineEnd => {
-            let (line, _) = line_col(chars, index);
-            line_start(chars, line) + line_len(chars, line)
+            let line = text.char_to_line(index);
+            text.line_to_char(line) + text.line_len(line)
         }
         Motion::WordLeft => {
             let mut i = index;
-            while i > 0 && !is_word(chars[i - 1]) {
+            while i > 0 && text.char_at(i - 1).map_or(false, |c| !is_word(c)) {
                 i -= 1;
             }
-            while i > 0 && is_word(chars[i - 1]) {
+            while i > 0 && text.char_at(i - 1).map_or(false, is_word) {
                 i -= 1;
             }
             i
         }
         Motion::WordRight => {
             let mut i = index;
-            while i < len && is_word(chars[i]) {
+            while i < len && text.char_at(i).map_or(false, is_word) {
                 i += 1;
             }
-            while i < len && !is_word(chars[i]) {
+            while i < len && text.char_at(i).map_or(false, |c| !is_word(c)) {
                 i += 1;
             }
             i
@@ -921,14 +878,13 @@ mod tests {
 
     #[test]
     fn moves_by_line_and_word() {
-        let text = "one two\nthree";
-        let chars: Vec<char> = text.chars().collect();
-        assert_eq!(move_index(&chars, 0, Motion::WordRight), 4);
+        let text = buffer("one two\nthree");
+        assert_eq!(move_index(&text, 0, Motion::WordRight), 4);
         // Down keeps the column: col 2 on line 0 -> col 2 on line 1.
-        assert_eq!(move_index(&chars, 2, Motion::Down), 10);
-        assert_eq!(move_index(&chars, 10, Motion::Up), 2);
+        assert_eq!(move_index(&text, 2, Motion::Down), 10);
+        assert_eq!(move_index(&text, 10, Motion::Up), 2);
         // Already on the last line: Down stays put.
-        assert_eq!(move_index(&chars, 8, Motion::Down), 8);
+        assert_eq!(move_index(&text, 8, Motion::Down), 8);
     }
 
     #[test]
