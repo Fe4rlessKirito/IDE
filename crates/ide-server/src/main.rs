@@ -36,23 +36,37 @@ async fn main() {
         "rushd core booted"
     );
 
-    let mut daemon = ide_server::proto::Daemon::new(core);
+    let daemon = std::sync::Arc::new(std::sync::Mutex::new(ide_server::proto::Daemon::new(core)));
     #[cfg(windows)]
-    serve(&mut daemon).await;
+    serve(daemon).await;
 }
 
-/// Accept clients and serve the protocol until the process is stopped.
+/// Accept clients and serve the protocol until the process is stopped. Each
+/// client runs on its own task; requests serialize on the daemon mutex.
 #[cfg(windows)]
-async fn serve(daemon: &mut ide_server::proto::Daemon) {
+async fn serve(daemon: std::sync::Arc<std::sync::Mutex<ide_server::proto::Daemon>>) {
     use ide_server::transport::windows::Server;
 
     loop {
         match Server::accept(ide_server::transport::DEFAULT_PIPE).await {
-            Ok(mut server) => {
+            Ok(server) => {
                 tracing::info!("client connected");
-                if let Err(err) = server.serve(|request| daemon.dispatch(request)).await {
-                    tracing::warn!(error = %err, "client connection ended with an error");
-                }
+                let daemon = daemon.clone();
+                tokio::spawn(async move {
+                    let mut server = server;
+                    let result = server
+                        .serve(move |request| match daemon.lock() {
+                            Ok(mut daemon) => daemon.dispatch(request),
+                            Err(_) => ide_server::transport::Response::error(
+                                request.id,
+                                "daemon state is poisoned",
+                            ),
+                        })
+                        .await;
+                    if let Err(err) = result {
+                        tracing::warn!(error = %err, "client connection ended with an error");
+                    }
+                });
             }
             Err(err) => {
                 tracing::error!(error = %err, "failed to accept a client");

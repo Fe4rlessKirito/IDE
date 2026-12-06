@@ -43,21 +43,26 @@
 - **`rushd` daemon protocol + agent turn streaming** — new `ide_server::proto`
   layer on the named-pipe transport: `dispatch` runs typed methods against a
   `Core` (`ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
-  `open_project`, `sessions`, `create_session`, `session`, `save_session`;
-  failures come back as `Response::error`). A `Daemon` owns the `Core` plus a
-  `turns::TurnManager` and adds the turn protocol — `agent_start` spawns the
-  agent run on the runtime and returns immediately, `agent_poll` returns the
-  buffered `AgentEvent`s, the final history and a `done` flag, and `agent_stop`
-  cancels. `AgentEvent` is now serializable. The `rushd` binary boots one
-  `Daemon` and serves clients in a loop; the transport gained a `serve` loop and
-  end-of-stream reporting. Covered by unit tests plus end-to-end
-  `CoreClient`↔`Core` pipe tests, including turn-control polling.
-- **Daemon-backed agent turns in the GUI** (opt-in via `RUSH_DAEMON`) — when set,
-  the GUI runs each turn in the `rushd` daemon over the named pipe
-  (`start_turn_daemon` drives `CoreClient` on a background thread and forwards
-  events to the same `UiMsg` channel as the in-process path), and surfaces an
-  error if the daemon is unreachable. Everything else still uses the in-process
-  `Core`.
+  `open_project`, `sessions`, `create_session`, `session`, `save_session`,
+  `save_messages`; failures come back as `Response::error`). A `Daemon` owns the
+  `Core` plus a `turns::TurnManager` and adds the turn protocol — `agent_start`
+  spawns the agent run on the runtime (with the requested mode) and returns
+  immediately, `agent_poll` returns the buffered `AgentEvent`s, the final
+  history and a `done` flag, and `agent_stop` cancels. `AgentEvent` is now
+  serializable. The `rushd` binary boots one `Daemon` behind a mutex and serves
+  each client on its own task, so several connections can be open at once; the
+  transport gained a `serve` loop and end-of-stream reporting. Covered by unit
+  tests plus end-to-end `CoreClient`↔`Daemon` pipe tests, including turn-control
+  polling.
+- **Daemon-backed agent turns + session persistence in the GUI** (opt-in via
+  `RUSH_DAEMON`) — when set, the GUI runs each turn in the `rushd` daemon over
+  the named pipe (`start_turn_daemon` drives `CoreClient` on a background thread
+  and forwards events to the same `UiMsg` channel as the in-process path), and
+  surfaces an error if the daemon is unreachable. It also keeps a persistent
+  `daemon_client` connection so session listing, creation and message saves go
+  through the daemon too (`project_sessions`/`new_session`/`persist_messages`,
+  falling back to the in-process `Core`). Config, providers and tools still use
+  the in-process `Core`.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.

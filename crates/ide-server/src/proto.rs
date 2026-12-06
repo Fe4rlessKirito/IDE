@@ -37,6 +37,7 @@ pub mod method {
     pub const CREATE_SESSION: &str = "create_session";
     pub const SESSION: &str = "session";
     pub const SAVE_SESSION: &str = "save_session";
+    pub const SAVE_MESSAGES: &str = "save_messages";
     pub const AGENT_START: &str = "agent_start";
     pub const AGENT_POLL: &str = "agent_poll";
     pub const AGENT_STOP: &str = "agent_stop";
@@ -67,6 +68,13 @@ struct SessionParams {
 #[derive(Debug, serde::Deserialize)]
 struct SaveSessionParams {
     session: Session,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct SaveMessagesParams {
+    project_id: ProjectId,
+    session_id: SessionId,
+    messages: Vec<Message>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -124,6 +132,12 @@ fn dispatch_inner(core: &mut Core, method: &str, params: Value) -> Result<Value,
         method::SAVE_SESSION => {
             let params: SaveSessionParams = parse(params)?;
             core.save_session(&params.session).map_err(display)?;
+            Ok(Value::Null)
+        }
+        method::SAVE_MESSAGES => {
+            let params: SaveMessagesParams = parse(params)?;
+            core.save_messages(params.project_id, params.session_id, params.messages)
+                .map_err(display)?;
             Ok(Value::Null)
         }
         other => Err(format!("unknown method: {other}")),
@@ -233,7 +247,7 @@ pub use client::CoreClient;
 
 #[cfg(windows)]
 mod client {
-    use super::{method, Config, Project, ProjectId, Request, Session, Value};
+    use super::{method, Config, Project, ProjectId, Request, Session, SessionId, Value};
 
     /// A typed client for the daemon protocol over a named pipe.
     pub struct CoreClient {
@@ -321,6 +335,25 @@ mod client {
                 serde_json::json!({ "project_id": project_id, "title": title }),
             )
             .await
+        }
+
+        /// Replace a session's messages and persist it.
+        pub async fn save_messages(
+            &mut self,
+            project_id: ProjectId,
+            session_id: SessionId,
+            messages: &[ide_core::message::Message],
+        ) -> Result<(), String> {
+            self.raw(
+                method::SAVE_MESSAGES,
+                serde_json::json!({
+                    "project_id": project_id,
+                    "session_id": session_id,
+                    "messages": messages,
+                }),
+            )
+            .await
+            .map(|_| ())
         }
 
         /// Start an agent turn. Returns once it is running; poll for events.
@@ -508,9 +541,14 @@ mod pipe_tests {
                     .expect("open");
                 let created = client.create_session(id, "hello").await.expect("create");
                 assert_eq!(created.title, "hello");
+                client
+                    .save_messages(id, created.id, &[Message::user("hi there")])
+                    .await
+                    .expect("save");
                 let sessions = client.sessions(id).await.expect("sessions");
                 assert_eq!(sessions.len(), 1);
                 assert_eq!(sessions[0].title, "hello");
+                assert_eq!(sessions[0].messages.len(), 1);
             },
         );
     }

@@ -34,11 +34,13 @@ Pulled forward from later milestones and verified by tests:
   discovery (`connect_with_discovery`) that hides large MCP catalogs behind
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 
-Still open: M9 step 6 (compare input tokens/latency against the baseline), the
-custom rope editor widget, LSP editor wiring (`ide-lsp` foundation landed),
-the daemon GUI split (transport + `proto` dispatch + `CoreClient` + turn
-streaming landed; the GUI runs turns via the daemon behind `RUSH_DAEMON` but
-still links `Core` in-process for the rest), installer/signing.
+Still open: M9 step 6 (compare input tokens/latency against the baseline),
+promoting the custom multi-cursor editor to the default and backing `OpenFile`
+with the rope `TextBuffer`, the daemon GUI split (transport + `proto` dispatch +
+`CoreClient` + turn streaming + session persistence landed; the GUI runs turns
+and sessions via the daemon behind `RUSH_DAEMON` but still links `Core`
+in-process for config/providers/tools and has no approval round-trip),
+installer/signing.
 
 ## M0 — Skeleton ✅ (this commit)
 
@@ -206,10 +208,11 @@ are not a meaningful share of input.
    config/providers/skills/tools/projects/sessions), a `CoreClient`, agent-turn
    streaming (`Daemon` + `turns::TurnManager`: `agent_start`/`agent_poll`/
    `agent_stop` with serializable `AgentEvent`s), and a `rushd` bin that boots
-   one `Daemon` and serves clients in a loop; the GUI runs turns through the
-   daemon with `RUSH_DAEMON=1`; tested with pipe round-trips and an end-to-end
-   `CoreClient`↔`Core` test. Still to do: move the remaining GUI state
-   (config/sessions/tools) onto `CoreClient` and make the daemon the default.)**
+   one `Daemon` behind a mutex, serving each client on its own task; the GUI runs
+   turns through the daemon and persists sessions through a persistent client
+   with `RUSH_DAEMON=1`; tested with pipe round-trips and an end-to-end
+   `CoreClient`↔`Daemon` test. Still to do: move the remaining GUI state
+   (config/providers/tools) onto `CoreClient` and make the daemon the default.)**
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
    diff landed; packaging now emits checksums, `scripts/sign.ps1` handles
    signing, and `installer/rush.nsi` builds a per-user NSIS installer when

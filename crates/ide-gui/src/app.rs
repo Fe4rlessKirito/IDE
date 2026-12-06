@@ -507,6 +507,9 @@ pub struct RushApp {
     /// When set (`RUSH_DAEMON=1`), agent turns run in the `rushd` daemon over
     /// the named pipe instead of in-process.
     daemon: bool,
+    /// A persistent daemon connection used for session persistence when
+    /// `daemon` is set (the daemon serves several clients concurrently).
+    daemon_client: Option<ide_server::proto::CoreClient>,
 
     rt: tokio::runtime::Runtime,
     probe_tx: Sender<(String, String)>,
@@ -712,6 +715,7 @@ impl RushApp {
             terminals: HashMap::new(),
 
             daemon: std::env::var_os("RUSH_DAEMON").is_some(),
+            daemon_client: None,
 
             rt: tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -1059,6 +1063,20 @@ impl RushApp {
             app.send();
         }
 
+        // A persistent daemon connection for session persistence (turns open
+        // their own connection).
+        if app.daemon {
+            app.daemon_client = app
+                .rt
+                .block_on(ide_server::proto::CoreClient::connect(
+                    ide_server::transport::DEFAULT_PIPE,
+                ))
+                .ok();
+            if app.daemon_client.is_none() {
+                tracing::warn!("RUSH_DAEMON set but the daemon is not reachable");
+            }
+        }
+
         app
     }
 
@@ -1246,11 +1264,9 @@ impl RushApp {
 
     fn resume_newest_session(&mut self, project_id: ProjectId) {
         let newest = self
-            .core
-            .sessions(project_id)
-            .iter()
-            .max_by_key(|session| session.updated_ms)
-            .cloned();
+            .project_sessions(project_id)
+            .into_iter()
+            .max_by_key(|session| session.updated_ms);
 
         match newest {
             Some(session) => {
@@ -1260,12 +1276,53 @@ impl RushApp {
                 self.status = format!("resumed “{}”", session.title);
             }
             None => {
-                let session = self.core.create_session(project_id, "New session");
+                let Some(session) = self.new_session(project_id, "New session") else {
+                    return;
+                };
                 self.switch_to_session(session.id);
                 self.ensure_open_chat(session.id);
                 self.chat.clear();
             }
         }
+    }
+
+    /// A project's sessions, from the daemon when enabled else in-process.
+    fn project_sessions(&mut self, project: ProjectId) -> Vec<ide_core::Session> {
+        if let Some(client) = self.daemon_client.as_mut() {
+            if let Ok(sessions) = self.rt.block_on(client.sessions(project)) {
+                return sessions;
+            }
+        }
+        self.core.load_sessions(project);
+        self.core.sessions(project).to_vec()
+    }
+
+    /// Create and persist a session (through the daemon when enabled).
+    fn new_session(&mut self, project: ProjectId, title: &str) -> Option<ide_core::Session> {
+        if let Some(client) = self.daemon_client.as_mut() {
+            if let Ok(session) = self.rt.block_on(client.create_session(project, title)) {
+                return Some(session);
+            }
+        }
+        Some(self.core.create_session(project, title))
+    }
+
+    /// Replace a session's messages and persist it (through the daemon when
+    /// enabled).
+    fn persist_messages(
+        &mut self,
+        project: ProjectId,
+        session: SessionId,
+        messages: Vec<Message>,
+    ) -> Result<(), String> {
+        if let Some(client) = self.daemon_client.as_mut() {
+            return self
+                .rt
+                .block_on(client.save_messages(project, session, &messages));
+        }
+        self.core
+            .save_messages(project, session, messages)
+            .map_err(|err| err.to_string())
     }
 
     /// Start (or restart) the language server for the active project root.
@@ -1984,7 +2041,7 @@ impl RushApp {
                                 (self.active_project, self.session_id)
                             {
                                 if let Err(err) =
-                                    self.core.save_messages(project, session, self.chat.clone())
+                                    self.persist_messages(project, session, self.chat.clone())
                                 {
                                     self.report_error(format!("session save failed: {err}"));
                                 }
@@ -3046,11 +3103,12 @@ impl RushApp {
             }
             "New session" => {
                 if let Some(project_id) = self.active_project {
-                    let session = self.core.create_session(project_id, "New session");
-                    self.switch_to_session(session.id);
-                    self.chat.clear();
-                    self.show_chat_panel = true;
-                    self.show_home = false;
+                    if let Some(session) = self.new_session(project_id, "New session") {
+                        self.switch_to_session(session.id);
+                        self.chat.clear();
+                        self.show_chat_panel = true;
+                        self.show_home = false;
+                    }
                 }
             }
             "Refresh git" => self.refresh_git(),
@@ -3290,7 +3348,7 @@ impl RushApp {
             return;
         };
         // The tab strip shows the open chats of the active project, in order.
-        let sessions: Vec<ide_core::Session> = self.core.sessions(project).to_vec();
+        let sessions: Vec<ide_core::Session> = self.project_sessions(project);
         let open: Vec<ide_core::Session> = self
             .open_chats
             .iter()
@@ -5530,7 +5588,9 @@ impl RushApp {
             return;
         };
         self.active_project = Some(project);
-        let session = self.core.create_session(project, "New session");
+        let Some(session) = self.new_session(project, "New session") else {
+            return;
+        };
         self.switch_to_session(session.id);
         self.ensure_open_chat(session.id);
         self.chat.clear();
