@@ -97,9 +97,10 @@ milestone is done only when those are met and tests cover them.
   machine: rope insert ~0.3–0.75 µs flat from 1k→100k lines vs String insert
   0.36→37 µs (100×); whole-text `text()` is 3.6 µs / 127 µs / 1.9 ms at
   1k/10k/100k (so per-frame highlight must not materialise + lay out the whole
-  file on large files); `char_at` ~0.03 µs. Next: **large-file mode** (disable
-  minimap and rich highlight above a threshold), cache highlight galleys / layout
-  per visible viewport, and avoid whole-file work per frame.
+  file on large files); `char_at` ~0.03 µs. **Large-file mode landed** (>2M chars
+  → plain text, no minimap, header badge). Next: cache highlight galleys /
+  layout per visible viewport, and avoid whole-file work per frame (the
+  `text()` materialisation is still per-frame).
 - **Incremental LSP sync** (range-based `didChange`) so large edits don't resend
   the whole document; debounced.
 - **Editing polish:** draggable scrollbar in the custom editor; auto-indent;

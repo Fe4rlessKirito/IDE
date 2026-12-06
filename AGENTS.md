@@ -75,7 +75,9 @@ diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, s
 the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
 startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
-with a query and highlighted matches). The custom multi-cursor editor is the
+with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
+in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
+mode). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
@@ -255,7 +257,10 @@ redirects the config dir (the harness uses a temp one).
   `TextBuffer::insert/remove/replace` (char indices), and motions use
   `char_to_line`/`line_to_char`/`line_len`/`char_at` so navigation does not
   materialise the whole text. The highlighter,
-  minimap, find and LSP sync read `buffer.text()`. It is enabled by
+  minimap, find and LSP sync read `buffer.text()`. **Large files** (> `LARGE_FILE_CHARS`,
+  2M chars) drop rich highlighting (plain text) and the minimap, since both scan
+  the whole buffer every frame; the header shows `· large file (plain)`. It is
+  enabled by
   `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
   places the caret on click, **anchors a selection on drag** (double-click selects

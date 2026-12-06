@@ -182,6 +182,13 @@ struct Toast {
 /// How long a toast lingers before it dismisses itself.
 const TOAST_LIFETIME: f32 = 9.0;
 
+/// Above this many chars the editor drops rich highlighting and the minimap,
+/// both of which are O(n) over the whole buffer every frame.
+const LARGE_FILE_CHARS: usize = 2_000_000;
+
+/// Cap on one file attached to a chat message.
+const MAX_ATTACH_CHARS: usize = 24_000;
+
 /// One file under review after a turn: its base, its hunks, and which hunks the
 /// user has accepted so far.
 struct ReviewFile {
@@ -1198,6 +1205,17 @@ impl RushApp {
             }
             app.input = "Summarize the attached file.".into();
             app.attach_active_file();
+        }
+        // Open a synthetic large file to exercise large-file mode.
+        if std::env::var_os("RUSH_DEMO_LARGE").is_some() {
+            let path = std::env::temp_dir().join("rush-large-demo.rs");
+            let mut text = String::new();
+            while text.len() < LARGE_FILE_CHARS + 50_000 {
+                text.push_str("pub fn demo(x: u32) -> u32 { x + 1 } // padding padding\n");
+            }
+            if std::fs::write(&path, text).is_ok() {
+                app.open_file(path);
+            }
         }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
@@ -2340,7 +2358,6 @@ impl RushApp {
             return;
         }
         let mut text = file.buffer.text();
-        const MAX_ATTACH_CHARS: usize = 24_000;
         if text.chars().count() > MAX_ATTACH_CHARS {
             text = text.chars().take(MAX_ATTACH_CHARS).collect();
             text.push_str("\n… (truncated)");
@@ -4397,8 +4414,19 @@ impl RushApp {
             return;
         };
 
+        // Large files degrade gracefully: plain text (no per-frame highlight) and
+        // no minimap, both of which are O(n) over the whole buffer each frame.
+        let large_file = self.files[index].buffer.len_chars() > LARGE_FILE_CHARS;
+
         ui.horizontal(|ui| {
             self.breadcrumb(ui, index);
+            if large_file {
+                ui.label(
+                    egui::RichText::new("· large file (plain)")
+                        .color(theme::MUTED)
+                        .size(10.5),
+                );
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::ghost_button(ui, "Save").clicked() {
                     self.save_file();
@@ -4490,7 +4518,10 @@ impl RushApp {
             }
         }
 
-        let language = Language::from_path(&self.files[index].path);
+        let mut language = Language::from_path(&self.files[index].path);
+        if large_file {
+            language = Language::Plain;
+        }
         let goto_line = self.pending_goto_line.take();
         let goto_caret = self.pending_caret.take();
         let mut changed = false;
@@ -4535,8 +4566,12 @@ impl RushApp {
             };
 
             let available = ui.available_size();
-            let minimap_width = 70.0;
-            let body_width = (available.x - minimap_width - 8.0).max(120.0);
+            let minimap_width = if large_file { 0.0 } else { 70.0 };
+            let body_width = if large_file {
+                available.x
+            } else {
+                (available.x - minimap_width - 8.0).max(120.0)
+            };
             let mut scroll_y = 0.0;
             let mut content_height = 0.0;
             let mut viewport_height = 0.0;
@@ -4564,16 +4599,18 @@ impl RushApp {
                     },
                 );
                 ui.add_space(4.0);
-                minimap_target = draw_minimap(
-                    ui,
-                    &self.files[index].buffer.text(),
-                    egui::vec2(minimap_width, available.y),
-                    scroll_y,
-                    viewport_height,
-                    content_height,
-                    &error_lines,
-                    &warn_lines,
-                );
+                if !large_file {
+                    minimap_target = draw_minimap(
+                        ui,
+                        &self.files[index].buffer.text(),
+                        egui::vec2(minimap_width, available.y),
+                        scroll_y,
+                        viewport_height,
+                        content_height,
+                        &error_lines,
+                        &warn_lines,
+                    );
+                }
             });
 
             // Click-to-scroll from the minimap: set the editor's scroll offset.
@@ -4618,9 +4655,13 @@ impl RushApp {
             };
 
             self.editor_rect = Some(ui.available_rect_before_wrap());
-            let minimap_width = 70.0;
+            let minimap_width = if large_file { 0.0 } else { 70.0 };
             let available = ui.available_size();
-            let body_width = (available.x - minimap_width - 8.0).max(120.0);
+            let body_width = if large_file {
+                available.x
+            } else {
+                (available.x - minimap_width - 8.0).max(120.0)
+            };
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(body_width, available.y),
@@ -4688,16 +4729,18 @@ impl RushApp {
                     },
                 );
                 ui.add_space(4.0);
-                minimap_click = draw_minimap(
-                    ui,
-                    text.as_str(),
-                    egui::vec2(minimap_width, available.y),
-                    scroll_offset,
-                    viewport_height,
-                    content_height,
-                    &error_lines,
-                    &warn_lines,
-                );
+                if !large_file {
+                    minimap_click = draw_minimap(
+                        ui,
+                        text.as_str(),
+                        egui::vec2(minimap_width, available.y),
+                        scroll_offset,
+                        viewport_height,
+                        content_height,
+                        &error_lines,
+                        &warn_lines,
+                    );
+                }
             });
         }
         self.editor_content_height = content_height;

@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Large-file mode** — files over ~2M characters (the constant
+  `LARGE_FILE_CHARS`) render as plain text with no minimap, because rich
+  highlighting and the minimap both scan the whole buffer every frame; the
+  breadcrumb shows `· large file (plain)`. Verified with a 2.05M-char synthetic
+  file (`RUSH_DEMO_LARGE`).
 - **Attach the active file to a message** — the composer's `+` adds the current
   file's contents as context (a removable chip above the field); send folds it
   into the user turn inside an `<attachment name="…">` block, capped at 24k
