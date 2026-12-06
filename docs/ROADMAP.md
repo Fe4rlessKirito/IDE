@@ -36,12 +36,11 @@ Pulled forward from later milestones and verified by tests:
 
 Still open: M9 step 6 (compare input tokens/latency against the baseline),
 promoting the custom multi-cursor editor to the default and backing `OpenFile`
-with the rope `TextBuffer`, the daemon GUI split (transport + `proto` dispatch +
-`CoreClient` + turn streaming + session persistence + approval round-trips +
-**reattach to a running turn across a GUI restart** landed; the GUI runs turns
-and sessions via the daemon behind `RUSH_DAEMON` and auto-starts it, but still
-links `Core` in-process for config/providers/MCP connects),
-installer/signing.
+with the rope `TextBuffer`, installer/signing. The daemon GUI split is **done**
+(transport + `proto` dispatch + `CoreClient` + turn streaming + session
+persistence + approval round-trips + reattach, and the daemon is **on by
+default** with safe in-process fallback; provider probes stay in-process and MCP
+changes restart the daemon).
 
 ## M0 — Skeleton ✅ (this commit)
 
@@ -211,12 +210,13 @@ are not a meaningful share of input.
    `agent_stop` with serializable `AgentEvent`s), and a `rushd` bin that boots
    one `Daemon` behind a mutex, serving each client on its own task; the GUI runs
    turns and persists sessions through the daemon, Ask-mode approvals round-trip
-   over the pipe, and the daemon journals each turn so a **restarted GUI
-   reattaches to a still-running turn**, with `RUSH_DAEMON=1` (it auto-starts the
-   daemon); tested with pipe round-trips, an end-to-end `CoreClient`↔`Daemon`
-   test, an approval round-trip, and a kill-the-GUI/relaunch reattach check.
-   Still to do: move the remaining GUI state (config/providers/MCP connects) onto
-   `CoreClient` and make the daemon the default.)**
+   over the pipe, the daemon journals each turn so a **restarted GUI reattaches
+   to a still-running turn**, and **the daemon is on by default** (started before
+   any project/session work, in-process fallback if `rushd` is absent;
+   `RUSH_DAEMON=0` opts out and the demo harness stays in-process); tested with
+   pipe round-trips, an end-to-end `CoreClient`↔`Daemon` test, an approval
+   round-trip, and a kill-the-GUI/relaunch reattach check. Provider probes stay
+   in-process (the config source) and runtime MCP changes restart the daemon.)**
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
    diff landed; packaging now emits checksums, `scripts/sign.ps1` handles
    signing, and `installer/rush.nsi` builds a per-user NSIS installer when

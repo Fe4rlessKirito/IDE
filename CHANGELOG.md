@@ -69,6 +69,13 @@
   turn running instead of losing it. `agent_start` refuses a second turn while
   one is live. Verified end-to-end by starting a hung turn, killing the GUI and
   relaunching it against the same daemon.
+- **Daemon on by default** — agent turns run in `rushd` out of the box: the GUI
+  connects/starts it **before** any project/session work (so both sides agree on
+  state) and falls back to in-process if `rushd` is missing. `RUSH_DAEMON=0`
+  forces in-process; the `RUSH_DEMO*` visual harness stays in-process for
+  deterministic shots. Runtime MCP changes push the config and restart the daemon
+  so its turns see them; provider probes and model listing stay in-process (that
+  `Core` is the config source and is always fresh).
 - **Daemon-backed agent turns + session persistence in the GUI** (opt-in via
   `RUSH_DAEMON`) — when set, the GUI runs each turn in the `rushd` daemon over
   the named pipe (`start_turn_daemon` drives `CoreClient` on a background thread

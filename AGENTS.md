@@ -74,8 +74,9 @@ sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
 diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
 the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
 startup, for headless agent-path checks). `RUSH_CUSTOM_EDITOR` switches the
-editor to the custom multi-cursor widget. `RUSH_DAEMON` runs agent turns in the
-`rushd` daemon over the pipe instead of in-process. `RUSH_CONFIG_DIR`
+editor to the custom multi-cursor widget. Agent turns run in the `rushd` daemon
+over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
+`RUSH_DEMO*` flag keeps the demo harness in-process). `RUSH_CONFIG_DIR`
 redirects the config dir (the harness uses a temp one).
 
 ## 4. The loop we work in
@@ -209,23 +210,30 @@ redirects the config dir (the harness uses a temp one).
   once. Tested with a pipe round-trip, an end-to-end `CoreClient`↔`Daemon` test,
   turn-control polling, an approval round-trip, and journal replay for a late
   client (`#[cfg(all(test, windows))]`).
-  With `RUSH_DAEMON=1` the GUI runs turns through the daemon (`start_turn_daemon`
+  With the daemon enabled the GUI runs turns through it (`start_turn_daemon`
   spawns a thread that drives `CoreClient` and forwards events to the same `UiMsg`
   channel; approvals surface as `UiMsg::Approval` and the decision goes back as
   `agent_approve`) and keeps a persistent `daemon_client` connection for session
   persistence (`project_sessions`/`new_session`/`persist_messages` route to it,
   else fall back to the in-process `Core`). `connect_or_spawn_daemon` starts
   `rushd` (the binary next to the GUI) when the pipe is not already served, so
-  `RUSH_DAEMON=1` works on its own; the daemon is left running. On startup
+  it works on its own; the daemon is left running. **The daemon is on by
+  default** (`daemon_enabled`: `RUSH_DAEMON=0/false/off` turns it off,
+  `RUSH_DAEMON=1` forces it on; any `RUSH_DEMO*` flag keeps the visual harness
+  in-process for deterministic shots unless forced). The connection is opened
+  **before** any project/session work in `RushApp::new`, so both sides agree on
+  state; if `rushd` is missing it falls back to in-process turns. On startup
   `reattach_daemon_turn` calls `agent_status` and, if a turn is still live,
   restores the chat from `status.input`, marks the UI busy and resumes polling
   from `0` — so **closing and reopening the window keeps an in-flight turn**.
   The GUI's `save_config` pushes the config to the daemon after any
-  save, so provider/key edits reach running daemon turns. What is still
-  in-process: provider probes, live MCP connects (the daemon only connects the
-  MCP servers in config at boot), and the editor/LSP/session-UI state. Next is
-  moving MCP connect + remaining reads onto the client and making the daemon the
-  default.
+  save, so provider/key edits reach running daemon turns. Provider **probes and
+  model listing stay in-process**: the in-process `Core` is the config source and
+  calls `reload_providers` on edits, so it is always fresh, and the daemon gets
+  the same config via `set_config`. **MCP**: the daemon connects the configured
+  servers at boot; a runtime MCP change pushes the config and restarts the daemon
+  (`restart_daemon`) so its turns pick it up. Remaining in-process: the
+  editor/LSP/session-UI state.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,

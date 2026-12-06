@@ -748,7 +748,7 @@ impl RushApp {
             workspaces: HashMap::new(),
             terminals: HashMap::new(),
 
-            daemon: std::env::var_os("RUSH_DAEMON").is_some(),
+            daemon: daemon_enabled(),
             daemon_client: None,
 
             rt: tokio::runtime::Builder::new_multi_thread()
@@ -778,6 +778,16 @@ impl RushApp {
             palette_query: String::new(),
             palette_index: 0,
         };
+
+        // Connect (or start) the daemon up front, before any project/session
+        // work, so the GUI and the process that runs agent turns stay in sync.
+        if app.daemon {
+            app.daemon_client = app.connect_or_spawn_daemon();
+            if app.daemon_client.is_none() {
+                tracing::warn!("daemon unavailable; falling back to in-process turns");
+                app.daemon = false;
+            }
+        }
 
         let prefs = app.core.config().ui.clone();
         app.mode = AgentMode::from_key(&prefs.default_mode);
@@ -1090,14 +1100,6 @@ impl RushApp {
                 sticky: true,
             });
         }
-        // Establish the daemon connection (starting `rushd` if needed) before
-        // any turn is kicked off below.
-        if app.daemon {
-            app.daemon_client = app.connect_or_spawn_daemon();
-            if app.daemon_client.is_none() {
-                tracing::warn!("RUSH_DAEMON set but the daemon is not reachable");
-            }
-        }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
         // turn.
@@ -1149,6 +1151,26 @@ impl RushApp {
         self.rt
             .block_on(ide_server::proto::CoreClient::connect(pipe))
             .ok()
+    }
+
+    /// Restart the daemon so it re-reads config-derived state (notably the MCP
+    /// server list) at boot. Any in-flight turn is lost; callers use this for
+    /// deliberate settings changes.
+    fn restart_daemon(&mut self) {
+        if !self.daemon {
+            return;
+        }
+        self.daemon_client = None;
+        #[cfg(windows)]
+        let _ = std::process::Command::new("taskkill")
+            .args(["/IM", "rushd.exe", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        self.daemon_client = self.connect_or_spawn_daemon();
+        self.daemon = self.daemon_client.is_some();
     }
 
     /// Persist the config in-process and, in daemon mode, push it to the daemon
@@ -3209,6 +3231,12 @@ impl RushApp {
             .collect();
         self.mcp_rx = Some(spawn_mcp_connect(configs));
         self.status = "connecting mcp…".into();
+        // The daemon connects MCP servers at boot; push the new config and
+        // restart it so its turns see the change too.
+        if self.daemon {
+            self.save_config();
+            self.restart_daemon();
+        }
     }
 
     fn save_all(&mut self) {
@@ -9021,6 +9049,18 @@ fn nonempty(value: &str) -> Option<String> {
         None
     } else {
         Some(trimmed.to_string())
+    }
+}
+
+/// Whether to run agent turns in the `rushd` daemon. Defaults on for normal
+/// use; `RUSH_DAEMON=0` forces it off and `RUSH_DAEMON=1` forces it on. The
+/// visual demo harness (`RUSH_DEMO*`) stays in-process for deterministic shots
+/// unless forced on explicitly.
+fn daemon_enabled() -> bool {
+    match std::env::var("RUSH_DAEMON").ok().as_deref() {
+        Some("0") | Some("false") | Some("off") => false,
+        Some("1") | Some("true") | Some("on") => true,
+        _ => !std::env::vars().any(|(key, _)| key.starts_with("RUSH_DEMO")),
     }
 }
 
