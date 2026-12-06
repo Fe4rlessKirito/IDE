@@ -54,6 +54,12 @@
   transport gained a `serve` loop and end-of-stream reporting. Covered by unit
   tests plus end-to-end `CoreClient`↔`Daemon` pipe tests, including turn-control
   polling.
+- **Approvals over the daemon pipe** — Ask-mode tools approve round-trips: the
+  turn manager owns the agent's approval channel, `agent_poll` surfaces a
+  blocked tool as `approval: { tool, path, preview }`, and a new `agent_approve`
+  request answers it (the GUI shows the usual approval dialog and sends the
+  decision back). Stopping a turn also denies a pending approval so the tool
+  unblocks. Covered by a turn-manager approval test.
 - **Daemon-backed agent turns + session persistence in the GUI** (opt-in via
   `RUSH_DAEMON`) — when set, the GUI runs each turn in the `rushd` daemon over
   the named pipe (`start_turn_daemon` drives `CoreClient` on a background thread

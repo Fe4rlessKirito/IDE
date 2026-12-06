@@ -29,6 +29,8 @@ use ide_terminal::Terminal;
 /// Messages from the agent worker thread back to the UI thread.
 enum UiMsg {
     Event(AgentEvent),
+    /// A tool in the daemon turn is waiting for approval.
+    Approval(ide_server::turns::ApprovalView),
     Done(Result<Vec<Message>, String>),
 }
 
@@ -36,6 +38,34 @@ struct McpResult {
     direct: Vec<Arc<dyn Tool>>,
     discovery: Option<Arc<ide_agent::McpDiscovery>>,
     errors: Vec<(String, String)>,
+}
+
+/// A tool awaiting the user's approval, from the in-process agent or the daemon.
+struct PendingApproval {
+    tool: String,
+    path: Option<String>,
+    preview: String,
+    responder: ApprovalSink,
+}
+
+/// Where an approval decision goes: straight back to the in-process gate, or to
+/// the daemon turn's thread (which forwards it as `agent_approve`).
+enum ApprovalSink {
+    Local(std::sync::mpsc::SyncSender<bool>),
+    Daemon(Sender<bool>),
+}
+
+impl ApprovalSink {
+    fn send(&self, decision: bool) {
+        match self {
+            ApprovalSink::Local(tx) => {
+                let _ = tx.send(decision);
+            }
+            ApprovalSink::Daemon(tx) => {
+                let _ = tx.send(decision);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -444,7 +474,10 @@ pub struct RushApp {
     rx: Option<Receiver<UiMsg>>,
     mcp_rx: Option<Receiver<McpResult>>,
     approval_rx: Option<Receiver<ApprovalRequest>>,
-    pending_approval: Option<ApprovalRequest>,
+    pending_approval: Option<PendingApproval>,
+    /// Sends an approval decision to a daemon turn (its thread forwards it to
+    /// `agent_approve`).
+    daemon_approval_tx: Option<Sender<bool>>,
 
     /// Last status message. Kept for future surfacing (the footer is gone).
     #[allow(dead_code)]
@@ -678,6 +711,7 @@ impl RushApp {
             mcp_rx,
             approval_rx: None,
             pending_approval: None,
+            daemon_approval_tx: None,
             status: "ready".into(),
             toast: None,
             show_settings: false,
@@ -1894,8 +1928,9 @@ impl RushApp {
 
     /// Run the turn in the `rushd` daemon (over the named pipe) and forward its
     /// events to the same `UiMsg` channel the in-process path uses. Enabled by
-    /// `RUSH_DAEMON`. State that would need an approval round-trip (Ask mode) is
-    /// not yet carried over the wire; the daemon proceeds headless.
+    /// `RUSH_DAEMON`. Ask-mode approvals round-trip: the daemon surfaces a
+    /// pending prompt in `agent_poll`, this thread forwards it to the UI, and the
+    /// user's decision goes back as `agent_approve`.
     fn start_turn_daemon(&mut self, text: String) {
         let provider = self.provider_id.clone();
         let model = self.model.clone();
@@ -1910,6 +1945,7 @@ impl RushApp {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.approval_rx = None;
         self.pending_approval = None;
+        self.daemon_approval_tx = None;
         self.change_ledger.clear();
 
         self.chat.push(Message::user(text));
@@ -1926,6 +1962,8 @@ impl RushApp {
         let cancel = self.cancel.clone();
         let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
         let ui_tx: Sender<UiMsg> = tx;
+        let (approval_tx, approval_rx) = std::sync::mpsc::channel::<bool>();
+        self.daemon_approval_tx = Some(approval_tx);
 
         std::thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -1962,6 +2000,8 @@ impl RushApp {
                 }
 
                 let mut stopping = false;
+                // The prompt last shown to the UI, so each is forwarded once.
+                let mut shown: Option<ide_server::turns::ApprovalView> = None;
                 loop {
                     if !stopping && cancel.load(Ordering::SeqCst) {
                         stopping = true;
@@ -1971,6 +2011,21 @@ impl RushApp {
                         Ok(poll) => {
                             for event in poll.events {
                                 if ui_tx.send(UiMsg::Event(event)).is_err() {
+                                    return;
+                                }
+                            }
+                            // Surface a newly blocked tool to the UI.
+                            if poll.approval != shown {
+                                if let Some(view) = &poll.approval {
+                                    if ui_tx.send(UiMsg::Approval(view.clone())).is_err() {
+                                        return;
+                                    }
+                                }
+                                shown = poll.approval.clone();
+                            }
+                            // Carry the user's decision back to the daemon.
+                            if let Ok(decision) = approval_rx.try_recv() {
+                                if client.agent_approve(decision).await.is_err() {
                                     return;
                                 }
                             }
@@ -1999,6 +2054,10 @@ impl RushApp {
 
     fn stop_agent(&mut self) {
         self.cancel.store(true, Ordering::SeqCst);
+        // Unblock a tool that is waiting on approval so the stop takes effect.
+        if let Some(pending) = self.pending_approval.take() {
+            pending.responder.send(false);
+        }
         self.status = "stopping…".into();
     }
 
@@ -2053,10 +2112,24 @@ impl RushApp {
                     AgentEvent::TurnDone => {}
                     AgentEvent::Error(err) => self.report_error(format!("agent error: {err}")),
                 },
+                UiMsg::Approval(view) => {
+                    if self.pending_approval.is_none() {
+                        if let Some(tx) = self.daemon_approval_tx.clone() {
+                            self.status = format!("approval needed: {}", view.tool);
+                            self.pending_approval = Some(PendingApproval {
+                                tool: view.tool,
+                                path: view.path,
+                                preview: view.preview,
+                                responder: ApprovalSink::Daemon(tx),
+                            });
+                        }
+                    }
+                }
                 UiMsg::Done(result) => {
                     self.busy = false;
                     self.rx = None;
                     self.approval_rx = None;
+                    self.daemon_approval_tx = None;
                     self.streaming.clear();
                     self.reasoning.clear();
                     self.activity.clear();
@@ -2139,7 +2212,12 @@ impl RushApp {
         };
         if let Some(request) = received {
             self.status = format!("approval needed: {}", request.tool);
-            self.pending_approval = Some(request);
+            self.pending_approval = Some(PendingApproval {
+                tool: request.tool,
+                path: request.path,
+                preview: request.preview,
+                responder: ApprovalSink::Local(request.responder),
+            });
         }
     }
 

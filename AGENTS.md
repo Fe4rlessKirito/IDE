@@ -189,23 +189,27 @@ redirects the config dir (the harness uses a temp one).
   `save_messages` (errors become `Response::error`). `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
   `Core::agent(..).run` on the runtime with the requested mode, returns at once),
-  `agent_poll` (returns `{ events: [AgentEvent], done, messages }` since the last
-  poll — `messages` is the grown history, present once on the poll that reports
-  done) and `agent_stop` (sets the cancel flag). `AgentEvent` is
+  `agent_poll` (returns `{ events: [AgentEvent], done, messages, approval }` since
+  the last poll — `messages` is the grown history, present once on the poll that
+  reports done, and `approval` is a pending Ask-mode prompt), `agent_approve`
+  (answers that prompt) and `agent_stop` (sets the cancel flag). The turn manager
+  owns the approval channel: `poll` surfaces a blocked tool's `ApprovalView` and
+  `approve` sends the decision so the tool can proceed. `AgentEvent` is
   `Serialize`/`Deserialize`. `CoreClient` is the typed pipe client. The `rushd`
   bin boots one `Daemon` behind an `Arc<Mutex>` and serves each client on its own
   task (requests serialize on the mutex), so several connections can be open at
   once. Tested with a pipe round-trip, an end-to-end `CoreClient`↔`Daemon` test,
-  and turn-control polling (`#[cfg(all(test, windows))]`). With `RUSH_DAEMON=1`
-  the GUI runs turns through the daemon (`start_turn_daemon` spawns a thread that
-  drives `CoreClient` and forwards events to the same `UiMsg` channel) and keeps
-  a persistent `daemon_client` connection for session persistence
-  (`project_sessions`/`new_session`/`persist_messages` route to it, else fall back
-  to the in-process `Core`). `connect_or_spawn_daemon` starts `rushd` (the binary
-  next to the GUI) when the pipe is not already served, so `RUSH_DAEMON=1` works
-  on its own; the daemon is left running so the GUI can reattach.
-  Config/providers/tools still use the in-process `Core`; next is moving those
-  onto the client and making the daemon the default.
+  turn-control polling and an approval round-trip (`#[cfg(all(test, windows))]`).
+  With `RUSH_DAEMON=1` the GUI runs turns through the daemon (`start_turn_daemon`
+  spawns a thread that drives `CoreClient` and forwards events to the same `UiMsg`
+  channel; approvals surface as `UiMsg::Approval` and the decision goes back as
+  `agent_approve`) and keeps a persistent `daemon_client` connection for session
+  persistence (`project_sessions`/`new_session`/`persist_messages` route to it,
+  else fall back to the in-process `Core`). `connect_or_spawn_daemon` starts
+  `rushd` (the binary next to the GUI) when the pipe is not already served, so
+  `RUSH_DAEMON=1` works on its own; the daemon is left running so the GUI can
+  reattach. Config/providers/tools still use the in-process `Core`; next is
+  moving those onto the client and making the daemon the default.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,

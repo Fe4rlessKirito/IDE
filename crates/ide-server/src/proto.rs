@@ -40,6 +40,7 @@ pub mod method {
     pub const SAVE_MESSAGES: &str = "save_messages";
     pub const AGENT_START: &str = "agent_start";
     pub const AGENT_POLL: &str = "agent_poll";
+    pub const AGENT_APPROVE: &str = "agent_approve";
     pub const AGENT_STOP: &str = "agent_stop";
 }
 
@@ -87,6 +88,11 @@ struct AgentStartParams {
     /// `"plan"` / `"ask"` / `"auto"`; defaults to ask.
     #[serde(default)]
     mode: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AgentApproveParams {
+    approve: bool,
 }
 
 /// Run one request against the core. Failures become `Response::error`, so the
@@ -187,6 +193,7 @@ impl Daemon {
         match request.method.as_str() {
             method::AGENT_START => self.agent_start(request),
             method::AGENT_POLL => self.agent_poll(request),
+            method::AGENT_APPROVE => self.agent_approve(request),
             method::AGENT_STOP => self.agent_stop(request),
             _ => dispatch(&mut self.core, request),
         }
@@ -209,9 +216,21 @@ impl Daemon {
 
         let cancel = Arc::new(AtomicBool::new(false));
         let agent = agent.with_cancel(cancel.clone());
+        // In Ask mode the agent blocks on an approval gate; its prompts are
+        // carried to the client through the turn manager.
+        let (agent, approvals) = match params.mode.as_deref() {
+            Some("ask") | None => {
+                let (gate, rx) = ide_agent::approval_channel();
+                (
+                    agent.with_mode(PermissionMode::Ask).with_approvals(gate),
+                    Some(rx),
+                )
+            }
+            _ => (agent, None),
+        };
         let (tx, rx) = unbounded_channel();
         let finished = Arc::new(Mutex::new(None));
-        self.turns = TurnManager::begin(rx, cancel, finished.clone());
+        self.turns = TurnManager::begin(rx, cancel, finished.clone(), approvals);
         let messages = params.messages;
         tokio::spawn(async move {
             // Keep a sender alive so the channel only closes (marking the turn
@@ -233,6 +252,16 @@ impl Daemon {
             Ok(value) => Response::ok(request.id, value),
             Err(err) => Response::error(request.id, display(err)),
         }
+    }
+
+    /// Answer the pending approval, letting the blocked tool proceed or fail.
+    fn agent_approve(&mut self, request: Request) -> Response {
+        let params: AgentApproveParams = match parse(request.params) {
+            Ok(params) => params,
+            Err(err) => return Response::error(request.id, err),
+        };
+        self.turns.approve(params.approve);
+        Response::ok(request.id, Value::Null)
     }
 
     /// Ask the running turn to stop.
@@ -382,6 +411,16 @@ mod client {
         /// Drain the events buffered since the last poll.
         pub async fn agent_poll(&mut self) -> Result<crate::turns::TurnPoll, String> {
             self.get(method::AGENT_POLL, Value::Null).await
+        }
+
+        /// Answer the pending approval, letting the blocked tool proceed.
+        pub async fn agent_approve(&mut self, approve: bool) -> Result<(), String> {
+            self.raw(
+                method::AGENT_APPROVE,
+                serde_json::json!({ "approve": approve }),
+            )
+            .await
+            .map(|_| ())
         }
 
         /// Ask the running turn to stop.
@@ -581,6 +620,8 @@ mod pipe_tests {
                     .await
                     .is_err());
                 assert!(client.agent_stop().await.is_ok());
+                // Answering an approval when nothing is pending is a no-op.
+                assert!(client.agent_approve(true).await.is_ok());
             },
         );
     }
