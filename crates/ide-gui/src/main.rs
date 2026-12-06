@@ -2,6 +2,7 @@
 
 mod app;
 mod backup;
+mod crash;
 mod editor;
 mod highlight;
 mod icons;
@@ -12,6 +13,8 @@ mod theme;
 use app::RushApp;
 
 fn main() -> eframe::Result<()> {
+    crash::install_hook();
+
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
         println!("rush {}", env!("CARGO_PKG_VERSION"));
         return Ok(());

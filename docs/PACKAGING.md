@@ -40,6 +40,19 @@ The installer is **per-user** (no admin): it installs to
 `%LOCALAPPDATA%\Programs\Rush IDE`, adds a Start Menu shortcut, writes an
 uninstall entry under `HKCU`, and ships an `uninstall.exe`. NSIS is free.
 
+## Updating
+
+`scripts/update.ps1` applies an unsigned release with checksum verification:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/update.ps1 -Repo owner/name -Version 0.2.0
+powershell -ExecutionPolicy Bypass -File scripts/update.ps1 -Repo owner/name -Version 0.2.0 -DryRun
+```
+
+It downloads `rush-ide-<version>-windows-x64.zip` and its `.sha256` from the
+release, verifies the hash, extracts, and replaces `rush.exe`/`rushd.exe` in the
+install dir (`-DryRun` verifies only). Restart Rush to pick up the new build.
+
 ## Notes
 
 - The GUI runs agent turns in `rushd` by default (spawning the `rushd.exe` next

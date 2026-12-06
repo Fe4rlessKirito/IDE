@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Platform hardening (v0.6)** — panics now write a local dump under
+  `<config>/crashes/crash-<ts>.log` (nothing is uploaded); the daemon's named
+  pipe is created with `reject_remote_clients(true)` so only this machine can
+  connect; and `scripts/update.ps1` downloads an unsigned release, **verifies its
+  SHA-256**, and replaces `rush.exe`/`rushd.exe` (`-DryRun` verifies only).
 - **Keybinding editor** — Settings → Controls lets you rebind Save, Close,
   Command palette, Find, Send and Toggle terminal; specs (like `ctrl+shift+s`)
   persist in `UiPrefs::keybindings` and are matched via `parse_key_spec`. Other

@@ -192,12 +192,14 @@ milestone is done only when those are met and tests cover them.
 - **Finish daemon parity:** MCP connect and provider probe/list over the pipe (the
   last in-process Core calls), live reload on config change; the GUI holds no
   provider clients for turns.
-- **Crash handling:** local crash dump + optional, opt-in diagnostics (no paid
-  service — write to a local file the user can share); structured log viewer.
-- **Auto-update:** unsigned self-update from GitHub Releases with SHA-256
-  verification, per-user, no admin; keep the portable zip as the fallback.
-- **Security:** named-pipe ACL so only the user can connect; secrets stay in env;
-  document proxy/custom-CA support for corporate networks.
+- **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
+  Remaining: structured log viewer, opt-in upload.
+- **Auto-update:** ✅ `scripts/update.ps1 -Repo -Version` downloads a release,
+  verifies SHA-256, and replaces the binaries (`-DryRun` verifies only).
+  Remaining: an in-app "Check for updates" once a release repo is set.
+- **Security:** ✅ the named pipe rejects remote clients
+  (`reject_remote_clients(true)`); ✅ secrets stay in env. Remaining: full
+  per-user pipe ACL (security descriptor); document proxy/custom-CA support.
 - **Exit:** kill any component and recover; update installs a new build and
   relaunches preserving state; a second local user can't talk to the pipe.
 

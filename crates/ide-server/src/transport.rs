@@ -73,7 +73,10 @@ pub mod windows {
     impl Server {
         /// Create a pipe instance and wait for a client to connect.
         pub async fn accept(name: &str) -> io::Result<Self> {
-            let pipe = ServerOptions::new().create(name)?;
+            let pipe = ServerOptions::new()
+                // Only this machine may talk to the daemon.
+                .reject_remote_clients(true)
+                .create(name)?;
             pipe.connect().await?;
             Ok(Self { pipe })
         }

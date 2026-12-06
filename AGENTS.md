@@ -192,18 +192,23 @@ redirects the config dir (the harness uses a temp one).
   startup `backup::scan` feeds `pending_restore` and `restore_window` offers
   **Restore / Discard / Cancel**; backups are removed on save, close, and
   quit-discard. This is the safety net for a crash or force-quit with unsaved
-  edits (the save/discard prompt only covers a normal close).
+  edits (the save/discard prompt only covers a normal close). Separately, a panic
+  hook (`crash.rs`) writes `<config>/crashes/crash-<ts>.log`.
 - **Packaging**: `scripts/package.ps1` builds the workspace and writes
   `dist/rush-ide-<version>/` (rush.exe, rushd.exe, docs, `SHA256SUMS.txt`) plus a
   `.zip` and `.zip.sha256`. The portable zip + checksums is the supported
   distribution (verified: the extracted app runs and auto-spawns its bundled
   `rushd.exe`). Binaries ship **unsigned** — code signing was removed (see §8).
-  `installer/rush.nsi` is a per-user NSIS installer built when `makensis.exe` is
+  `scripts/update.ps1 -Repo owner/name -Version x.y.z` downloads a release,
+  verifies its SHA-256, and replaces `rush.exe`/`rushd.exe` (`-DryRun` verifies
+  only). `installer/rush.nsi` is a per-user NSIS installer built when `makensis.exe` is
   present. See `docs/PACKAGING.md`.
 - **`rushd` daemon (`ide-server`)**: `transport` is newline-delimited JSON-RPC
   over a Windows named pipe (`DEFAULT_PIPE = \\.\pipe\rushd`): `Request { id,
   method, params }`, `Response { id, result, error }`, `windows::Server::accept`
   + `serve`/`serve_one`, and a retrying `windows::Client::connect` + `call`.
+  The server creates the pipe with **`reject_remote_clients(true)`** so only this
+  machine can connect.
   `proto` is the typed method layer: `dispatch(&mut Core, Request) -> Response`
   handles `ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
   `open_project`, `sessions`, `create_session`, `session`, `save_session`,
