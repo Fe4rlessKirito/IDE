@@ -34,11 +34,11 @@ Pulled forward from later milestones and verified by tests:
   discovery (`connect_with_discovery`) that hides large MCP catalogs behind
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`.
 
-Still open: M9 step 6 (compare input tokens/latency against the baseline),
+Still open: M9 step 6 (compare input tokens/latency against the baseline), and
 backing `OpenFile` with the rope `TextBuffer` (the custom multi-cursor editor is
-now the default; see below). Packaging is done for the free path (portable zip +
-checksums, optional NSIS installer); a **trusted** code signature is
-deliberately not pursued (costs money — see below). The daemon GUI split is **done**
+now the default; see below). Packaging is **done**: unsigned portable zip +
+checksums, optional free NSIS installer; code signing was removed (costs money —
+see below). The daemon GUI split is **done**
 (transport + `proto` dispatch + `CoreClient` + turn streaming + session
 persistence + approval round-trips + reattach, and the daemon is **on by
 default** with safe in-process fallback; provider probes stay in-process and MCP
@@ -143,7 +143,8 @@ applied.
 
 - Startup budget (< 200 ms to first frame on Windows), incremental config load.
 - Memory budget and profiling; allocator choice.
-- Installers (MSI/NSIS), auto-update, code signing.
+- Installers (MSI/NSIS), auto-update. (No code signing — removed; unsigned
+  releases + checksums.)
 - Crash reporting and structured logs.
 
 ## M9 — Safe tools & context economy
@@ -220,11 +221,10 @@ are not a meaningful share of input.
    pipe round-trips, an end-to-end `CoreClient`↔`Daemon` test, an approval
    round-trip, and a kill-the-GUI/relaunch reattach check. Provider probes stay
    in-process (the config source) and runtime MCP changes restart the daemon.)**
-5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
-   diff landed; packaging emits checksums, `installer/rush.nsi` builds a per-user
-   NSIS installer when `makensis` is present, and the portable zip is the
-   supported distribution — verified end to end (the extracted app runs and
-   auto-starts its bundled `rushd.exe`). Code signing is deliberately **not
-   bought**: a trusted cert costs money, so releases are unsigned + checksummed
-   and `scripts/sign.ps1` only serves a user who supplies their own cert. See
-   §8 "Rejected".)**
+5. Installer (MSI/NSIS); side-by-side diff view. **(Side-by-side diff landed;
+   packaging emits checksums, `installer/rush.nsi` builds a per-user NSIS
+   installer when `makensis` is present, and the portable zip is the supported
+   distribution — verified end to end (the extracted app runs and auto-starts its
+   bundled `rushd.exe`). Code signing was **removed** (a trusted cert costs money;
+   self-signed doesn't clear SmartScreen), so releases are unsigned + checksummed.
+   See §8 "Rejected".)**

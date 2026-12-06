@@ -54,7 +54,7 @@ cargo test --workspace                     # 27 suites; must stay green
 cargo check --workspace                    # type-check everything
 
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
-powershell -ExecutionPolicy Bypass -File scripts/package.ps1 [-Sign]  # dist/ zip
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip
 ```
 
 Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
@@ -177,14 +177,13 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
-- **Packaging**: `scripts/package.ps1 [-Sign]` builds the workspace and writes
+- **Packaging**: `scripts/package.ps1` builds the workspace and writes
   `dist/rush-ide-<version>/` (rush.exe, rushd.exe, docs, `SHA256SUMS.txt`) plus a
   `.zip` and `.zip.sha256`. The portable zip + checksums is the supported
   distribution (verified: the extracted app runs and auto-spawns its bundled
-  `rushd.exe`). `scripts/sign.ps1` signs with `RUSH_SIGN_PFX` or
-  `RUSH_SIGN_THUMBPRINT` via signtool (no-op without a cert). `installer/rush.nsi`
-  is a per-user NSIS installer built when `makensis.exe` is present. See
-  `docs/PACKAGING.md` and §8 for the no-paid-cert decision.
+  `rushd.exe`). Binaries ship **unsigned** — code signing was removed (see §8).
+  `installer/rush.nsi` is a per-user NSIS installer built when `makensis.exe` is
+  present. See `docs/PACKAGING.md`.
 - **`rushd` daemon (`ide-server`)**: `transport` is newline-delimited JSON-RPC
   over a Windows named pipe (`DEFAULT_PIPE = \\.\pipe\rushd`): `Request { id,
   method, params }`, `Response { id, result, error }`, `windows::Server::accept`
@@ -379,7 +378,7 @@ redirects the config dir (the harness uses a temp one).
   wants more than the four.
 - v0.2 roadmap gaps (not started): **LSP client**, **custom rope editor widget**
   (multi-cursor, inline diagnostics, minimap), **`rushd` socket transport** so
-  the GUI can run out-of-process and reattach, **installer / code signing**.
+  the GUI can run out-of-process and reattach, **installer**.
 - Token budget / context compaction, subagents (see `docs/ROADMAP.md`).
   Structured plans (todo list) are **done** — see the `todo_write` tool and the
   Plan card above.
@@ -413,12 +412,13 @@ redirects the config dir (the harness uses a temp one).
   Vulkan/wgpu setup the "transparent" corners composite as **black**, not the
   desktop (even though the surface reports `PreMultiplied`). Use DWM corner
   rounding instead; don't reintroduce `with_transparent(true)` for this.
-- **Paid code-signing certificates** — rejected on cost. A trusted Authenticode
-  signature needs a purchased cert, so the project ships an **unsigned portable
-  zip + SHA-256 checksums** (and optionally the free NSIS installer). Don't
-  propose buying a cert or a paid signing service; `scripts/sign.ps1` stays only
-  for a user who supplies their own cert. Self-signed is not worth shipping (it
-  doesn't clear SmartScreen).
+- **Code signing — removed entirely.** There is no `scripts/sign.ps1`, no
+  `-Sign` flag, and no `RUSH_SIGN_*` env vars. A trusted Authenticode signature
+  needs a purchased certificate, which this project does not buy, and a
+  self-signed cert doesn't clear SmartScreen either. Releases are unsigned
+  **portable zip + SHA-256 checksums** (optionally wrapped in the free NSIS
+  installer). Don't reintroduce signing or propose buying a cert / signing
+  service.
 
 ## 9. Gotchas
 

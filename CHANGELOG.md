@@ -46,11 +46,10 @@
   list that inserts at the cursor), **Ctrl+Alt+H** hover (an inline card).
   **Settings → Languages** lets you enable/edit/add/remove language servers and
   reload them.
-- **Packaging & installer** — `scripts/package.ps1` now writes a per-file
-  `SHA256SUMS.txt` and a zip `.sha256`, signs with `-Sign` when a certificate is
-  configured (`scripts/sign.ps1`, a safe no-op otherwise), and builds an NSIS
-  installer from `installer/rush.nsi` when `makensis.exe` is on `PATH`. Docs in
-  `docs/PACKAGING.md`.
+- **Packaging & installer** — `scripts/package.ps1` writes a per-file
+  `SHA256SUMS.txt` and a zip `.sha256`, and builds an NSIS installer from
+  `installer/rush.nsi` when `makensis.exe` is on `PATH`. Binaries ship unsigned
+  (code signing was removed). Docs in `docs/PACKAGING.md`.
 - **`rushd` daemon protocol + agent turn streaming** — new `ide_server::proto`
   layer on the named-pipe transport: `dispatch` runs typed methods against a
   `Core` (`ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
@@ -174,11 +173,11 @@
 
 ### Changed
 
-- **Distribution policy** — the supported distribution is the **unsigned
+- **Code signing removed** — the supported distribution is the **unsigned
   portable zip + SHA-256 checksums** (`scripts/package.ps1`), verified end to end
-  (the extracted app runs and auto-starts its bundled `rushd.exe`). A **trusted**
-  code signature requires a purchased certificate, which this project does not
-  buy; `scripts/sign.ps1` remains for anyone who supplies their own cert, and the
+  (the extracted app runs and auto-starts its bundled `rushd.exe`). Trusted
+  signing needs a purchased certificate and a self-signed cert doesn't clear
+  SmartScreen, so `scripts/sign.ps1` and the `-Sign` flag were **deleted**; the
   free NSIS installer still builds when `makensis` is present.
 - **Editor-first layout** — opening a file gives a **three-pane workspace**:
   the **agent chat on the left**, the **editor in the centre**, and the **file

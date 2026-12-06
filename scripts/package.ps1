@@ -2,13 +2,13 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/package.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts/package.ps1 -Sign
 #
-# -Sign signs rush.exe/rushd.exe with scripts/sign.ps1 before zipping (it is a
-# no-op unless RUSH_SIGN_PFX or RUSH_SIGN_THUMBPRINT is set). If makensis.exe is
-# on PATH, an NSIS installer is also built from installer/rush.nsi.
+# Writes a portable dist/rush-ide-<version>/ plus a .zip and a .zip.sha256
+# (SHA256SUMS.txt lists the payload). If makensis.exe is on PATH, an NSIS
+# installer is also built from installer/rush.nsi. Binaries are shipped
+# unsigned; signing was removed (see docs/PACKAGING.md).
 
-param([switch]$Sign)
+param()
 
 $ErrorActionPreference = "Stop"
 
@@ -36,14 +36,6 @@ try {
     }
     if (Test-Path "examples\skills") {
         Copy-Item "examples\skills" $out -Recurse
-    }
-
-    if ($Sign) {
-        Write-Host "Signing binaries (no-op unless a certificate is configured)..."
-        & (Join-Path $PSScriptRoot "sign.ps1") -Path @(
-            (Join-Path $out "rush.exe"),
-            (Join-Path $out "rushd.exe")
-        )
     }
 
     # SHA-256 of every payload file, for release verification.
