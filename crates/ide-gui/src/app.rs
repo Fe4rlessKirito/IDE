@@ -5951,7 +5951,13 @@ impl RushApp {
         let reasoning = std::mem::take(&mut self.reasoning);
         let plan = self.plan.clone();
         let busy = self.busy;
-        let mut starter: Option<String> = None;
+        let mut empty_action: Option<EmptyChoice> = None;
+        // Whether the active provider has a usable key (drives the onboarding CTA).
+        let provider_ready = self
+            .core
+            .probe_credentials(&self.provider_id)
+            .and_then(|creds| creds.api_key)
+            .is_some();
 
         // The transcript fills the whole column; the composer floats on an
         // opaque rounded tray pinned to the bottom, so messages slide behind it.
@@ -5966,7 +5972,7 @@ impl RushApp {
                     .stick_to_bottom(false)
                     .show(ui, |ui| {
                         if history.is_empty() && !busy {
-                            starter = render_empty_state(ui);
+                            empty_action = render_empty_state(ui, provider_ready);
                         }
                         // The conversation is the one place text is selectable.
                         ui.style_mut().interaction.selectable_labels = true;
@@ -5988,8 +5994,13 @@ impl RushApp {
         self.activity = activity;
         self.streaming = streaming;
         self.reasoning = reasoning;
-        if let Some(chosen) = starter {
-            self.input = chosen;
+        match empty_action {
+            Some(EmptyChoice::Starter(text)) => self.input = text,
+            Some(EmptyChoice::Connect) => {
+                let id = self.provider_id.clone();
+                self.open_integrations_for(&id);
+            }
+            None => {}
         }
     }
 
@@ -9185,8 +9196,43 @@ fn render_live(
     ui.add_space(5.0);
 }
 
+/// What the user chose on the empty chat screen.
+enum EmptyChoice {
+    /// A starter prompt to drop into the composer.
+    Starter(String),
+    /// Open the Integrations connect view (no provider key yet).
+    Connect,
+}
+
 /// Empty chat state with prompt starters (the "hardest screen in AI products").
-fn render_empty_state(ui: &mut egui::Ui) -> Option<String> {
+fn render_empty_state(ui: &mut egui::Ui, provider_ready: bool) -> Option<EmptyChoice> {
+    if !provider_ready {
+        ui.add_space(24.0);
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new("Connect a model provider")
+                    .strong()
+                    .size(15.0),
+            );
+            ui.label(
+                egui::RichText::new("Add an API key to start using the agent.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+        });
+        ui.add_space(10.0);
+        if ui
+            .add_sized(
+                [ui.available_width(), 30.0],
+                egui::Button::new(egui::RichText::new("Connect a provider").size(12.5)),
+            )
+            .clicked()
+        {
+            return Some(EmptyChoice::Connect);
+        }
+        return None;
+    }
+
     let mut chosen = None;
 
     ui.add_space(24.0);
@@ -9223,7 +9269,7 @@ fn render_empty_state(ui: &mut egui::Ui) -> Option<String> {
         }
     }
 
-    chosen
+    chosen.map(EmptyChoice::Starter)
 }
 
 /// Classify a tool call for the approval dialog (tiered permission gates).

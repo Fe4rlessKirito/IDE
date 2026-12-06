@@ -159,6 +159,10 @@ redirects the config dir (the harness uses a temp one).
   compact Low/Medium/High list (no header or descriptions) next to the composer;
   the model picker is centred in the window. The autonomy mode has **no visible
   control** (it still exists internally and `Shift+Tab` cycles it).
+- **Empty-state onboarding**: with no usable provider key
+  (`Core::probe_credentials(..).api_key` is `None`) the empty chat shows a
+  "Connect a model provider" CTA that calls `open_integrations_for`; otherwise it
+  shows the prompt starters (`render_empty_state` → `EmptyChoice`).
 - **Tab strip**: one horizontally scrolling row. Tabs never widen the panel or
   wrap; `+` and the panel toggle are pinned to the far right. Closing the last tab
   closes the panel; a persistent toggle under the top bar (right edge) reopens it.

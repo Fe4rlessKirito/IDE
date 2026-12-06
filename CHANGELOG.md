@@ -4,6 +4,9 @@
 
 ### Added
 
+- **Onboarding when no provider is connected** — an empty chat with no usable
+  provider key shows a "Connect a model provider" call to action that opens the
+  Integrations connect view (instead of starter prompts that would fail).
 - **Platform hardening (v0.6)** — panics now write a local dump under
   `<config>/crashes/crash-<ts>.log` (nothing is uploaded); the daemon's named
   pipe is created with `reject_remote_clients(true)` so only this machine can

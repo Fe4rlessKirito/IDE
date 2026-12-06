@@ -208,7 +208,9 @@ milestone is done only when those are met and tests cover them.
   surfaces; screen-reader labels for buttons/inputs; high-contrast theme; text
   scaling; reduced motion (exists) audited.
 - **Onboarding:** first-run flow to add a provider key, pick a project, and send a
-  first message; keybinding cheatsheet; sample project.
+  first message; keybinding cheatsheet; sample project. *Partly landed: an empty
+  chat with no usable provider key shows a "Connect a model provider" CTA that
+  opens the Integrations connect view.*
 - **Docs:** getting started, agent safety & approvals, LSP setup, MCP, keybindings,
   troubleshooting, packaging/update.
 - **Exit:** keyboard-only run-through of the core flows; docs cover every gate.
