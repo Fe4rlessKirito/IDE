@@ -40,12 +40,16 @@
   configured (`scripts/sign.ps1`, a safe no-op otherwise), and builds an NSIS
   installer from `installer/rush.nsi` when `makensis.exe` is on `PATH`. Docs in
   `docs/PACKAGING.md`.
-- **`rushd` transport foundation** — new `ide-server` library with a minimal
-  newline-delimited JSON-RPC transport over a Windows named pipe
-  (`transport::{Request, Response}`; `windows::Server::accept` + `serve_one`,
-  retrying `Client::connect` + `call`), plus a round-trip test. The `rushd`
-  binary still boots `Core` in-process; pointing the GUI at the daemon is the
-  next slice.
+- **`rushd` daemon protocol** — new `ide_server::proto` layer on the named-pipe
+  transport: `dispatch` runs typed methods against a `Core` (`ping`, `config`,
+  `providers`, `skills`, `tool_count`, `projects`, `open_project`, `sessions`,
+  `create_session`, `session`, `save_session`; failures come back as
+  `Response::error`), and `CoreClient` is the typed client. The `rushd` binary
+  now boots one `Core` and serves clients in a loop instead of exiting. The
+  transport gained a `serve` loop and a `serve_one` that reports end-of-stream.
+  Covered by unit tests plus an end-to-end `CoreClient`↔`Core` pipe test. The GUI
+  still links `Core` in-process; streaming agent turns over the pipe is the next
+  slice.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.

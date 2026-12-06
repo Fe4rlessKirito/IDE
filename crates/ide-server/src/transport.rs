@@ -78,24 +78,32 @@ pub mod windows {
             Ok(Self { pipe })
         }
 
-        /// Read one request, hand it to `handler`, and write the reply.
-        pub async fn serve_one<F, Fut>(&mut self, handler: F) -> io::Result<()>
+        /// Read one request, hand it to `handler`, and write the reply. Returns
+        /// `false` when the client closed the pipe (end of stream).
+        pub async fn serve_one<F>(&mut self, handler: F) -> io::Result<bool>
         where
-            F: FnOnce(Request) -> Fut,
-            Fut: std::future::Future<Output = Response>,
+            F: FnOnce(Request) -> Response,
         {
             let (read, mut write) = tokio::io::split(&mut self.pipe);
             let mut reader = BufReader::new(read);
             let mut line = String::new();
-            reader.read_line(&mut line).await?;
-            if line.trim().is_empty() {
-                return Ok(());
+            if reader.read_line(&mut line).await? == 0 || line.trim().is_empty() {
+                return Ok(false);
             }
             let request: Request = serde_json::from_str(&line)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-            let response = handler(request).await;
+            let response = handler(request);
             write.write_all(&encode(&response)?).await?;
             write.flush().await?;
+            Ok(true)
+        }
+
+        /// Serve requests from one client until it disconnects.
+        pub async fn serve<F>(&mut self, mut handler: F) -> io::Result<()>
+        where
+            F: FnMut(Request) -> Response,
+        {
+            while self.serve_one(&mut handler).await? {}
             Ok(())
         }
     }
@@ -162,9 +170,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let mut server = Server::accept(&server_name).await.expect("accept");
             server
-                .serve_one(|request| async move {
-                    Response::ok(request.id, json!({ "echo": request.method }))
-                })
+                .serve_one(|request| Response::ok(request.id, json!({ "echo": request.method })))
                 .await
                 .expect("serve");
         });

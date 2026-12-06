@@ -36,7 +36,8 @@ Pulled forward from later milestones and verified by tests:
 
 Still open: M9 step 6 (compare input tokens/latency against the baseline), the
 custom rope editor widget, LSP editor wiring (`ide-lsp` foundation landed),
-daemon socket, installer/signing.
+the daemon GUI split (transport + `proto` dispatch + `CoreClient` landed; the
+GUI still links `Core` in-process), installer/signing.
 
 ## M0 — Skeleton ✅ (this commit)
 
@@ -199,9 +200,13 @@ are not a meaningful share of input.
    undo/redo plus copy/cut/paste. Still to do: make it the default after
    verification, and back `OpenFile` with the rope buffer.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
-   and reattach. **(Transport foundation landed: named-pipe JSON-RPC
-   request/response with a round-trip test. Still to do: route `Core` behind it
-   and add the GUI-side `CoreClient`.)**
+   and reattach. **(Landed: named-pipe JSON-RPC transport (`serve`/`serve_one`,
+   `Client::call`), a typed `proto` layer (`dispatch` over `Core` for
+   config/providers/skills/tools/projects/sessions), a `CoreClient`, and a `rushd`
+   bin that boots one `Core` and serves clients in a loop; tested with a pipe
+   round-trip and an end-to-end `CoreClient`↔`Core` test. Still to do: stream
+   agent turns over the pipe and switch the GUI from in-process `Core` to
+   `CoreClient`.)**
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
    diff landed; packaging now emits checksums, `scripts/sign.ps1` handles
    signing, and `installer/rush.nsi` builds a per-user NSIS installer when

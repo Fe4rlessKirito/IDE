@@ -177,14 +177,18 @@ redirects the config dir (the harness uses a temp one).
   `RUSH_SIGN_THUMBPRINT` via signtool (no-op without a cert). `installer/rush.nsi`
   is a per-user NSIS installer built when `makensis.exe` is present. See
   `docs/PACKAGING.md`.
-- **`rushd` transport (`ide-server`)**: a `transport` module with
-  newline-delimited JSON-RPC over a Windows named pipe (`DEFAULT_PIPE =
-  \\.\pipe\rushd`): `Request { id, method, params }`, `Response { id, result,
-  error }`, `windows::Server::accept` + `serve_one`, and a retrying
-  `windows::Client::connect` + `call`. Tested with a real pipe round-trip
-  (`#[cfg(all(test, windows))]`). The `rushd` bin still boots `Core` in-process;
-  routing `Core` behind the transport and adding a `CoreClient` is the next
-  slice.
+- **`rushd` daemon (`ide-server`)**: `transport` is newline-delimited JSON-RPC
+  over a Windows named pipe (`DEFAULT_PIPE = \\.\pipe\rushd`): `Request { id,
+  method, params }`, `Response { id, result, error }`, `windows::Server::accept`
+  + `serve`/`serve_one`, and a retrying `windows::Client::connect` + `call`.
+  `proto` is the typed method layer: `dispatch(&mut Core, Request) -> Response`
+  handles `ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
+  `open_project`, `sessions`, `create_session`, `session`, `save_session` (errors
+  become `Response::error`), and `CoreClient` is the typed pipe client. The
+  `rushd` bin boots one `Core` and serves clients in a loop. Tested with a pipe
+  round-trip and an end-to-end `CoreClient`↔`Core` test
+  (`#[cfg(all(test, windows))]`). Next slice: expose the agent-turn stream and
+  point the GUI at `CoreClient` instead of constructing `Core`.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
