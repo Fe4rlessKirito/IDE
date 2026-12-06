@@ -178,11 +178,11 @@ milestone is done only when those are met and tests cover them.
   **export a session** (Markdown/JSON). Remaining: a dedicated indexed store.
 - **Workspace:** multi-root projects; per-project settings (`.rush/settings.json`);
   ignore rules; recent projects; restore open files/scroll.
-- **Settings & keys:** searchable settings; **keybinding editor** with conflict
-  detection; import/export config; palette gains file-path and symbol modes.
-  *Partly landed: a **keybinding editor** for six actions in Settings → Controls
-  (`UiPrefs::keybindings`). Remaining: searchable settings, conflict detection,
-  config import/export.*
+- **Settings & keys:** ✅ searchable settings (a nav search over a label/keyword
+  index); ✅ keybinding editor for six actions in Settings → Controls
+  (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via
+  `Core::apply_config`). Remaining: keybinding conflict detection; palette
+  file-path/symbol modes.
 - **Exit:** 1,000 sessions searchable < 200 ms; settings and keys are editable and
   survive restart; multi-root works.
 

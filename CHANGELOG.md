@@ -4,6 +4,10 @@
 
 ### Added
 
+- **Searchable Settings + config import/export** — the Settings nav has a search
+  box that filters a settings index by label/keyword and jumps to the section; the
+  palette can **Export config** / **Import config** (JSON), applying an imported
+  config via `Core::apply_config` and re-applying UI prefs.
 - **Onboarding when no provider is connected** — an empty chat with no usable
   provider key shows a "Connect a model provider" call to action that opens the
   Integrations connect view (instead of starter prompts that would fail).

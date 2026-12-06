@@ -69,7 +69,7 @@ Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
 `RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open;
 `RUSH_SETTINGS_SECTION=general|appearance|controls|extensions|skills|about`
-picks the pane),
+picks the pane; `RUSH_SETTINGS_QUERY=<text>` seeds the settings search box),
 `RUSH_DEMO_INTEGRATIONS` (Integrations list), `RUSH_DEMO_CONNECT` (integration
 connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
@@ -419,7 +419,10 @@ redirects the config dir (the harness uses a temp one).
   **Settings → Controls** has a small **keybinding editor**: `save`/`close`/
   `palette`/`find`/`send`/`terminal` are rebindable, stored in
   `UiPrefs::keybindings` (action → spec like `ctrl+shift+s`) and routed through
-  `binding`/`key_spec_matches`; other shortcuts stay fixed.
+  `binding`/`key_spec_matches`; other shortcuts stay fixed. The nav has a
+  **search box** (`settings_search` over `SETTINGS_INDEX`) that filters entries by
+  label/keyword and jumps to the section. The palette can **Export/Import config**
+  (JSON; import applies via `Core::apply_config` + re-applies prefs).
 - **Side panel slides**: `panel_anim` (0..1) eases the extras panel's width in
   and out (~150 ms, ease-out); `panel_open_width` tracks the user's resize.
   `reduce_motion` (Settings → Appearance) snaps instead. The toggle only shows

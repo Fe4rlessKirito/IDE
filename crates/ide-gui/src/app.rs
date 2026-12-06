@@ -304,6 +304,77 @@ impl SettingsSection {
     }
 }
 
+/// Searchable settings entries: label, keywords, and the section they live in.
+const SETTINGS_INDEX: &[(&str, &str, SettingsSection)] = &[
+    (
+        "Reopen the last project on launch",
+        "startup startup open project",
+        SettingsSection::General,
+    ),
+    (
+        "Default autonomy mode",
+        "plan ask auto permissions approval mode",
+        SettingsSection::General,
+    ),
+    (
+        "Input budget",
+        "context tokens budget compaction",
+        SettingsSection::General,
+    ),
+    (
+        "Side panel on startup",
+        "panel layout tools",
+        SettingsSection::Appearance,
+    ),
+    (
+        "Reduce motion",
+        "animation slide panel motion",
+        SettingsSection::Appearance,
+    ),
+    (
+        "Theme",
+        "theme colors appearance dark",
+        SettingsSection::Appearance,
+    ),
+    (
+        "Keybindings",
+        "shortcuts keys rebind keyboard controls",
+        SettingsSection::Controls,
+    ),
+    (
+        "Providers & API keys",
+        "provider api key integrations account model",
+        SettingsSection::Extensions,
+    ),
+    (
+        "MCP servers",
+        "mcp tools server extensions",
+        SettingsSection::Extensions,
+    ),
+    (
+        "Language servers",
+        "lsp language server rust typescript python go",
+        SettingsSection::Languages,
+    ),
+    ("Skills", "skills", SettingsSection::Skills),
+    ("About", "version about build", SettingsSection::About),
+];
+
+/// Settings entries whose label or keywords contain `query`.
+fn settings_search(query: &str) -> Vec<(&'static str, SettingsSection)> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    SETTINGS_INDEX
+        .iter()
+        .filter(|(label, keywords, _)| {
+            label.to_lowercase().contains(&needle) || keywords.to_lowercase().contains(&needle)
+        })
+        .map(|(label, _, section)| (*label, *section))
+        .collect()
+}
+
 /// Response-length budget, surfaced as the composer's effort selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Effort {
@@ -566,6 +637,7 @@ pub struct RushApp {
     toast: Option<Toast>,
     show_settings: bool,
     settings_section: SettingsSection,
+    settings_query: String,
     settings_provider: String,
 
     /// Integrations manager (connect providers) modal.
@@ -824,6 +896,7 @@ impl RushApp {
             toast: None,
             show_settings: false,
             settings_section: SettingsSection::General,
+            settings_query: String::new(),
             show_integrations: false,
             integrations_query: String::new(),
             connect_provider: None,
@@ -1052,6 +1125,9 @@ impl RushApp {
                     "about" => SettingsSection::About,
                     _ => SettingsSection::General,
                 };
+            }
+            if let Ok(query) = std::env::var("RUSH_SETTINGS_QUERY") {
+                app.settings_query = query;
             }
         }
         if std::env::var_os("RUSH_DEMO_PROBLEMS").is_some() {
@@ -3577,6 +3653,57 @@ impl RushApp {
         Some(session)
     }
 
+    /// Write the whole config to a JSON file the user picks.
+    fn export_config(&mut self) {
+        let json = match serde_json::to_string_pretty(self.core.config()) {
+            Ok(json) => json,
+            Err(err) => {
+                self.report_error(format!("config export failed: {err}"));
+                return;
+            }
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .set_file_name("rush-config.json")
+            .add_filter("JSON", &["json"])
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, json) {
+            Ok(()) => self.status = format!("exported config to {}", path.display()),
+            Err(err) => self.report_error(format!("config export failed: {err}")),
+        }
+    }
+
+    /// Read a config JSON the user picks and apply it.
+    fn import_config(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON", &["json"])
+            .pick_file()
+        else {
+            return;
+        };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) => {
+                self.report_error(format!("config import failed: {err}"));
+                return;
+            }
+        };
+        match parse_imported_config(&text) {
+            Ok(config) => {
+                self.core.apply_config(config);
+                let prefs = self.core.config().ui.clone();
+                self.mode = AgentMode::from_key(&prefs.default_mode);
+                self.show_extras = prefs.show_side_panel;
+                self.reduce_motion = prefs.reduce_motion;
+                self.save_config();
+                self.status = format!("imported config from {}", path.display());
+            }
+            Err(err) => self.report_error(format!("config import failed: {err}")),
+        }
+    }
+
     fn collect_changes(&mut self) {
         let changes = self.change_ledger.snapshot();
         if changes.is_empty() {
@@ -4417,6 +4544,8 @@ impl RushApp {
             "Reconnect MCP",
             "Export session (markdown)",
             "Export session (JSON)",
+            "Export config",
+            "Import config",
             "Revert agent changes",
             "Open settings",
             "Quit",
@@ -4486,6 +4615,8 @@ impl RushApp {
             "Reconnect MCP" => self.reconnect_mcp(),
             "Export session (markdown)" => self.export_session(true),
             "Export session (JSON)" => self.export_session(false),
+            "Export config" => self.export_config(),
+            "Import config" => self.import_config(),
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -7705,11 +7836,41 @@ impl RushApp {
                     if home_action(ui, icons::Icon::ArrowLeft, "Back to app") {
                         back = true;
                     }
-                    ui.add_space(12.0);
-                    for section in SettingsSection::ALL {
-                        if settings_nav_item(ui, section.label(), self.settings_section == section)
-                        {
+                    ui.add_space(10.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings_query)
+                            .hint_text("Search settings")
+                            .desired_width(190.0),
+                    );
+                    ui.add_space(8.0);
+                    if self.settings_query.trim().is_empty() {
+                        for section in SettingsSection::ALL {
+                            if settings_nav_item(
+                                ui,
+                                section.label(),
+                                self.settings_section == section,
+                            ) {
+                                self.settings_section = section;
+                            }
+                        }
+                    } else {
+                        let results = settings_search(&self.settings_query);
+                        if results.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No matches")
+                                    .color(theme::MUTED)
+                                    .size(11.5),
+                            );
+                        }
+                        let mut jump = None;
+                        for (label, section) in results {
+                            if settings_nav_item(ui, label, false) {
+                                jump = Some(section);
+                            }
+                        }
+                        if let Some(section) = jump {
                             self.settings_section = section;
+                            self.settings_query.clear();
                         }
                     }
                 },
@@ -9466,6 +9627,11 @@ fn key_spec_matches(ctx: &egui::Context, spec: &str) -> bool {
     })
 }
 
+/// Parse an imported config JSON, tolerating a BOM.
+fn parse_imported_config(text: &str) -> Result<ide_core::config::Config, String> {
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|err| err.to_string())
+}
+
 /// Turn a session title into a filesystem-safe file stem.
 fn sanitize_filename(name: &str) -> String {
     let cleaned: String = name
@@ -10802,6 +10968,29 @@ mod tests {
         assert!(markdown.contains("## User"));
         assert!(markdown.contains("## Assistant"));
         assert!(markdown.contains("hi there"));
+    }
+
+    #[test]
+    fn settings_search_matches_labels_and_keywords() {
+        let hits = settings_search("theme");
+        assert!(hits
+            .iter()
+            .any(|(_, section)| *section == SettingsSection::Appearance));
+        let hits = settings_search("keybind");
+        assert!(hits.iter().any(|(label, _)| label.contains("Keybindings")));
+        let hits = settings_search("api key");
+        assert!(hits
+            .iter()
+            .any(|(_, section)| *section == SettingsSection::Extensions));
+        assert!(settings_search("zzzz-none").is_empty());
+        assert!(settings_search("   ").is_empty());
+    }
+
+    #[test]
+    fn parse_imported_config_accepts_json_and_rejects_garbage() {
+        let config = parse_imported_config(r#"{ "providers": [] }"#).unwrap();
+        assert!(config.providers.is_empty());
+        assert!(parse_imported_config("not json").is_err());
     }
 
     #[test]
