@@ -264,6 +264,12 @@ impl Core {
             .unwrap_or(&[])
     }
 
+    /// Replace the in-memory session list for a project (e.g. after pulling the
+    /// daemon's view).
+    pub fn set_sessions(&mut self, project_id: ProjectId, sessions: Vec<Session>) {
+        self.sessions.insert(project_id, sessions);
+    }
+
     pub fn session(&self, project_id: ProjectId, session_id: SessionId) -> Option<&Session> {
         self.sessions
             .get(&project_id)?

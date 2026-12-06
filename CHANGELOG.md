@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Session search finds message text** — Home's search now matches a session's
+  title *or* the text of its messages, not just the title.
 - **Scoped "always allow" approvals** — the approval dialog can mark a tool as
   always-allowed; the tool name persists in `Config::allowed_tools` and is sent
   to the daemon, so `Core::agent` treats it as `Allow` and it never prompts

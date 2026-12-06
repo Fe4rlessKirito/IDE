@@ -173,6 +173,9 @@ milestone is done only when those are met and tests cover them.
 - **Session store:** move off per-project JSON to an indexed store (SQLite via
   `rusqlite`, or an append-only log if dependency weight is a concern); migrate
   existing JSON; full-text search across sessions; export a session (md/json).
+  **Partly landed:** Home search now matches **message text** (not just titles),
+  and sessions are cached in-process (no per-frame IPC). Remaining: a dedicated
+  indexed store and export.
 - **Workspace:** multi-root projects; per-project settings (`.rush/settings.json`);
   ignore rules; recent projects; restore open files/scroll.
 - **Settings & keys:** searchable settings; **keybinding editor** with conflict

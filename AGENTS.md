@@ -390,7 +390,11 @@ redirects the config dir (the harness uses a temp one).
   pill) and **Settings / Help** beneath. Right region = **Today** header with a
   bordered **New session** icon button (`ghost_button`), then session rows that
   carry the active project's letter avatar. Badges via `letter_badge` /
-  `first_letter`. `RUSH_DEMO_HOME` seeds demo projects + sessions.
+  `first_letter`. The search filters by **title and message text**
+  (`message_search_text`). `RUSH_DEMO_HOME` seeds demo projects + sessions.
+  Sessions are read from an in-process cache (`project_sessions`); `refresh_sessions`
+  pulls the daemon's (or disk's) view after writes, so the per-frame UI never
+  does IPC.
 - **New project**: `new_project()` opens the native folder dialog (`rfd`) on a
   worker thread (the result is polled), then `new_project_modal` names the
   project (defaults to the folder name; renamable via `Config::set_project_name`)

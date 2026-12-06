@@ -1761,6 +1761,7 @@ impl RushApp {
     }
 
     fn resume_newest_session(&mut self, project_id: ProjectId) {
+        self.refresh_sessions(project_id);
         let newest = self
             .project_sessions(project_id)
             .into_iter()
@@ -1784,25 +1785,33 @@ impl RushApp {
         }
     }
 
-    /// A project's sessions, from the daemon when enabled else in-process.
+    /// The cached session list for a project (in-process). Refreshed explicitly
+    /// after writes so the hot UI path never does IPC.
     fn project_sessions(&mut self, project: ProjectId) -> Vec<ide_core::Session> {
+        self.core.sessions(project).to_vec()
+    }
+
+    /// Pull a project's sessions from the daemon (else disk) into the cache.
+    fn refresh_sessions(&mut self, project: ProjectId) {
         if let Some(client) = self.daemon_client.as_mut() {
             if let Ok(sessions) = self.rt.block_on(client.sessions(project)) {
-                return sessions;
+                self.core.set_sessions(project, sessions);
+                return;
             }
         }
         self.core.load_sessions(project);
-        self.core.sessions(project).to_vec()
     }
 
     /// Create and persist a session (through the daemon when enabled).
     fn new_session(&mut self, project: ProjectId, title: &str) -> Option<ide_core::Session> {
         if let Some(client) = self.daemon_client.as_mut() {
             if let Ok(session) = self.rt.block_on(client.create_session(project, title)) {
+                self.refresh_sessions(project);
                 return Some(session);
             }
         }
-        Some(self.core.create_session(project, title))
+        let session = self.core.create_session(project, title);
+        Some(session)
     }
 
     /// Replace a session's messages and persist it (through the daemon when
@@ -1814,9 +1823,11 @@ impl RushApp {
         messages: Vec<Message>,
     ) -> Result<(), String> {
         if let Some(client) = self.daemon_client.as_mut() {
-            return self
+            let result = self
                 .rt
                 .block_on(client.save_messages(project, session, &messages));
+            self.refresh_sessions(project);
+            return result;
         }
         self.core
             .save_messages(project, session, messages)
@@ -6668,6 +6679,11 @@ impl RushApp {
                                         .filter(|session| {
                                             query.is_empty()
                                                 || session.title.to_lowercase().contains(&query)
+                                                || session.messages.iter().any(|message| {
+                                                    message_search_text(message)
+                                                        .to_lowercase()
+                                                        .contains(&query)
+                                                })
                                         })
                                         .cloned()
                                         .collect();
@@ -9142,6 +9158,19 @@ fn describe_tool(name: &str, input: &serde_json::Value) -> (String, String) {
     }
 }
 
+/// All text blocks of a message, joined — for session search.
+fn message_search_text(message: &Message) -> String {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `file.rs  ·  line:col` for a reference location.
 fn reference_label(location: &ide_lsp::Location) -> String {
     let name = crate::lsp::uri_to_path(&location.uri)
@@ -10434,6 +10463,12 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn message_search_text_joins_text_blocks() {
+        let message = Message::user("hello world");
+        assert!(message_search_text(&message).contains("hello world"));
     }
 
     #[test]
