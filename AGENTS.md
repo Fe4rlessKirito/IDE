@@ -201,8 +201,11 @@ redirects the config dir (the harness uses a temp one).
   drives `CoreClient` and forwards events to the same `UiMsg` channel) and keeps
   a persistent `daemon_client` connection for session persistence
   (`project_sessions`/`new_session`/`persist_messages` route to it, else fall back
-  to the in-process `Core`). Config/providers/tools still use the in-process
-  `Core`; next is moving those onto the client and making the daemon the default.
+  to the in-process `Core`). `connect_or_spawn_daemon` starts `rushd` (the binary
+  next to the GUI) when the pipe is not already served, so `RUSH_DAEMON=1` works
+  on its own; the daemon is left running so the GUI can reattach.
+  Config/providers/tools still use the in-process `Core`; next is moving those
+  onto the client and making the daemon the default.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,

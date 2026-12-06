@@ -1056,6 +1056,15 @@ impl RushApp {
                 sticky: true,
             });
         }
+        // Establish the daemon connection (starting `rushd` if needed) before
+        // any turn is kicked off below.
+        if app.daemon {
+            app.daemon_client = app.connect_or_spawn_daemon();
+            if app.daemon_client.is_none() {
+                tracing::warn!("RUSH_DAEMON set but the daemon is not reachable");
+            }
+        }
+
         // Kick off a turn at startup, so a headless harness can exercise the
         // agent path (in-process or, with `RUSH_DAEMON`, over the pipe).
         if std::env::var_os("RUSH_DEMO_SEND").is_some() {
@@ -1063,21 +1072,43 @@ impl RushApp {
             app.send();
         }
 
-        // A persistent daemon connection for session persistence (turns open
-        // their own connection).
-        if app.daemon {
-            app.daemon_client = app
-                .rt
-                .block_on(ide_server::proto::CoreClient::connect(
-                    ide_server::transport::DEFAULT_PIPE,
-                ))
-                .ok();
-            if app.daemon_client.is_none() {
-                tracing::warn!("RUSH_DAEMON set but the daemon is not reachable");
-            }
+        app
+    }
+
+    /// Connect to the daemon, starting `rushd` (a binary next to this one) if
+    /// the pipe is not already served. The daemon is left running: it is a
+    /// shared service, and keeping it alive is what lets the GUI reattach.
+    fn connect_or_spawn_daemon(&self) -> Option<ide_server::proto::CoreClient> {
+        let pipe = ide_server::transport::DEFAULT_PIPE;
+        if let Ok(client) = self
+            .rt
+            .block_on(ide_server::proto::CoreClient::connect(pipe))
+        {
+            return Some(client);
         }
 
-        app
+        let exe = std::env::current_exe()
+            .ok()?
+            .with_file_name(if cfg!(windows) { "rushd.exe" } else { "rushd" });
+        if !exe.exists() {
+            tracing::warn!(path = %exe.display(), "rushd not found next to the GUI");
+            return None;
+        }
+        match std::process::Command::new(&exe)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(_child) => tracing::info!(path = %exe.display(), "spawned rushd"),
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to spawn rushd");
+                return None;
+            }
+        }
+        self.rt
+            .block_on(ide_server::proto::CoreClient::connect(pipe))
+            .ok()
     }
 
     fn active_project_path(&self) -> PathBuf {

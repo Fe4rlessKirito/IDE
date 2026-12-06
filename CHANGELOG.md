@@ -61,8 +61,10 @@
   surfaces an error if the daemon is unreachable. It also keeps a persistent
   `daemon_client` connection so session listing, creation and message saves go
   through the daemon too (`project_sessions`/`new_session`/`persist_messages`,
-  falling back to the in-process `Core`). Config, providers and tools still use
-  the in-process `Core`.
+  falling back to the in-process `Core`). If the pipe is not already served the
+  GUI starts `rushd` itself (`connect_or_spawn_daemon`), so `RUSH_DAEMON=1` works
+  without starting the daemon by hand. Config, providers and tools still use the
+  in-process `Core`.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.
