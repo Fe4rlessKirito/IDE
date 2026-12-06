@@ -195,9 +195,9 @@ are not a meaningful share of input.
    gutter with diagnostic dots and current-line highlight; and a tested
    rope-backed `MultiCursor` engine. A custom multi-cursor widget now exists
    (`ide-gui/src/editor.rs`, opt-in via `RUSH_CUSTOM_EDITOR`) with internal
-   scrolling, multiple carets/selections and edits at every caret. Still to do:
-   make it the default after verification, add selection painting polish, and
-   back `OpenFile` with the rope buffer.)**
+   scrolling, multiple carets/selections, edits at every caret, and edit-group
+   undo/redo plus copy/cut/paste. Still to do: make it the default after
+   verification, and back `OpenFile` with the rope buffer.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach. **(Transport foundation landed: named-pipe JSON-RPC
    request/response with a round-trip test. Still to do: route `Core` behind it

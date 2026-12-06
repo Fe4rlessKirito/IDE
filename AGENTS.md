@@ -195,7 +195,10 @@ redirects the config dir (the harness uses a temp one).
   `RUSH_CUSTOM_EDITOR`); the `TextEdit` path stays the default until it is
   verified. Keys: typing/enter/tab, backspace/delete, arrows/home/end, word
   motions (Ctrl), shift-selection, Ctrl+A, Ctrl+Alt+Down/Up add cursors, Esc
-  collapses. Per-file state in `editor_states: HashMap<path_key, EditorState>`.
+  collapses, **Ctrl+C/X/V** copy/cut/paste, **Ctrl+Z** undo and **Ctrl+Y /
+  Ctrl+Shift+Z** redo. Undo is edit-group based (one group per multi-caret edit,
+  with consecutive typing coalesced) in `EditorState`. Per-file state in
+  `editor_states: HashMap<path_key, EditorState>`.
 - **Editor gutter**: `paint_editor_gutter` adds a left margin to the `TextEdit`
   and paints line numbers from `output.galley.rows` (a row is numbered only when
   it starts a logical line, so wrapped lines number once), an error/warning dot

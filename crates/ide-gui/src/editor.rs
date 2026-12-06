@@ -26,11 +26,29 @@ pub enum Motion {
     WordRight,
 }
 
+/// One reversible edit inside an undo group: `removed` text was replaced by
+/// `inserted` at char index `start`.
+#[derive(Debug, Clone)]
+struct EditOp {
+    start: usize,
+    removed: String,
+    inserted: String,
+}
+
+/// A multi-caret edit applied as one unit (so one undo reverses all carets).
+type EditGroup = Vec<EditOp>;
+
+const UNDO_LIMIT: usize = 500;
+
 #[derive(Debug, Clone, Default)]
 pub struct EditorState {
     /// `(anchor, head)` char indices; entry 0 is primary.
     cursors: Vec<(usize, usize)>,
     scroll: Vec2,
+    undo: Vec<EditGroup>,
+    redo: Vec<EditGroup>,
+    /// Merge consecutive plain typing into a single undo group.
+    coalesce: bool,
 }
 
 impl EditorState {
@@ -55,11 +73,13 @@ impl EditorState {
     pub fn reset(&mut self, index: usize) {
         self.cursors.clear();
         self.cursors.push((index, index));
+        self.coalesce = false;
     }
 
     pub fn set(&mut self, anchor: usize, head: usize) {
         self.cursors.clear();
         self.cursors.push((anchor, head));
+        self.coalesce = false;
     }
 
     pub fn select_all(&mut self, len: usize) {
@@ -113,6 +133,7 @@ impl EditorState {
     }
 
     pub fn move_all(&mut self, text: &str, motion: Motion, extend: bool) {
+        self.coalesce = false;
         let chars: Vec<char> = text.chars().collect();
         let mut result = Vec::with_capacity(self.cursors.len());
         for &(anchor, head) in &self.cursors {
@@ -135,6 +156,7 @@ impl EditorState {
     }
 
     fn add_relative(&mut self, text: &str, below: bool) -> bool {
+        self.coalesce = false;
         let chars: Vec<char> = text.chars().collect();
         let Some(extreme) = self.cursors.iter().map(|(_, head)| *head).reduce(|a, b| {
             if below {
@@ -186,15 +208,22 @@ impl EditorState {
             return;
         }
 
-        let byte = |index: usize| {
-            text.char_indices()
-                .nth(index)
-                .map(|(offset, _)| offset)
-                .unwrap_or(text.len())
-        };
+        // Capture the removed text per range so the whole multi-caret edit can
+        // be undone as one group.
+        let mut group: EditGroup = Vec::with_capacity(unique.len());
+        for &(start, end) in &unique {
+            let removed: String = text.chars().skip(start).take(end - start).collect();
+            group.push(EditOp {
+                start,
+                removed,
+                inserted: add.to_string(),
+            });
+        }
+        self.record(group);
+
         let byte_ranges: Vec<(usize, usize)> = unique
             .iter()
-            .map(|&(start, end)| (byte(start), byte(end)))
+            .map(|&(start, end)| (byte_index(text, start), byte_index(text, end)))
             .collect();
         for (start, end) in byte_ranges.iter().rev() {
             text.replace_range(*start..*end, add);
@@ -212,6 +241,135 @@ impl EditorState {
         }
         self.cursors = cursors;
     }
+
+    /// Record a completed edit group, coalescing consecutive plain typing.
+    fn record(&mut self, group: EditGroup) {
+        if group.is_empty() {
+            return;
+        }
+        let plain =
+            group.len() == 1 && group[0].removed.is_empty() && !group[0].inserted.is_empty();
+        if self.coalesce && plain {
+            if let Some(last) = self.undo.last_mut() {
+                if last.len() == 1
+                    && last[0].removed.is_empty()
+                    && last[0].start + last[0].inserted.chars().count() == group[0].start
+                {
+                    last[0].inserted.push_str(&group[0].inserted);
+                    self.redo.clear();
+                    return;
+                }
+            }
+        }
+        self.undo.push(group);
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.coalesce = plain;
+    }
+
+    /// Undo the last group; returns true if the text changed.
+    pub fn undo(&mut self, text: &mut String) -> bool {
+        let Some(group) = self.undo.pop() else {
+            return false;
+        };
+        // Edits were applied highest-start first; undo them lowest-first so each
+        // recorded offset stays valid.
+        for op in &group {
+            let end = op.start + op.inserted.chars().count();
+            replace_chars(text, op.start, end, &op.removed);
+        }
+        self.restore_carets(&group, false);
+        self.redo.push(group);
+        self.coalesce = false;
+        true
+    }
+
+    /// Redo the last undone group; returns true if the text changed.
+    pub fn redo(&mut self, text: &mut String) -> bool {
+        let Some(group) = self.redo.pop() else {
+            return false;
+        };
+        // Re-apply in the original highest-start-first order.
+        for op in group.iter().rev() {
+            let end = op.start + op.removed.chars().count();
+            replace_chars(text, op.start, end, &op.inserted);
+        }
+        self.restore_carets(&group, true);
+        self.undo.push(group);
+        self.coalesce = false;
+        true
+    }
+
+    /// Put one caret per edit at the end of the affected text.
+    fn restore_carets(&mut self, group: &EditGroup, keep_inserted: bool) {
+        let mut cursors = Vec::with_capacity(group.len());
+        for op in group {
+            let text = if keep_inserted {
+                &op.inserted
+            } else {
+                &op.removed
+            };
+            let head = op.start + text.chars().count();
+            cursors.push((head, head));
+        }
+        if !cursors.is_empty() {
+            self.cursors = cursors;
+        }
+    }
+
+    /// The text covered by every non-empty selection, joined by newlines.
+    pub fn selected_text(&self, text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let mut parts = Vec::new();
+        for &(anchor, head) in &self.cursors {
+            let (start, end) = ordered(anchor, head);
+            let end = end.min(chars.len());
+            let start = start.min(end);
+            if start != end {
+                parts.push(chars[start..end].iter().collect::<String>());
+            }
+        }
+        parts.join("\n")
+    }
+
+    /// Delete every non-empty selection (as one undoable edit).
+    pub fn delete_selections(&mut self, text: &mut String) {
+        let ranges: Vec<Option<(usize, usize)>> = self
+            .cursors
+            .iter()
+            .map(|&(anchor, head)| {
+                let (start, end) = ordered(anchor, head);
+                if start != end {
+                    Some((start, end))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        self.apply(text, "", ranges);
+    }
+}
+
+fn byte_index(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(offset, _)| offset)
+        .unwrap_or(text.len())
+}
+
+fn replace_chars(text: &mut String, start: usize, end: usize, replace: &str) {
+    let len = text.len();
+    let byte = |index: usize| {
+        text.char_indices()
+            .nth(index)
+            .map(|(offset, _)| offset)
+            .unwrap_or(len)
+    };
+    let start = byte(start);
+    let end = byte(end);
+    text.replace_range(start..end, replace);
 }
 
 fn ordered(a: usize, b: usize) -> (usize, usize) {
@@ -358,6 +516,20 @@ pub fn show(
                     state.insert(text, &pasted);
                     changed = true;
                 }
+                egui::Event::Copy => {
+                    let selected = state.selected_text(text);
+                    if !selected.is_empty() {
+                        ui.ctx().copy_text(selected);
+                    }
+                }
+                egui::Event::Cut => {
+                    let selected = state.selected_text(text);
+                    if !selected.is_empty() {
+                        ui.ctx().copy_text(selected);
+                        state.delete_selections(text);
+                        changed = true;
+                    }
+                }
                 egui::Event::Key {
                     key,
                     pressed: true,
@@ -409,6 +581,15 @@ pub fn show(
                         egui::Key::End => state.move_all(text, Motion::LineEnd, shift),
                         egui::Key::A if ctrl => {
                             state.select_all(text.chars().count());
+                        }
+                        egui::Key::Z if ctrl && shift => {
+                            changed |= state.redo(text);
+                        }
+                        egui::Key::Z if ctrl => {
+                            changed |= state.undo(text);
+                        }
+                        egui::Key::Y if ctrl => {
+                            changed |= state.redo(text);
                         }
                         egui::Key::Escape => {
                             let head = state.primary_head();
@@ -640,5 +821,83 @@ mod tests {
         state.reset(0);
         assert!(state.add_below(text));
         assert!(!state.add_below(text)); // line 2 is the last line
+    }
+
+    #[test]
+    fn undo_and_redo_a_single_insert() {
+        let mut text = String::new();
+        let mut state = EditorState::default();
+        state.reset(0);
+        state.insert(&mut text, "abc");
+        assert_eq!(text, "abc");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "");
+        assert!(state.redo(&mut text));
+        assert_eq!(text, "abc");
+    }
+
+    #[test]
+    fn typing_coalesces_into_one_undo_group() {
+        let mut text = String::new();
+        let mut state = EditorState::default();
+        state.reset(0);
+        state.insert(&mut text, "h");
+        state.insert(&mut text, "i");
+        assert_eq!(text, "hi");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "");
+    }
+
+    #[test]
+    fn motion_breaks_typing_coalescing() {
+        let mut text = "ab".to_string();
+        let mut state = EditorState::default();
+        state.reset(2);
+        state.insert(&mut text, "c");
+        state.move_all(&text, Motion::Left, false);
+        state.insert(&mut text, "d");
+        assert_eq!(text, "abdc");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "abc");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "ab");
+    }
+
+    #[test]
+    fn multi_caret_edit_is_one_undo_group() {
+        let mut text = "aa\nbb".to_string();
+        let mut state = EditorState::default();
+        state.reset(0);
+        assert!(state.add_below(&text));
+        state.insert(&mut text, "X");
+        assert_eq!(text, "Xaa\nXbb");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "aa\nbb");
+        assert_eq!(state.cursors.len(), 2);
+        assert!(state.redo(&mut text));
+        assert_eq!(text, "Xaa\nXbb");
+    }
+
+    #[test]
+    fn selection_replacement_undoes() {
+        let mut text = "hello world".to_string();
+        let mut state = EditorState::default();
+        state.set(6, 11);
+        state.insert(&mut text, "rust");
+        assert_eq!(text, "hello rust");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "hello world");
+    }
+
+    #[test]
+    fn selected_text_and_cut() {
+        let mut text = "hello world".to_string();
+        let mut state = EditorState::default();
+        state.set(0, 5);
+        assert_eq!(state.selected_text(&text), "hello");
+        state.delete_selections(&mut text);
+        assert_eq!(text, " world");
+        assert!(state.undo(&mut text));
+        assert_eq!(text, "hello world");
     }
 }

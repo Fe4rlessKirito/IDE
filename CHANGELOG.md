@@ -49,6 +49,10 @@
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.
+- **Custom editor undo/redo + clipboard** — the opt-in multi-cursor editor now
+  has **Ctrl+Z** undo and **Ctrl+Y / Ctrl+Shift+Z** redo, with **Ctrl+C/X/V**
+  copy/cut/paste. Undo is edit-group based: one multi-caret edit is one undo
+  step, consecutive typing is coalesced, and the history is capped.
 - **Custom multi-cursor editor** (opt-in via `RUSH_CUSTOM_EDITOR`) — a custom
   editor surface that renders the syntax-highlighted galley with its own
   scrolling and a line-number/diagnostic gutter, plus multiple carets and
