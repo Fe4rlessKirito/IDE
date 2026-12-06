@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Per-project settings + multi-root** — a `<root>/.rush/settings.json`
+  (`ide_core::config::ProjectSettings`) can override the default autonomy mode and
+  input-token budget for one project and list **extra workspace roots**. The
+  explorer renders extra roots alongside the project, and the palette's **Add
+  folder to workspace** persists one. The budget is also carried to the daemon's
+  turns.
 - **Searchable Settings + config import/export** — the Settings nav has a search
   box that filters a settings index by label/keyword and jumps to the section; the
   palette can **Export config** / **Import config** (JSON), applying an imported

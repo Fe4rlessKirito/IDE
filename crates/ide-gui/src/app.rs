@@ -638,6 +638,8 @@ pub struct RushApp {
     show_settings: bool,
     settings_section: SettingsSection,
     settings_query: String,
+    /// Per-project overrides from `<root>/.rush/settings.json`.
+    project_settings: ide_core::config::ProjectSettings,
     settings_provider: String,
 
     /// Integrations manager (connect providers) modal.
@@ -897,6 +899,7 @@ impl RushApp {
             show_settings: false,
             settings_section: SettingsSection::General,
             settings_query: String::new(),
+            project_settings: ide_core::config::ProjectSettings::default(),
             show_integrations: false,
             integrations_query: String::new(),
             connect_provider: None,
@@ -1208,6 +1211,10 @@ impl RushApp {
                     output_tokens: 318,
                     ..Default::default()
                 });
+            }
+            // Show a second workspace root (multi-root explorer).
+            if std::env::var_os("RUSH_DEMO_MULTIROOT").is_some() {
+                app.project_settings.extra_roots.push(root.join("scripts"));
             }
         }
         if std::env::var_os("RUSH_DEMO_MINIMAP").is_some() {
@@ -1829,6 +1836,12 @@ impl RushApp {
 
         let id = self.core.open_project(path);
         self.active_project = Some(id);
+        self.project_settings =
+            ide_core::config::ProjectSettings::load(&self.active_project_path())
+                .unwrap_or_default();
+        if let Some(mode) = self.project_settings.default_mode.clone() {
+            self.mode = AgentMode::from_key(&mode);
+        }
         self.resume_newest_session(id);
         self.ensure_lsp();
         self.save_config();
@@ -2973,8 +2986,11 @@ impl RushApp {
         let agent = agent.with_cancel(self.cancel.clone());
         let agent = agent.with_max_tokens(self.effort.max_tokens());
         let agent = agent.with_ledger(self.change_ledger.clone());
-        let agent =
-            agent.with_input_budget(self.core.config().ui.input_budget_tokens.max(1_000) as u64);
+        let agent = agent.with_input_budget(
+            self.project_settings
+                .effective_input_budget(self.core.config().ui.input_budget_tokens)
+                as u64,
+        );
         let agent = match self.mode {
             AgentMode::Auto => agent.with_mode(PermissionMode::Auto),
             AgentMode::Ask => {
@@ -3129,6 +3145,10 @@ impl RushApp {
         .to_string();
 
         let cancel = self.cancel.clone();
+        let budget = self
+            .project_settings
+            .effective_input_budget(self.core.config().ui.input_budget_tokens)
+            as u64;
         let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
         let ui_tx: Sender<UiMsg> = tx;
         let (approval_tx, approval_rx) = std::sync::mpsc::channel::<bool>();
@@ -3171,6 +3191,7 @@ impl RushApp {
                             Some(&mode),
                             project,
                             session,
+                            Some(budget),
                         )
                         .await
                     {
@@ -3701,6 +3722,32 @@ impl RushApp {
                 self.status = format!("imported config from {}", path.display());
             }
             Err(err) => self.report_error(format!("config import failed: {err}")),
+        }
+    }
+
+    /// Add an extra workspace root to the active project (multi-root), persisted
+    /// in `.rush/settings.json`.
+    fn add_workspace_folder(&mut self) {
+        if self.active_project.is_none() {
+            self.report_error("open a project first");
+            return;
+        }
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        if self
+            .project_settings
+            .extra_roots
+            .iter()
+            .any(|root| root == &folder)
+        {
+            return;
+        }
+        self.project_settings.extra_roots.push(folder.clone());
+        let root = self.active_project_path();
+        match self.project_settings.save(&root) {
+            Ok(()) => self.status = format!("added {} to the workspace", folder.display()),
+            Err(err) => self.report_error(format!("could not save project settings: {err}")),
         }
     }
 
@@ -4546,6 +4593,7 @@ impl RushApp {
             "Export session (JSON)",
             "Export config",
             "Import config",
+            "Add folder to workspace",
             "Revert agent changes",
             "Open settings",
             "Quit",
@@ -4617,6 +4665,7 @@ impl RushApp {
             "Export session (JSON)" => self.export_session(false),
             "Export config" => self.export_config(),
             "Import config" => self.import_config(),
+            "Add folder to workspace" => self.add_workspace_folder(),
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -5762,6 +5811,23 @@ impl RushApp {
             .id_salt("file-tree")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                // Multi-root: extra workspace folders from `.rush/settings.json`
+                // are listed first, then the project root.
+                for extra in self.project_settings.extra_roots.clone() {
+                    if !extra.is_dir() {
+                        continue;
+                    }
+                    let name = extra
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| extra.display().to_string());
+                    ui.horizontal(|ui| {
+                        icons::icon(ui, icons::Icon::Folder, 14.0, theme::MUTED);
+                        ui.label(egui::RichText::new(name).color(theme::MUTED).size(11.0));
+                    });
+                    self.file_tree(ui, &extra, 0, &mut open);
+                    ui.add_space(6.0);
+                }
                 self.file_tree(ui, &root, 0, &mut open);
             });
         if let Some(path) = open {

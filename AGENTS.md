@@ -81,7 +81,7 @@ startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
 with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
 in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
-mode). The custom multi-cursor editor is the
+mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
@@ -123,6 +123,13 @@ redirects the config dir (the harness uses a temp one).
   `ChevronDown`/`ChevronRight`), dirs list before files and both are sorted;
   clicking a file opens it in the centre and `reveal_path` expands its ancestors.
   `IGNORED_DIRS` are skipped; the active file row is highlighted.
+  **Multi-root**: `ProjectSettings::extra_roots` (from `<root>/.rush/settings.json`)
+  are rendered first, each with a folder-name header, then the project root; the
+  palette's "Add folder to workspace" appends one.
+- **Per-project settings**: `<root>/.rush/settings.json` (`ide_core::config::
+  ProjectSettings`) overrides `default_mode` and `input_budget_tokens` for that
+  project (global `UiPrefs` otherwise) and holds `extra_roots`. Loaded in
+  `open_project`; the budget is sent to the daemon via `agent_start`.
 - **Extras panel** = right-hand side panel with **browser-style tabs**
   (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
   `+` **opens a blank tab**; that blank tab's canvas *is* the options page —

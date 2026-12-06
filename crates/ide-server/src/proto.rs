@@ -100,6 +100,9 @@ struct AgentStartParams {
     project_id: Option<ProjectId>,
     #[serde(default)]
     session_id: Option<SessionId>,
+    /// Request input-token budget (project/global preference).
+    #[serde(default)]
+    input_budget: Option<u64>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -257,6 +260,10 @@ impl Daemon {
                 )
             }
             _ => (agent, None),
+        };
+        let agent = match params.input_budget {
+            Some(budget) => agent.with_input_budget(budget),
+            None => agent,
         };
         let (tx, rx) = unbounded_channel();
         let finished = Arc::new(Mutex::new(None));
@@ -454,6 +461,7 @@ mod client {
             mode: Option<&str>,
             project_id: Option<ProjectId>,
             session_id: Option<SessionId>,
+            input_budget: Option<u64>,
         ) -> Result<(), String> {
             self.raw(
                 method::AGENT_START,
@@ -465,6 +473,7 @@ mod client {
                     "mode": mode,
                     "project_id": project_id,
                     "session_id": session_id,
+                    "input_budget": input_budget,
                 }),
             )
             .await
@@ -693,7 +702,7 @@ mod pipe_tests {
                 assert!(!status.active);
                 // Starting against an unknown provider is a clean error.
                 assert!(client
-                    .agent_start("ghost", "m", ".", &[], None, None, None)
+                    .agent_start("ghost", "m", ".", &[], None, None, None, None)
                     .await
                     .is_err());
                 assert!(client.agent_stop().await.is_ok());

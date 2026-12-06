@@ -404,3 +404,93 @@ impl Config {
         id
     }
 }
+
+/// Optional per-project overrides, read from `<root>/.rush/settings.json`.
+///
+/// A missing or corrupt file means "no overrides" (the global `UiPrefs` win).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSettings {
+    /// Overrides `UiPrefs::default_mode` for this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_mode: Option<String>,
+    /// Overrides `UiPrefs::input_budget_tokens` for this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_budget_tokens: Option<u32>,
+    /// Extra workspace roots shown alongside the project folder (multi-root).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_roots: Vec<PathBuf>,
+}
+
+impl ProjectSettings {
+    /// `<root>/.rush/settings.json`.
+    pub fn path(root: &Path) -> PathBuf {
+        root.join(".rush").join("settings.json")
+    }
+
+    /// Load a project's overrides, or `None` when there is no usable file.
+    pub fn load(root: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(Self::path(root)).ok()?;
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+    }
+
+    /// Persist these overrides under `<root>/.rush/settings.json`.
+    pub fn save(&self, root: &Path) -> Result<()> {
+        let path = Self::path(root);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+
+    /// The input budget to use, given the global preference as a fallback.
+    pub fn effective_input_budget(&self, fallback: u32) -> u32 {
+        self.input_budget_tokens.unwrap_or(fallback).max(1_000)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "rush-projsettings-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn project_settings_round_trip() {
+        let dir = temp_dir("rt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = ProjectSettings {
+            default_mode: Some("plan".into()),
+            input_budget_tokens: Some(32_000),
+            extra_roots: vec![PathBuf::from("C:/other")],
+        };
+        settings.save(&dir).unwrap();
+        assert!(dir.join(".rush").join("settings.json").exists());
+        let loaded = ProjectSettings::load(&dir).unwrap();
+        assert_eq!(loaded, settings);
+        assert_eq!(loaded.effective_input_budget(48_000), 32_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_project_settings_is_none() {
+        let dir = temp_dir("missing");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(ProjectSettings::load(&dir).is_none());
+        assert_eq!(
+            ProjectSettings::default().effective_input_budget(48_000),
+            48_000
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

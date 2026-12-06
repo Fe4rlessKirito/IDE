@@ -176,8 +176,10 @@ milestone is done only when those are met and tests cover them.
   **Partly landed:** Home search now matches **message text** (not just titles),
   and sessions are cached in-process (no per-frame IPC); the palette can
   **export a session** (Markdown/JSON). Remaining: a dedicated indexed store.
-- **Workspace:** multi-root projects; per-project settings (`.rush/settings.json`);
-  ignore rules; recent projects; restore open files/scroll.
+- **Workspace:** ✅ per-project settings (`<root>/.rush/settings.json` →
+  `ProjectSettings`: default mode, input budget, extra roots); ✅ **multi-root**
+  (extra roots render in the explorer; palette "Add folder to workspace").
+  Remaining: ignore rules, recent projects, restore open files/scroll.
 - **Settings & keys:** ✅ searchable settings (a nav search over a label/keyword
   index); ✅ keybinding editor for six actions in Settings → Controls
   (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via
