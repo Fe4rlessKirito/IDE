@@ -1,87 +1,74 @@
 # Rush IDE
 
-A fast, native coding IDE in Rust: many providers, many projects, MCP servers,
-skills, and an agent that edits your workspace — with a headless core that a
-desktop GUI (and later a TUI or daemon) can share.
+A fast, native coding IDE in Rust: your own providers, projects, MCP servers and
+skills, plus an agent that edits your workspace — with a headless core the GUI
+shares with a long-lived daemon.
 
-> Status: **early but working**. The window opens, streaming + provider failover
-> are verified against a real socket, the agent loop executes tools, MCP servers
-> are callable, and sessions persist across restarts. The editor is still a
-> placeholder widget and the daemon transport is a stub.
-> See [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> Status: **solid v0.1, working toward 1.0.** The custom multi-cursor rope editor
+> is the default, LSP navigation is in, the `rushd` daemon runs agent turns
+> out-of-process (and reattaches after a restart), and languages can be edited and
+> refactored with the agent in the loop.
+> See [`docs/V1_ROADMAP.md`](docs/V1_ROADMAP.md) and
+> [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
 
 ## What's here
 
 - **`rush`** — desktop GUI (`eframe`/`egui`, wgpu backend, custom dark theme).
-- **`rushd`** — daemon stub; the future long-lived core.
-- **Look & feel** — a warm dark palette, a serif display face, a hand-drawn
-  vector icon set drawn at one uniform size (no icon font, no missing-glyph
-  boxes), rounded cards/pills, and a tuned scroll bar. The window is
-  **borderless** with a drawn title bar: **home** top-left, classic
-  minimize/maximize/close top-right, drag to move. Below it a **tab strip** —
-  center tabs for **Files · Search · Git · Tools**, then your open files, then a
-  terminal toggle. The agent conversation is docked to the **right**; the home
-  screen is a centered welcome with starter chips and a centered composer
-  (attach, a **model · effort** picker where effort maps to real `max_tokens`,
-  and a send/stop circle). Dialogs are centered, non-movable modals over a
-  dimmed backdrop.
+- **`rushd`** — the agent daemon: runs turns, sessions, approvals and config over
+  a Windows named pipe; the GUI starts it on demand and reattaches to an
+  in-flight turn after a restart.
+- **Layout** — with a file open it is **chat (left) · editor (centre) · explorer
+  (right)**; with no file open the agent chat is the centre. The top strip holds
+  one tab per open chat plus a bare `+`. A borderless window with a drawn title
+  bar (home top-left, window controls top-right) rounded by DWM.
+- **Editor** — its **own rope-backed core** (`ide_editor::TextBuffer`) and a
+  custom multi-cursor widget: internal scrolling, line-number/diagnostic gutter,
+  drag-to-select, double-click word select, IME, find/replace (Ctrl+F/H), a
+  minimap, auto-indent, bracket/quote auto-close, and a large-file mode above 2M
+  characters. `RUSH_TEXT_EDIT=1` falls back to egui's `TextEdit`.
 - **Providers** — OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Ollama,
-  LM Studio, …) and Anthropic Messages, both streaming with tool calls.
-- **Provider rotation** — per-provider strategy, automatic failover on
-  429/5xx/timeout *including mid-stream*, with cooldowns and prompt-cache
-  affinity. Keys come from env vars. Settings can **test** a provider's
-  connectivity, **list models** into a picker, and edit base URL / default model
-  / rotation.
-- **Command palette** — `Ctrl+P` for save, close, new session, refresh git,
-  fetch models, test provider, reconnect MCP, settings, quit.
-- **Agent-first surface** — the chat is a task view, not a chat log:
-  - user/assistant cards; markdown rendering (headings, lists, code blocks)
-  - **collapsible tool-call rows** with human verbs ("Read src/x.rs",
-    "Edited src/x.rs"), status glyph, expandable input/output
-  - **"Thought for Ns"** reasoning disclosure
-  - **diff-first result summary** ("Changed N file(s)" + the paths)
-  - **autonomy modes** `Plan` / `Ask` / `Auto` (`Shift+Tab`), shown in the
-    composer and status bar; Plan declines mutations, Ask prompts, Auto applies
-  - **tiered approval** dialog (Write vs Destructive) with "Always allow (Auto)"
-  - **interrupt** with `Esc` or Stop; queued messages while the agent runs
-  - **reviewable edits** — a diff-first **Review** window with **Keep / Undo per
-    hunk** (and Keep file / Revert file / Keep all); undo rewrites the file from
-    its pre-turn base, so hunks toggle independently
-  - context/model/token **status line**
-- **Agent tools** — `read_file`, `write_file`, `list_dir`, `replace_in_file`
-  with path confinement and an interactive **approval gate** for mutations
-  (deny means the file is never touched).
-- **Editor** — multi-file tabs with dirty markers, a breadcrumb path, and syntax
-  highlighting for Rust, JSON, TOML and Markdown; rope buffer + inverse-edit
-  undo/redo underneath. The status bar shows cursor `Ln, Col`, language, char
-  count and estimated tokens.
-- **Find in files** — a project-wide search with a case toggle; results show
-  `path:line preview`, and clicking one opens the file and jumps to the line.
+  LM Studio, …) and Anthropic, both streaming with tool calls, per-provider
+  rotation and mid-stream failover. Keys come from env vars.
+- **Agent** — plan card (`todo_write`), sub-agents (`task`), streaming, stop
+  (`Esc`), queued messages, token usage, tool-result capping and an input budget.
+  Ask mode prompts via a tiered approval dialog with **"Always allow this tool"**;
+  file tools are **sandboxed to the workspace root** (`.git`/`.env*` denied) and a
+  turn's edits can be **reverted** from Review.
+- **MCP** — JSON-RPC over stdio and Streamable HTTP; small servers inject their
+  tools directly, large ones go behind discovery meta-tools.
+- **LSP** — diagnostics, hover, definition, **type definition**, **implementation**,
+  **references**, **completion** (with docs), signature help, **workspace symbols**,
+  document outline, **code actions**, format and rename; servers restart after a
+  crash and re-sync open documents; **incremental** document sync.
 - **Skills** — `SKILL.md` discovery with frontmatter.
-- **MCP** — JSON-RPC over **stdio and Streamable HTTP**: initialize, list tools,
-  call tool. Connected servers are namespaced (`server__tool`).
-- **Git** — branch, changed files, per-file diff, stage/unstage, commit.
-- **Terminal** — a real PTY shell (PowerShell/cmd on Windows) rendered by a
-  hand-written VT screen with ANSI colour, cursor movement, erase, scrollback,
-  and ConPTY query replies. Toggle with `Ctrl+\`` or the toolbar icon, click to
-  focus and type.
-- **Sessions** — persisted per project under the config dir; reopened on launch.
-- **Projects** — remembered with last-opened timestamp; recursive file tree that
-  skips `.git`, `target`, `node_modules`, and other heavy dirs.
+- **Git** — branch, changed files, per-file diff, stage/unstage, commit; a
+  side-by-side Review diff for agent edits.
+- **Terminal** — a real PTY shell rendered by a hand-written VT screen.
+- **Sessions** — an append-only log per project, with Home search over titles and
+  message text; export to Markdown/JSON.
+- **Projects** — remembered with last-opened time; a folder tree that skips
+  `.git`/`target`/`node_modules`; **multi-root** via `.rush/settings.json`; per-project
+  default mode and input budget.
+
+## Quick start
+
+See [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md). In short: extract the
+portable zip, run `rush.exe`, click **Connect a model provider**, open a folder,
+and ask the agent for something.
 
 ## Tests
 
 ```powershell
-cargo test --workspace
+cargo test --workspace        # 34 suites
+powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1   # editor perf gate
 ```
 
-60 tests cover account rotation (including a real SSE socket, a mid-stream
-restart, and a `/models` probe), OpenAI message mapping, the agent tool loop,
-approval gating, MCP over stdio and HTTP, session persistence, Git
-status/stage/commit, rope undo/redo, path confinement, syntax highlighting,
-markdown rendering, skill parsing, the Myers line diff and hunk apply/revert
-model, the change ledger that backs per-hunk review, the VT screen, a live PTY
-round-trip, and find-in-files (ignore rules + case sensitivity).
+Coverage includes account rotation (real SSE socket, mid-stream restart),
+provider message mapping, the agent tool loop and mode-aware approvals, MCP over
+stdio/HTTP, the daemon pipe protocol (round-trip, turn control, approvals), LSP
+end-to-end against a fake server, session log replay/migration/compaction, git,
+the rope buffer (a 3,000-edit property test), the diff/hunk review model, the VT
+screen and a live PTY round-trip.
 
 ## Build & run
 
@@ -89,26 +76,24 @@ Requires Rust 1.85+ (developed on 1.96).
 
 ```powershell
 cargo run -p ide-gui        # opens the Rush window
-cargo run -p ide-server     # boots the core headlessly
+cargo run -p ide-server     # boots the daemon headlessly
 cargo check --workspace     # type-check everything
 ```
 
-## First-run setup
+## Configuration
 
 Rush reads `config.json` from the platform config dir (on Windows,
-`%APPDATA%\rushide\rush-ide\config\config.json`); it is created with provider
-shells on first launch. Add an account in **Settings**, then set the env var it
-names:
+`%APPDATA%\rushide\rush-ide\config\config.json`), created with provider shells on
+first launch. Add an **API key** for a provider in **Integrations** (from the
+model picker's `+`), then set the env var it names:
 
 ```powershell
 $env:ANTHROPIC_API_KEY = "sk-ant-..."
 $env:OPENROUTER_API_KEY = "sk-or-..."
 ```
 
-Restart the app so the pool resolves the key.
-
-Set `RUSH_CONFIG_DIR` to use a different config directory (handy for tests and
-portable installs).
+Set `RUSH_CONFIG_DIR` to use a different config directory (portable installs,
+tests). `RUSH_DAEMON=0` forces in-process turns; `rushd` runs by default.
 
 ### Example config
 
@@ -123,17 +108,6 @@ portable installs).
       "rotation": "sticky",
       "accounts": [
         { "label": "personal", "api_key_env": "ANTHROPIC_API_KEY", "priority": 10 }
-      ]
-    },
-    {
-      "id": "openrouter",
-      "kind": "open_ai_compatible",
-      "base_url": "https://openrouter.ai/api/v1",
-      "default_model": "anthropic/claude-sonnet-4.5",
-      "rotation": "round_robin",
-      "accounts": [
-        { "label": "key-a", "api_key_env": "OPENROUTER_KEY_A", "weight": 1 },
-        { "label": "key-b", "api_key_env": "OPENROUTER_KEY_B", "weight": 1 }
       ]
     },
     {
@@ -179,45 +153,44 @@ When invoked, read the target files and report concrete, line-referenced issues.
 
 ```
 crates/
-  ide-core/      domain types, config
+  ide-core/      domain types, config, diff
   ide-editor/    rope buffer, cursor, undo
   ide-provider/  provider clients, account pool + rotation
   ide-agent/     agent loop, built-in tools, approval gate, MCP bridge
   ide-mcp/       MCP client (stdio + Streamable HTTP)
+  ide-lsp/       LSP client (framing, sync, requests)
   ide-skills/    SKILL.md discovery
   ide-vcs/       git CLI integration
   ide-terminal/  PTY + VT screen
   ide-app/       Core facade
   ide-gui/       rush — desktop app
-  ide-server/    rushd — daemon stub
+  ide-server/    rushd — daemon
 docs/
+  GETTING_STARTED.md
   ARCHITECTURE.md
-  ROADMAP.md
+  V1_ROADMAP.md
+  PACKAGING.md
 ```
 
-## Packaging
+## Packaging & updating
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/package.ps1
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip + checksums
+powershell -ExecutionPolicy Bypass -File scripts/update.ps1 -Repo owner/name -Version x.y.z
 ```
 
-Builds the release workspace and writes `dist/rush-ide-<version>-windows-x64.zip`
-containing `rush.exe`, `rushd.exe`, the README, license, example config and a
-sample skill.
+The release is an **unsigned** portable zip (`rush.exe`, `rushd.exe`, docs,
+`SHA256SUMS.txt`) plus an optional free NSIS installer. Code signing was removed
+(a trusted certificate costs money); verify downloads with the published SHA-256.
+`scripts/update.ps1` applies an unsigned update after verifying its checksum.
 
 ## Known gaps
 
-This is a solid v0.1, not a finished IDE. Missing:
+Working toward 1.0 (tracked in [`docs/V1_ROADMAP.md`](docs/V1_ROADMAP.md)):
 
-- **LSP** — no diagnostics, completion or go-to-definition yet.
-- **Custom editor widget** — tabs and highlighting work, but the editor is
-  egui's multiline widget over the rope core, so no multi-cursor or inline
-  diagnostics yet.
-- **Daemon transport** — `rushd` boots the core headlessly but has no socket;
-  the GUI runs the core in-process.
-- **Installer/signing** — packaging is a portable zip.
-
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) for the plan.
+- Thin-client daemon parity (a few provider/MCP reads still use the in-process core).
+- Accessibility audit and i18n are not done.
+- A fully indexed (SQLite) session store for very large histories is future work.
 
 ## License
 

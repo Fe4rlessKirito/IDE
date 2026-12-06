@@ -466,6 +466,7 @@ redirects the config dir (the harness uses a temp one).
 - **Path to 1.0** — see `docs/V1_ROADMAP.md` (the authoritative plan from v0.1 to
   1.0: editor perf, LSP maturity, agent trust/review, sessions/settings, daemon
   + platform hardening, accessibility, stabilization). Keep it current.
+  User-facing setup lives in `docs/GETTING_STARTED.md`; keep `README.md` accurate.
 - **Agent drives the extras tabs without stealing focus** — flash/pulse the tab
   rather than switching to it.
 - **Per-file Editor tabs** (one tab per open file) instead of the single Editor

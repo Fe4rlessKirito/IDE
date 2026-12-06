@@ -213,8 +213,8 @@ milestone is done only when those are met and tests cover them.
   first message; keybinding cheatsheet; sample project. *Partly landed: an empty
   chat with no usable provider key shows a "Connect a model provider" CTA that
   opens the Integrations connect view.*
-- **Docs:** getting started, agent safety & approvals, LSP setup, MCP, keybindings,
-  troubleshooting, packaging/update.
+- **Docs:** ✅ `docs/GETTING_STARTED.md` (setup, keybindings, agent safety, LSP,
+  MCP, troubleshooting) and a refreshed `README.md`. Remaining: a docs site.
 - **Exit:** keyboard-only run-through of the core flows; docs cover every gate.
 
 ### v1.0 — Stabilization  **(L)**

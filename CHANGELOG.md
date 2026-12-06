@@ -473,6 +473,8 @@ First usable release. A native Rust desktop IDE centered on a headless core.
 
 ### Tooling
 
+- `docs/GETTING_STARTED.md` — user-facing setup, keybindings, agent safety,
+  LSP/MCP, troubleshooting; `README.md` refreshed to match the current app.
 - `cargo test -p ide-editor` — includes a **property test** that runs 3,000 random
   insert/remove/replace edits and asserts the rope `TextBuffer` matches a plain
   `String` model exactly (data-integrity check for v1.0).
