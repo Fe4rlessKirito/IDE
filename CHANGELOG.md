@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Daemon transport hardening** — the pipe server now accepts **async handlers**
+  (`serve`/`serve_one` take `FnMut(Request) -> Future`), and the transport is
+  **fuzzed**: 500 randomised requests (unicode method names, 8 KB nested params)
+  stream over a real named pipe with every response asserted to echo its request
+  id in order, plus a malformed-line test proving a bad request is rejected
+  without poisoning a later connection.
+- **Headless UI snapshot tests** — `ide-gui` renders a modal off a default egui
+  context, extracts the painted text from the `Shape::Text` galleys, and asserts
+  the content and that two renders are identical; icons are asserted to paint as
+  vector shapes with no missing-glyph boxes.
 - **Structured log viewer** — tracing output is teed into a bounded in-memory
   ring (`ide-gui/src/logbuf.rs`) and the palette's **Show logs** opens a modal
   listing the recent lines; stdout is unchanged.

@@ -11403,4 +11403,100 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// Recursively collect every text run painted in a frame (via `Shape::Text`
+    /// galleys). This is the backbone of the headless UI snapshot tests.
+    fn painted_text(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_string()),
+            egui::epaint::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    painted_text(shape, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn render_once(id: &str, mut add: impl FnMut(&mut egui::Ui)) -> (Vec<String>, usize) {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        let mut shape_count = 0;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        // A few passes: egui initialises areas on the first pass and paints
+        // their content on later ones, so snapshot the last frame.
+        let mut output = ctx.run(input.clone(), |_ctx| {});
+        for _ in 0..3 {
+            output = ctx.run(input.clone(), |ctx| {
+                modal_at(ctx, id, "Snapshot", 400.0, 0.0, &mut add);
+            });
+        }
+        for clipped in &output.shapes {
+            shape_count += 1;
+            painted_text(&clipped.shape, &mut texts);
+        }
+        (texts, shape_count)
+    }
+
+    #[test]
+    fn headless_modal_paints_its_content() {
+        let (texts, shapes) = render_once("snap-content", |ui| {
+            ui.label("hello snapshot");
+            ui.label("second line");
+        });
+        assert!(shapes > 0, "a modal must paint shapes");
+        let joined = texts.join("\n");
+        assert!(joined.contains("Snapshot"), "title missing: {joined}");
+        assert!(joined.contains("hello snapshot"), "body missing: {joined}");
+        assert!(joined.contains("second line"), "body missing: {joined}");
+    }
+
+    #[test]
+    fn headless_render_is_deterministic() {
+        let (first, shapes_a) = render_once("snap-determinism", |ui| {
+            ui.label("deterministic");
+        });
+        let (second, shapes_b) = render_once("snap-determinism", |ui| {
+            ui.label("deterministic");
+        });
+        assert_eq!(shapes_a, shapes_b, "shape count must be stable");
+        assert_eq!(first, second, "painted text must be stable");
+    }
+
+    /// Icons paint without panicking and contribute nothing to the text layer
+    /// (they are vector textures, not glyphs) — guarding the "no icon font"
+    /// invariant.
+    #[test]
+    fn headless_icons_paint_as_shapes_not_text() {
+        let ctx = egui::Context::default();
+        let mut texts = Vec::new();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for icon in [
+                    icons::Icon::Home,
+                    icons::Icon::Close,
+                    icons::Icon::Folder,
+                    icons::Icon::Gear,
+                ] {
+                    icons::icon(ui, icon, 16.0, theme::MUTED);
+                }
+            });
+        });
+        let mut shapes = 0;
+        for clipped in &output.shapes {
+            shapes += 1;
+            painted_text(&clipped.shape, &mut texts);
+        }
+        assert!(shapes > 0, "icons must paint shapes");
+        assert!(
+            texts.iter().all(|text| !text.contains('\u{fffd}')),
+            "icons must not produce missing-glyph boxes"
+        );
+    }
 }

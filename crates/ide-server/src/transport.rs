@@ -83,9 +83,10 @@ pub mod windows {
 
         /// Read one request, hand it to `handler`, and write the reply. Returns
         /// `false` when the client closed the pipe (end of stream).
-        pub async fn serve_one<F>(&mut self, handler: F) -> io::Result<bool>
+        pub async fn serve_one<F, Fut>(&mut self, mut handler: F) -> io::Result<bool>
         where
-            F: FnOnce(Request) -> Response,
+            F: FnMut(Request) -> Fut,
+            Fut: std::future::Future<Output = Response>,
         {
             let (read, mut write) = tokio::io::split(&mut self.pipe);
             let mut reader = BufReader::new(read);
@@ -95,16 +96,17 @@ pub mod windows {
             }
             let request: Request = serde_json::from_str(&line)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-            let response = handler(request);
+            let response = handler(request).await;
             write.write_all(&encode(&response)?).await?;
             write.flush().await?;
             Ok(true)
         }
 
         /// Serve requests from one client until it disconnects.
-        pub async fn serve<F>(&mut self, mut handler: F) -> io::Result<()>
+        pub async fn serve<F, Fut>(&mut self, mut handler: F) -> io::Result<()>
         where
-            F: FnMut(Request) -> Response,
+            F: FnMut(Request) -> Fut,
+            Fut: std::future::Future<Output = Response>,
         {
             while self.serve_one(&mut handler).await? {}
             Ok(())
@@ -173,7 +175,9 @@ mod tests {
         let server = tokio::spawn(async move {
             let mut server = Server::accept(&server_name).await.expect("accept");
             server
-                .serve_one(|request| Response::ok(request.id, json!({ "echo": request.method })))
+                .serve_one(|request| async move {
+                    Response::ok(request.id, json!({ "echo": request.method }))
+                })
                 .await
                 .expect("serve");
         });
@@ -190,6 +194,148 @@ mod tests {
         assert_eq!(response.id, 7);
         assert_eq!(response.result["echo"], "ping");
         assert!(response.error.is_none());
+
+        server.await.expect("server task");
+    }
+
+    /// A small deterministic PRNG so the fuzz test is reproducible.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            // xorshift64*
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    fn unique_pipe(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\rushd-fuzz-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+    }
+
+    /// Fuzz the framing: stream many requests (odd method names, unicode, nested
+    /// params, large payloads) over one connection and assert every response
+    /// echoes its request id in order — i.e. the newline framing never desyncs.
+    #[tokio::test]
+    async fn fuzz_streams_requests_without_framing_desync() {
+        let name = unique_pipe("stream");
+        let server_name = name.clone();
+        let server = tokio::spawn(async move {
+            let mut server = Server::accept(&server_name).await.expect("accept");
+            server
+                .serve(|request| {
+                    let id = request.id;
+                    let method = request.method.clone();
+                    async move { Response::ok(id, json!({ "method": method })) }
+                })
+                .await
+                .expect("serve");
+        });
+
+        let mut client = Client::connect(&name).await.expect("connect");
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let alphabet: Vec<char> = "abcXYZ019 _-/:.\"\\\n\tté布".chars().collect();
+
+        for i in 0..500u64 {
+            let len = rng.below(40);
+            let method: String = (0..len)
+                .map(|_| alphabet[rng.below(alphabet.len())])
+                .collect();
+            // Occasionally a large, deeply nested params payload.
+            let params = if rng.below(10) == 0 {
+                let filler: String = "x".repeat(rng.below(8_000));
+                json!({ "nested": { "deep": [filler, 1, 2, 3] } })
+            } else {
+                json!({ "i": i })
+            };
+            let response = client
+                .call(&Request {
+                    id: i,
+                    method,
+                    params,
+                })
+                .await
+                .expect("call");
+            assert_eq!(response.id, i, "response id must match request id in order");
+            assert!(response.error.is_none());
+        }
+
+        drop(client);
+        server.await.expect("server task");
+    }
+
+    /// A malformed line is a clean error and does not corrupt the connection for
+    /// the *next* client — the server instance ends, and a fresh connection
+    /// still round-trips.
+    #[tokio::test]
+    async fn malformed_input_is_rejected_without_poisoning_later_connections() {
+        use tokio::io::AsyncWriteExt;
+
+        let name = unique_pipe("malformed");
+        let server_name = name.clone();
+        let server = tokio::spawn(async move {
+            // First client sends garbage; accept + reject.
+            let mut first = Server::accept(&server_name).await.expect("accept");
+            assert!(first
+                .serve_one(|request| {
+                    let id = request.id;
+                    async move { Response::ok(id, json!({})) }
+                })
+                .await
+                .is_err());
+            // A second connection still works.
+            let mut second = Server::accept(&server_name).await.expect("accept");
+            second
+                .serve_one(|request| {
+                    let id = request.id;
+                    async move { Response::ok(id, json!({ "ok": true })) }
+                })
+                .await
+                .expect("serve");
+        });
+
+        {
+            // Retry while the server creates its first instance.
+            let mut raw = None;
+            for _ in 0..50 {
+                match tokio::net::windows::named_pipe::ClientOptions::new().open(&name) {
+                    Ok(pipe) => {
+                        raw = Some(pipe);
+                        break;
+                    }
+                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+                }
+            }
+            let mut raw = raw.expect("open raw client");
+            raw.write_all(b"{not valid json at all\n").await.unwrap();
+            raw.flush().await.unwrap();
+        }
+
+        let mut client = Client::connect(&name).await.expect("reconnect");
+        let response = client
+            .call(&Request {
+                id: 1,
+                method: "ping".into(),
+                params: json!({}),
+            })
+            .await
+            .expect("call");
+        assert_eq!(response.result["ok"], true);
 
         server.await.expect("server task");
     }

@@ -55,12 +55,15 @@ async fn serve(daemon: std::sync::Arc<std::sync::Mutex<ide_server::proto::Daemon
                 tokio::spawn(async move {
                     let mut server = server;
                     let result = server
-                        .serve(move |request| match daemon.lock() {
-                            Ok(mut daemon) => daemon.dispatch(request),
-                            Err(_) => ide_server::transport::Response::error(
-                                request.id,
-                                "daemon state is poisoned",
-                            ),
+                        .serve(move |request| {
+                            let response = match daemon.lock() {
+                                Ok(mut daemon) => daemon.dispatch(request),
+                                Err(_) => ide_server::transport::Response::error(
+                                    request.id,
+                                    "daemon state is poisoned",
+                                ),
+                            };
+                            async move { response }
                         })
                         .await;
                     if let Err(err) = result {

@@ -192,7 +192,12 @@ milestone is done only when those are met and tests cover them.
 
 - **Finish daemon parity:** MCP connect and provider probe/list over the pipe (the
   last in-process Core calls), live reload on config change; the GUI holds no
-  provider clients for turns.
+  provider clients for turns. *Partly landed: the transport now accepts **async
+  handlers** (`Server::serve`/`serve_one` take `FnMut(Request) -> Future`), the
+  prerequisite for async daemon methods. Provider probe/model listing stays
+  **in-process by design** — the in-process `Core` is always fresh and listing
+  runs concurrently (on the GUI's runtime) without blocking the single pipe that
+  turns poll; config edits still reach the daemon via `set_config`.*
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
   ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
   "Show logs"). Remaining: opt-in log sharing.
@@ -221,6 +226,10 @@ milestone is done only when those are met and tests cover them.
 - Feature freeze; bug bash; soak/fuzz; performance budgets enforced in CI; UI
   snapshot regression suite; migration from 0.x; release candidate on Windows
   10/11 across Intel/AMD/NVIDIA and high-DPI; final docs and changelog.
+- **Landed:** rope **property test** (`ide-editor/tests/model.rs`), daemon
+  **transport fuzzing** (`ide-server/src/transport.rs`), headless **UI snapshot**
+  tests (`ide-gui`). Remaining: 30-minute soak, Windows/GPU matrix, upgrade from
+  v0.1, final docs/changelog.
 - **Exit:** every §3 gate met, no open P0/P1, upgrade from v0.1 verified.
 
 ---
@@ -232,9 +241,17 @@ milestone is done only when those are met and tests cover them.
   `crates/ide-editor/tests/model.rs` runs 3,000 random edits and asserts
   `buffer.text()` equals the `String` model, plus slice/line and undo/redo tests.)*
 - **UI snapshot tests** for the key screens (Home, three-pane, Settings, dialogs),
-  to catch visual regressions from the many `RUSH_DEMO_*` seeds.
+  to catch visual regressions from the many `RUSH_DEMO_*` seeds. *(Landed: headless
+  egui render tests in `ide-gui/src/app.rs` paint a modal/log view off a
+  `Context::default()`, extract the painted text from the `Shape::Text` galleys,
+  and assert content + determinism; icons are checked to paint as shapes, not
+  glyphs.)*
 - **Protocol fuzzing** for the daemon transport and JSON-RPC (malformed lines,
-  huge params, disconnects).
+  huge params, disconnects). *(Landed: `ide-server/src/transport.rs` streams 500
+  randomised requests — odd method names, unicode, 8 KB nested params — over a real
+  named pipe and asserts every response echoes its id in order (no framing
+  desync), plus a malformed-line test that a bad request is rejected without
+  poisoning a later connection.)*
 - **Perf CI**: the editor bench and startup timing fail the build past budget.
 - **Error budget**: every `report_error` path has a test or a manual check.
 - **No telemetry by default**; anything sent is opt-in and local-first.

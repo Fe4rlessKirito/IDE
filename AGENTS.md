@@ -220,6 +220,8 @@ redirects the config dir (the harness uses a temp one).
   over a Windows named pipe (`DEFAULT_PIPE = \\.\pipe\rushd`): `Request { id,
   method, params }`, `Response { id, result, error }`, `windows::Server::accept`
   + `serve`/`serve_one`, and a retrying `windows::Client::connect` + `call`.
+  `serve`/`serve_one` take an **async handler** (`FnMut(Request) -> Future`), so
+  long-running daemon methods can await.
   The server creates the pipe with **`reject_remote_clients(true)`** so only this
   machine can connect.
   `proto` is the typed method layer: `dispatch(&mut Core, Request) -> Response`
@@ -247,7 +249,10 @@ redirects the config dir (the harness uses a temp one).
   task (requests serialize on the mutex), so several connections can be open at
   once. Tested with a pipe round-trip, an end-to-end `CoreClient`↔`Daemon` test,
   turn-control polling, an approval round-trip, and journal replay for a late
-  client (`#[cfg(all(test, windows))]`).
+  client (`#[cfg(all(test, windows))]`). The transport is **fuzzed**: a stream of
+  500 randomised requests (odd/unicode method names, 8 KB nested params) over one
+  pipe asserts each response echoes its id in order (no framing desync), and a
+  malformed line is rejected without poisoning a later connection.
   With the daemon enabled the GUI runs turns through it (`start_turn_daemon`
   spawns a thread that drives `CoreClient` and forwards events to the same `UiMsg`
   channel; approvals surface as `UiMsg::Approval` and the decision goes back as
@@ -425,6 +430,11 @@ redirects the config dir (the harness uses a temp one).
 - **Command palette file mode**: a non-empty query also lists project files whose
   name contains it (`find_files`, ignores `IGNORED_DIRS`/hidden, capped at 40);
   selecting one opens it. Commands still match too.
+- **Headless UI snapshot tests** (`ide-gui/src/app.rs` `mod tests`): a `modal_at`
+  render off a default `egui::Context` is run for a few passes, the painted text is
+  extracted from the `Shape::Text` galleys (`painted_text`) and asserted for
+  content **and determinism** (two renders equal); icons are asserted to paint as
+  vector shapes with no missing-glyph boxes. No GPU required.
 - **New project**: `new_project()` opens the native folder dialog (`rfd`) on a
   worker thread (the result is polled), then `new_project_modal` names the
   project (defaults to the folder name; renamable via `Config::set_project_name`)

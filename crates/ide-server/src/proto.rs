@@ -644,7 +644,10 @@ mod pipe_tests {
                 let mut core = Core::from_config_with_root(Config::default(), sessions_root);
                 let mut server = Server::accept(&server_name).await.expect("accept");
                 server
-                    .serve(|request| dispatch(&mut core, request))
+                    .serve(|request| {
+                        let response = dispatch(&mut core, request);
+                        async move { response }
+                    })
                     .await
                     .expect("serve");
             },
@@ -688,7 +691,10 @@ mod pipe_tests {
                 let mut daemon = Daemon::new(core);
                 let mut server = Server::accept(&server_name).await.expect("accept");
                 server
-                    .serve(|request| daemon.dispatch(request))
+                    .serve(|request| {
+                        let response = daemon.dispatch(request);
+                        async move { response }
+                    })
                     .await
                     .expect("serve");
             },
