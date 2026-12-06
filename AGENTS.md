@@ -183,6 +183,12 @@ redirects the config dir (the harness uses a temp one).
   tool registry, registers `TaskTool` for the top level only, hands the *base*
   registry to sub-agents so they cannot recurse, and marks `task` `Allow`.
   `ide-agent::TaskTool`.
+- **Crash-safe backups**: `crates/ide-gui/src/backup.rs` mirrors each dirty buffer
+  (every ~2 s) to `<config>/backups/<hash>.json` (`Backup { path, text }`). On
+  startup `backup::scan` feeds `pending_restore` and `restore_window` offers
+  **Restore / Discard / Cancel**; backups are removed on save, close, and
+  quit-discard. This is the safety net for a crash or force-quit with unsaved
+  edits (the save/discard prompt only covers a normal close).
 - **Packaging**: `scripts/package.ps1` builds the workspace and writes
   `dist/rush-ide-<version>/` (rush.exe, rushd.exe, docs, `SHA256SUMS.txt`) plus a
   `.zip` and `.zip.sha256`. The portable zip + checksums is the supported

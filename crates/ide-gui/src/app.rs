@@ -538,6 +538,11 @@ pub struct RushApp {
     /// Files attached to the next chat message as context.
     attachments: Vec<Attachment>,
 
+    /// When each dirty file was last mirrored to the crash-safe backup dir.
+    last_backup: HashMap<PathBuf, Instant>,
+    /// Backups found at startup whose files had unsaved changes.
+    pending_restore: Vec<crate::backup::Backup>,
+
     /// Last status message. Kept for future surfacing (the footer is gone).
     #[allow(dead_code)]
     status: String,
@@ -784,6 +789,8 @@ impl RushApp {
             find_request_focus: false,
             pending_selection: None,
             attachments: Vec::new(),
+            last_backup: HashMap::new(),
+            pending_restore: crate::backup::scan(),
             status: "ready".into(),
             toast: None,
             show_settings: false,
@@ -1464,6 +1471,7 @@ impl RushApp {
             Ok(()) => {
                 if let Some(file) = self.files.get_mut(index) {
                     file.dirty = false;
+                    crate::backup::remove(&file.path);
                 }
                 self.lsp_change_active();
                 true
@@ -1472,6 +1480,107 @@ impl RushApp {
                 self.report_error(format!("save failed: {err}"));
                 false
             }
+        }
+    }
+
+    /// Mirror dirty buffers to the backup dir every couple of seconds so a
+    /// crash/force-quit can be recovered on the next launch.
+    fn autosave_backups(&mut self) {
+        let now = Instant::now();
+        let mut due: Vec<(PathBuf, String)> = Vec::new();
+        for file in &self.files {
+            if !file.dirty {
+                continue;
+            }
+            let stale = self
+                .last_backup
+                .get(&file.path)
+                .map(|last| now.duration_since(*last).as_secs_f32() >= 2.0)
+                .unwrap_or(true);
+            if stale {
+                due.push((file.path.clone(), file.buffer.text()));
+            }
+        }
+        for (path, text) in due {
+            if crate::backup::write(&path, &text).is_ok() {
+                self.last_backup.insert(path, now);
+            }
+        }
+    }
+
+    /// Offer to restore buffers that were dirty when the app last exited.
+    fn restore_window(&mut self, ctx: &egui::Context) {
+        if self.pending_restore.is_empty() {
+            return;
+        }
+        let count = self.pending_restore.len();
+        let names: Vec<String> = self
+            .pending_restore
+            .iter()
+            .map(|backup| {
+                backup
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| backup.path.display().to_string())
+            })
+            .collect();
+        let mut restore = false;
+        let mut discard = false;
+        let mut cancel = false;
+        let closed = modal(
+            ctx,
+            "restore-backups",
+            "Recover unsaved changes",
+            520.0,
+            |ui| {
+                let noun = if count == 1 { "file had" } else { "files had" };
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{count} {noun} unsaved changes when Rush last exited."
+                    ))
+                    .size(13.0),
+                );
+                ui.add_space(6.0);
+                for name in &names {
+                    ui.label(egui::RichText::new(name).color(theme::MUTED).size(11.5));
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                    if theme::ghost_button(ui, "Discard").clicked() {
+                        discard = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::primary_button(ui, "Restore").clicked() {
+                            restore = true;
+                        }
+                    });
+                });
+            },
+        );
+
+        if restore {
+            let backups = std::mem::take(&mut self.pending_restore);
+            for backup in backups {
+                crate::backup::remove(&backup.path);
+                self.open_file(backup.path.clone());
+                if let Some(index) = self.files.iter().position(|file| file.path == backup.path) {
+                    self.files[index].buffer = ide_editor::TextBuffer::from_str(&backup.text);
+                    self.files[index].dirty = true;
+                }
+            }
+            self.status = "restored unsaved changes".into();
+        } else if discard {
+            for backup in &self.pending_restore {
+                crate::backup::remove(&backup.path);
+            }
+            self.pending_restore.clear();
+        } else if cancel || closed {
+            // Leave the backups on disk; they are offered again next launch.
+            self.pending_restore.clear();
         }
     }
 
@@ -1574,6 +1683,11 @@ impl RushApp {
             self.allow_quit = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if discard {
+            for file in &self.files {
+                if file.dirty {
+                    crate::backup::remove(&file.path);
+                }
+            }
             self.pending_quit = false;
             self.allow_quit = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2261,6 +2375,7 @@ impl RushApp {
         }
         match result {
             Ok(()) => {
+                crate::backup::remove(&path);
                 self.status = format!("saved {}", path.display());
                 self.lsp_change_active();
             }
@@ -2291,6 +2406,7 @@ impl RushApp {
             }
             let key = path_key(&file.path);
             self.lsp_opened.remove(&key);
+            crate::backup::remove(&file.path);
         }
         self.files.remove(index);
         self.active_file = if self.files.is_empty() {
@@ -3716,6 +3832,7 @@ impl RushApp {
         for file in &mut self.files {
             if file.dirty && std::fs::write(&file.path, file.buffer.text().as_bytes()).is_ok() {
                 file.dirty = false;
+                crate::backup::remove(&file.path);
                 saved += 1;
             }
         }
@@ -7578,6 +7695,9 @@ impl eframe::App for RushApp {
             self.pending_quit = true;
         }
 
+        // Mirror dirty buffers to the crash-safe backup dir.
+        self.autosave_backups();
+
         if ctx.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.ctrl) {
             self.save_file();
         }
@@ -7699,6 +7819,7 @@ impl eframe::App for RushApp {
         self.rename_modal(ctx);
         self.close_confirm_window(ctx);
         self.quit_confirm_window(ctx);
+        self.restore_window(ctx);
         self.approval_window(ctx);
         self.git_window(ctx);
         self.review_window(ctx);

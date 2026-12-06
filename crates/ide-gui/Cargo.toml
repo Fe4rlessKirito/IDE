@@ -17,6 +17,7 @@ ide-lsp.workspace = true
 ide-server.workspace = true
 ide-vcs.workspace = true
 ide-terminal.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 egui.workspace = true
 eframe.workspace = true

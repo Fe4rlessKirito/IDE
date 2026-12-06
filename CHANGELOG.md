@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Crash-safe backups + recovery** — dirty buffers are mirrored every ~2 s to
+  `<config>/backups/`, and on the next launch Rush offers a **Restore / Discard**
+  dialog for anything that was unsaved when it exited (e.g. after a crash or
+  force-quit). Backups are removed on save, close, or a deliberate discard.
+  Verified end-to-end: dirty a file, kill the process, relaunch → the recovery
+  dialog lists it.
 - **Large-file mode** — files over ~2M characters (the constant
   `LARGE_FILE_CHARS`) render as plain text with no minimap, because rich
   highlighting and the minimap both scan the whole buffer every frame; the

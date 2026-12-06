@@ -106,8 +106,10 @@ milestone is done only when those are met and tests cover them.
 - **Editing polish:** draggable scrollbar in the custom editor; auto-indent;
   bracket/quote auto-close; matching-bracket highlight; double/triple-click word/
   line select; drag-and-drop files onto the window; column/box selection (stretch).
-- **Autosave + crash-safe backups:** write a `.rush-bak` beside dirty files (or a
-  shadow dir) so a crash/force-quit can restore; prompt on next open.
+- **Autosave + crash-safe backups:** **landed** — dirty buffers are mirrored
+  every ~2 s to `<config>/backups/`, and a startup dialog offers Restore/Discard
+  after a crash or force-quit; backups are cleared on save/close/discard.
+  Remaining: in-file autosave to disk (optional) and a shadow-dir cleanup budget.
 - **Wire the composer attach (`+`)**: **active-file attach landed** (chip + an
   `<attachment>` block in the turn, capped 24k chars). Remaining: current
   selection, a file picker, and pasted-text attachments.

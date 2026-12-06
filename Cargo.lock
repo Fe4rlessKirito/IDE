@@ -1542,6 +1542,7 @@ dependencies = [
  "ide-vcs",
  "raw-window-handle",
  "rfd",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",
