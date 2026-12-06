@@ -19,7 +19,7 @@ pub enum AgentError {
 }
 
 /// Progress events for the UI. The agent never renders anything itself.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum AgentEvent {
     /// The provider rotated to another account mid-turn; drop partial output.
     Restart {

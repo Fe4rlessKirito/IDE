@@ -1484,6 +1484,7 @@ dependencies = [
  "ide-core",
  "ide-mcp",
  "ide-provider",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -1594,6 +1595,7 @@ dependencies = [
 name = "ide-server"
 version = "0.1.0"
 dependencies = [
+ "ide-agent",
  "ide-app",
  "ide-core",
  "serde",

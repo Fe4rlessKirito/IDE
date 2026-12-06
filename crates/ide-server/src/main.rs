@@ -36,21 +36,21 @@ async fn main() {
         "rushd core booted"
     );
 
+    let mut daemon = ide_server::proto::Daemon::new(core);
     #[cfg(windows)]
-    serve(&mut core).await;
+    serve(&mut daemon).await;
 }
 
 /// Accept clients and serve the protocol until the process is stopped.
 #[cfg(windows)]
-async fn serve(core: &mut Core) {
-    use ide_server::proto::dispatch;
+async fn serve(daemon: &mut ide_server::proto::Daemon) {
     use ide_server::transport::windows::Server;
 
     loop {
         match Server::accept(ide_server::transport::DEFAULT_PIPE).await {
             Ok(mut server) => {
                 tracing::info!("client connected");
-                if let Err(err) = server.serve(|request| dispatch(core, request)).await {
+                if let Err(err) = server.serve(|request| daemon.dispatch(request)).await {
                     tracing::warn!(error = %err, "client connection ended with an error");
                 }
             }

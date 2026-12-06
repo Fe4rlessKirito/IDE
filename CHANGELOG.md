@@ -40,16 +40,19 @@
   configured (`scripts/sign.ps1`, a safe no-op otherwise), and builds an NSIS
   installer from `installer/rush.nsi` when `makensis.exe` is on `PATH`. Docs in
   `docs/PACKAGING.md`.
-- **`rushd` daemon protocol** — new `ide_server::proto` layer on the named-pipe
-  transport: `dispatch` runs typed methods against a `Core` (`ping`, `config`,
-  `providers`, `skills`, `tool_count`, `projects`, `open_project`, `sessions`,
-  `create_session`, `session`, `save_session`; failures come back as
-  `Response::error`), and `CoreClient` is the typed client. The `rushd` binary
-  now boots one `Core` and serves clients in a loop instead of exiting. The
-  transport gained a `serve` loop and a `serve_one` that reports end-of-stream.
-  Covered by unit tests plus an end-to-end `CoreClient`↔`Core` pipe test. The GUI
-  still links `Core` in-process; streaming agent turns over the pipe is the next
-  slice.
+- **`rushd` daemon protocol + agent turn streaming** — new `ide_server::proto`
+  layer on the named-pipe transport: `dispatch` runs typed methods against a
+  `Core` (`ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
+  `open_project`, `sessions`, `create_session`, `session`, `save_session`;
+  failures come back as `Response::error`). A `Daemon` owns the `Core` plus a
+  `turns::TurnManager` and adds the turn protocol — `agent_start` spawns the
+  agent run on the runtime and returns immediately, `agent_poll` returns the
+  buffered `AgentEvent`s plus a `done` flag, and `agent_stop` cancels. `AgentEvent`
+  is now serializable. The `rushd` binary boots one `Daemon` and serves clients
+  in a loop; the transport gained a `serve` loop and end-of-stream reporting.
+  Covered by unit tests plus end-to-end `CoreClient`↔`Core` pipe tests, including
+  turn-control polling. The GUI still links `Core` in-process; pointing it at
+  `CoreClient` is the next slice.
 - **Side-by-side diff** — the Review view can toggle between unified and
   two-column diff (`render_hunk_side_by_side`), with removed lines on the left
   and added on the right; context appears on both sides.

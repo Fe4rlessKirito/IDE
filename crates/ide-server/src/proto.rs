@@ -8,13 +8,20 @@
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
 use ide_app::Core;
 use ide_core::config::Config;
 use ide_core::ids::{ProjectId, SessionId};
+use ide_core::message::Message;
 use ide_core::project::Project;
 use ide_core::session::Session;
+use tokio::sync::mpsc::unbounded_channel;
 
 use crate::transport::{Request, Response};
+use crate::turns::TurnManager;
 
 /// Method names as they appear on the wire.
 pub mod method {
@@ -29,6 +36,9 @@ pub mod method {
     pub const CREATE_SESSION: &str = "create_session";
     pub const SESSION: &str = "session";
     pub const SAVE_SESSION: &str = "save_session";
+    pub const AGENT_START: &str = "agent_start";
+    pub const AGENT_POLL: &str = "agent_poll";
+    pub const AGENT_STOP: &str = "agent_stop";
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -56,6 +66,15 @@ struct SessionParams {
 #[derive(Debug, serde::Deserialize)]
 struct SaveSessionParams {
     session: Session,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AgentStartParams {
+    provider: String,
+    model: String,
+    root: PathBuf,
+    #[serde(default)]
+    messages: Vec<Message>,
 }
 
 /// Run one request against the core. Failures become `Response::error`, so the
@@ -117,6 +136,81 @@ fn parse<T: DeserializeOwned>(value: Value) -> Result<T, String> {
 
 fn display<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
+}
+
+/// A stateful daemon: one `Core` plus the active agent turn.
+///
+/// Stateless methods delegate to [`dispatch`]; the `agent_*` methods run a turn
+/// on the runtime and buffer its events for polling.
+pub struct Daemon {
+    core: Core,
+    turns: TurnManager,
+}
+
+impl Daemon {
+    pub fn new(core: Core) -> Self {
+        Self {
+            core,
+            turns: TurnManager::idle(),
+        }
+    }
+
+    pub fn core(&self) -> &Core {
+        &self.core
+    }
+
+    /// Whether an agent turn is currently running.
+    pub fn turn_active(&self) -> bool {
+        self.turns.active()
+    }
+
+    /// Route one request. Falls back to the stateless [`dispatch`].
+    pub fn dispatch(&mut self, request: Request) -> Response {
+        match request.method.as_str() {
+            method::AGENT_START => self.agent_start(request),
+            method::AGENT_POLL => self.agent_poll(request),
+            method::AGENT_STOP => self.agent_stop(request),
+            _ => dispatch(&mut self.core, request),
+        }
+    }
+
+    /// Start a turn and return immediately; the client polls `agent_poll`.
+    fn agent_start(&mut self, request: Request) -> Response {
+        let params: AgentStartParams = match parse(request.params) {
+            Ok(params) => params,
+            Err(err) => return Response::error(request.id, err),
+        };
+        let Some(agent) = self.core.agent(&params.provider, params.model, params.root) else {
+            return Response::error(request.id, format!("unknown provider: {}", params.provider));
+        };
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let agent = agent.with_cancel(cancel.clone());
+        let (tx, rx) = unbounded_channel();
+        self.turns = TurnManager::begin(rx, cancel);
+        let messages = params.messages;
+        tokio::spawn(async move {
+            // A failed turn surfaces as a final `Error` event; the dropped
+            // sender also marks the turn done.
+            let _ = agent.run(messages, Some(tx)).await;
+        });
+        Response::ok(request.id, Value::Null)
+    }
+
+    /// Drain the events buffered since the last poll.
+    fn agent_poll(&mut self, request: Request) -> Response {
+        let poll = self.turns.poll();
+        match serde_json::to_value(&poll) {
+            Ok(value) => Response::ok(request.id, value),
+            Err(err) => Response::error(request.id, display(err)),
+        }
+    }
+
+    /// Ask the running turn to stop.
+    fn agent_stop(&mut self, request: Request) -> Response {
+        self.turns.stop();
+        Response::ok(request.id, Value::Null)
+    }
 }
 
 #[cfg(windows)]
@@ -213,6 +307,37 @@ mod client {
             )
             .await
         }
+
+        /// Start an agent turn. Returns once it is running; poll for events.
+        pub async fn agent_start(
+            &mut self,
+            provider: &str,
+            model: &str,
+            root: &str,
+            messages: &[ide_core::message::Message],
+        ) -> Result<(), String> {
+            self.raw(
+                method::AGENT_START,
+                serde_json::json!({
+                    "provider": provider,
+                    "model": model,
+                    "root": root,
+                    "messages": messages,
+                }),
+            )
+            .await
+            .map(|_| ())
+        }
+
+        /// Drain the events buffered since the last poll.
+        pub async fn agent_poll(&mut self) -> Result<crate::turns::TurnPoll, String> {
+            self.get(method::AGENT_POLL, Value::Null).await
+        }
+
+        /// Ask the running turn to stop.
+        pub async fn agent_stop(&mut self) -> Result<(), String> {
+            self.raw(method::AGENT_STOP, Value::Null).await.map(|_| ())
+        }
     }
 }
 
@@ -280,6 +405,36 @@ mod tests {
         let session: Session = serde_json::from_value(response.result).unwrap();
         assert_eq!(session.title, "hi");
     }
+
+    #[test]
+    fn agent_poll_when_idle_is_done() {
+        let mut daemon = Daemon::new(core());
+        let response = daemon.dispatch(Request {
+            id: 5,
+            method: method::AGENT_POLL.into(),
+            params: Value::Null,
+        });
+        assert!(response.error.is_none());
+        assert_eq!(response.result["done"], true);
+        assert_eq!(response.result["events"].as_array().unwrap().len(), 0);
+        assert!(!daemon.turn_active());
+    }
+
+    #[test]
+    fn agent_start_rejects_an_unknown_provider() {
+        let mut daemon = Daemon::new(core());
+        let response = daemon.dispatch(Request {
+            id: 6,
+            method: method::AGENT_START.into(),
+            params: json!({
+                "provider": "ghost",
+                "model": "x",
+                "root": std::env::temp_dir().display().to_string(),
+                "messages": [],
+            }),
+        });
+        assert!(response.error.unwrap().contains("unknown provider"));
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -339,6 +494,35 @@ mod pipe_tests {
                 let sessions = client.sessions(id).await.expect("sessions");
                 assert_eq!(sessions.len(), 1);
                 assert_eq!(sessions[0].title, "hello");
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_turn_control_over_a_pipe() {
+        let name = unique_pipe("agent");
+        let server_name = name.clone();
+        let sessions_root = unique_dir("agent-sessions");
+
+        let ((), ()) = tokio::join!(
+            async move {
+                let core = Core::from_config_with_root(Config::default(), sessions_root);
+                let mut daemon = Daemon::new(core);
+                let mut server = Server::accept(&server_name).await.expect("accept");
+                server
+                    .serve(|request| daemon.dispatch(request))
+                    .await
+                    .expect("serve");
+            },
+            async move {
+                let mut client = CoreClient::connect(&name).await.expect("connect");
+                // No turn running: a poll is immediately done and empty.
+                let poll = client.agent_poll().await.expect("poll");
+                assert!(poll.done);
+                assert!(poll.events.is_empty());
+                // Starting against an unknown provider is a clean error.
+                assert!(client.agent_start("ghost", "m", ".", &[]).await.is_err());
+                assert!(client.agent_stop().await.is_ok());
             },
         );
     }

@@ -202,11 +202,12 @@ are not a meaningful share of input.
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach. **(Landed: named-pipe JSON-RPC transport (`serve`/`serve_one`,
    `Client::call`), a typed `proto` layer (`dispatch` over `Core` for
-   config/providers/skills/tools/projects/sessions), a `CoreClient`, and a `rushd`
-   bin that boots one `Core` and serves clients in a loop; tested with a pipe
-   round-trip and an end-to-end `CoreClient`↔`Core` test. Still to do: stream
-   agent turns over the pipe and switch the GUI from in-process `Core` to
-   `CoreClient`.)**
+   config/providers/skills/tools/projects/sessions), a `CoreClient`, agent-turn
+   streaming (`Daemon` + `turns::TurnManager`: `agent_start`/`agent_poll`/
+   `agent_stop` with serializable `AgentEvent`s), and a `rushd` bin that boots
+   one `Daemon` and serves clients in a loop; tested with pipe round-trips and an
+   end-to-end `CoreClient`↔`Core` test. Still to do: switch the GUI from
+   in-process `Core` to `CoreClient`.)**
 5. Installer (MSI/NSIS) + code signing; side-by-side diff view. **(Side-by-side
    diff landed; packaging now emits checksums, `scripts/sign.ps1` handles
    signing, and `installer/rush.nsi` builds a per-user NSIS installer when

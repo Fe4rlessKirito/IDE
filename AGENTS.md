@@ -184,11 +184,15 @@ redirects the config dir (the harness uses a temp one).
   `proto` is the typed method layer: `dispatch(&mut Core, Request) -> Response`
   handles `ping`, `config`, `providers`, `skills`, `tool_count`, `projects`,
   `open_project`, `sessions`, `create_session`, `session`, `save_session` (errors
-  become `Response::error`), and `CoreClient` is the typed pipe client. The
-  `rushd` bin boots one `Core` and serves clients in a loop. Tested with a pipe
-  round-trip and an end-to-end `CoreClient`↔`Core` test
-  (`#[cfg(all(test, windows))]`). Next slice: expose the agent-turn stream and
-  point the GUI at `CoreClient` instead of constructing `Core`.
+  become `Response::error`). `Daemon` owns a `Core` plus a `turns::TurnManager`
+  and adds the turn protocol: `agent_start` (spawns `Core::agent(..).run` on the
+  runtime, returns at once), `agent_poll` (returns `{ events: [AgentEvent], done }`
+  since the last poll) and `agent_stop` (sets the cancel flag). `AgentEvent` is
+  now `Serialize`/`Deserialize`. `CoreClient` is the typed pipe client. The
+  `rushd` bin boots one `Daemon` and serves clients in a loop. Tested with a pipe
+  round-trip, an end-to-end `CoreClient`↔`Core` test, and turn-control polling
+  (`#[cfg(all(test, windows))]`). Next slice: point the GUI at `CoreClient`
+  instead of constructing `Core`.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
