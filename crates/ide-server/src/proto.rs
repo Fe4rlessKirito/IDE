@@ -680,6 +680,34 @@ mod client {
 mod tests {
     use super::*;
 
+    #[test]
+    fn fold_params_round_trip_and_defaults() {
+        let default = FoldParams::default();
+        let config: ide_agent::FoldConfig = default.into();
+        assert_eq!(config.trigger_pct, 92);
+        assert_eq!(config.target_pct, 10);
+        assert_eq!(config.keep_recent_groups, 5);
+
+        let custom = FoldParams {
+            enabled: false,
+            trigger_pct: 85,
+            target_pct: 20,
+            keep_recent_groups: 8,
+        };
+        let wire = serde_json::to_value(custom).unwrap();
+        let back: FoldParams = serde_json::from_value(wire).unwrap();
+        let config: ide_agent::FoldConfig = back.into();
+        assert!(!config.enabled);
+        assert_eq!(
+            (
+                config.trigger_pct,
+                config.target_pct,
+                config.keep_recent_groups
+            ),
+            (85, 20, 8)
+        );
+    }
+
     fn core() -> Core {
         let root = std::env::temp_dir().join(format!(
             "rushd-proto-{}-{}",
