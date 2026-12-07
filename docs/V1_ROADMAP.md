@@ -266,6 +266,9 @@ milestone is done only when those are met and tests cover them.
 - **Exit:** keyboard-only run-through of the core flows; docs cover every gate.
 
 ### v1.0 — Stabilization  **(L)**
+- **Released: v1.0.0** (2026-12-07) — `github.com/Fe4rlessKirito/IDE/releases/tag/v1.0.0`;
+  a real v0.1.0 install was upgraded to 1.0.0 through `scripts/update.ps1`
+  (checksum verified, binary hash matches the release).
 - Feature freeze; bug bash; soak/fuzz; performance budgets enforced in CI; UI
   snapshot regression suite; migration from 0.x; release candidate on Windows
   10/11 across Intel/AMD/NVIDIA and high-DPI; final docs and changelog.

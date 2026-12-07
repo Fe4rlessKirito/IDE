@@ -4,12 +4,13 @@ A fast, native coding IDE in Rust: your own providers, projects, MCP servers and
 skills, plus an agent that edits your workspace — with a headless core the GUI
 shares with a long-lived daemon.
 
-> Status: **solid v0.1, working toward 1.0.** The custom multi-cursor rope editor
+> Status: **v1.0.0 (released).** The custom multi-cursor rope editor
 > is the default, LSP navigation is in, the `rushd` daemon runs agent turns
 > out-of-process (and reattaches after a restart), and languages can be edited and
 > refactored with the agent in the loop.
 > See [`docs/V1_ROADMAP.md`](docs/V1_ROADMAP.md) and
-> [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
+> [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md), or the
+> [v1.0.0 release](https://github.com/Fe4rlessKirito/IDE/releases/tag/v1.0.0).
 
 ## What's here
 

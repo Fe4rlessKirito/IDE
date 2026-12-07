@@ -17,7 +17,8 @@ core**, a GUI-first shell (eframe/egui on wgpu), and a **balanced AI-agent +
 editor** surface. No accounts: the product just connects the user's own
 providers, MCP servers and skills.
 
-Definition of done for the current push: **"solid v0.1, gaps documented."**
+Definition of done: **"v1.0.0 released"** (was "solid v0.1, gaps documented"). The
+remainder is polish on the 1.x line.
 
 ## 2. Hard constraints (do not violate)
 

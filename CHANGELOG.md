@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — 2026-12-07
+
+- **v1.0.0 released** — published on GitHub
+  (`Fe4rlessKirito/IDE/releases/tag/v1.0.0`); a real v0.1.0 install was upgraded to
+  1.0.0 through `scripts/update.ps1` (checksum verified, binary hash matches).
 
 ### Added
 
