@@ -54,10 +54,11 @@
   and optional one-line `description` are listed, pointing the model at
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool` instead of
   injecting every schema. Reconnect refreshes the list.
-- **Onboarding "Agent setup"** — a skippable first-run panel covering the code
-  map, tools/MCP (with links to Integrations and permissions) and conversation
-  memory; re-openable from Settings → General or the palette
-  (`RUSH_DEMO_AGENT_SETUP` for shots).
+- **Onboarding "Agent setup"** is now a **full-page** view: explanations,
+  checkboxes and **Done / Skip** in the left column, worked **examples** (symbol
+  lookup, tool policies, archived context) in the right column. It replaces the
+  main surface on first use (top bar stays, side panels hide) and is re-openable
+  from Settings → General and the palette; `RUSH_DEMO_AGENT_SETUP` captures it.
 
 ### Security / hardening
 

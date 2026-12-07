@@ -499,9 +499,11 @@ redirects the config dir (the harness uses a temp one).
   `McpServerConfig::description`) in the system prompt as pointers to
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`; not every schema
   is injected.
-- **Agent setup onboarding**: a skippable first-run modal (`agent_setup_window`,
-  `UiPrefs::agent_setup_seen`) covers the code map, tools/MCP (buttons to
-  Integrations and Settings → Extensions) and conversation memory; re-open from
+- **Agent setup onboarding**: a skippable **full-page** view
+  (`agent_setup_page`, `UiPrefs::agent_setup_seen`): explanations, checkboxes
+  and the Done/Skip confirmation in the left column; worked examples (symbol
+  lookup, tool policies, archived context) in the right column. It replaces the
+  main surface (top bar stays, side panels hide) and is re-openable from
   Settings → General or the palette. `RUSH_DEMO_AGENT_SETUP` shows it for shots.
 - **Windows MCP stdio commands**: `ide-mcp` resolves a bare command on `PATH`
   (`.exe` preferred, then `.cmd`/`.bat`) and runs batch shims through `cmd /C`,
