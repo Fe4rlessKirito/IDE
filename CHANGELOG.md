@@ -4,6 +4,13 @@
 
 ### Tooling
 
+- **CI green again on Rust 1.100 + pinned toolchain** — `rust-toolchain.toml`
+  pins **1.100.0** (clippy + rustfmt) and the workflow installs the same tag, so
+  a new upstream stable can't break `main` by itself. Fixed the 1.100 findings:
+  `Stroke::new(…, …)` float literals are explicitly `f32`, `review_revert_file`
+  uses `slice::fill`, and the unused `anyhow` workspace dep plus `thiserror`
+  (ide-editor) / `tracing` (ide-lsp, ide-terminal) deps and the placeholder
+  workspace `repository` field are gone.
 - **Visual-check captures moved to `testing-images/`** — `look-shot.ps1`,
   `icon-shot.ps1` and `icon-zoom.ps1` now write/read there instead of the repo
   root, and `.gitignore` covers `testing-images/*.png` (the README stays

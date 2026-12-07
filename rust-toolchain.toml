@@ -1,0 +1,9 @@
+# Pinned Rust toolchain.
+#
+# CI installs exactly this version (see .github/workflows/ci.yml), so a new
+# upstream stable release can never turn the build red between commits. Bump
+# both places together: update `channel` here and the `dtolnay/rust-toolchain`
+# tag in the workflow, then run `cargo fmt --all`, clippy and the tests.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]

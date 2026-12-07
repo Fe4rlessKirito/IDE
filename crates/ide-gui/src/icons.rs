@@ -648,7 +648,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, size: f32, color: Color32) -> 
         ui.painter().rect_stroke(
             rect,
             egui::CornerRadius::same(6),
-            egui::Stroke::new(1.5, crate::theme::ACCENT),
+            egui::Stroke::new(1.5_f32, crate::theme::ACCENT),
             egui::StrokeKind::Inside,
         );
     }

@@ -12,5 +12,4 @@ path = "src/bin/fake_lsp.rs"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 thiserror.workspace = true

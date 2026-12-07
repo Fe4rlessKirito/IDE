@@ -2609,7 +2609,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(6, 4))
                     .show(ui, |ui| {
@@ -2660,7 +2660,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
@@ -2733,7 +2733,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
@@ -2801,7 +2801,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
@@ -2955,7 +2955,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(8))
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
@@ -4221,9 +4221,7 @@ impl RushApp {
 
     fn review_revert_file(&mut self, index: usize) {
         if let Some(entry) = self.review.get_mut(index) {
-            for keep in &mut entry.accepted {
-                *keep = false;
-            }
+            entry.accepted.fill(false);
         }
         self.write_review_file(index);
         if let Some(entry) = self.review.get(index) {
@@ -4570,7 +4568,7 @@ impl RushApp {
                             egui::pos2(x, y + line_h - 1.0),
                             egui::pos2(x + width, y + line_h - 1.0),
                         ],
-                        egui::Stroke::new(1.0, fg),
+                        egui::Stroke::new(1.0_f32, fg),
                     );
                 }
                 begin = end;
@@ -7005,7 +7003,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(10))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 10],
@@ -7087,7 +7085,7 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .corner_radius(egui::CornerRadius::same(12))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 12],
@@ -7311,7 +7309,7 @@ impl RushApp {
                         ui.add_space(rail + gap);
                         egui::Frame::NONE
                             .fill(theme::PANEL)
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                             .corner_radius(egui::CornerRadius::same(10))
                             .inner_margin(egui::Margin::symmetric(12, 7))
                             .show(ui, |ui| {
@@ -7860,7 +7858,10 @@ impl RushApp {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL_ALT.gamma_multiply(alpha))
-                    .stroke(egui::Stroke::new(1.0, theme::DANGER.gamma_multiply(alpha)))
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        theme::DANGER.gamma_multiply(alpha),
+                    ))
                     .corner_radius(egui::CornerRadius::same(10))
                     .shadow(egui::Shadow {
                         offset: [0, 10],
@@ -10162,7 +10163,7 @@ fn render_plan(ui: &mut egui::Ui, plan: &[TodoItem]) {
                         ui.painter().circle_stroke(
                             center,
                             4.0,
-                            egui::Stroke::new(1.2, theme::BORDER),
+                            egui::Stroke::new(1.2_f32, theme::BORDER),
                         );
                     }
                 }
@@ -10494,7 +10495,7 @@ fn paint_focus_ring(ctx: &egui::Context) {
     painter.rect_stroke(
         rect.expand(2.0),
         egui::CornerRadius::same(6),
-        egui::Stroke::new(2.0, theme::ACCENT),
+        egui::Stroke::new(2.0_f32, theme::ACCENT),
         egui::StrokeKind::Outside,
     );
 }
@@ -11194,7 +11195,7 @@ fn draw_minimap(
             egui::Rect::from_min_size(egui::pos2(rect.left(), y), egui::vec2(rect.width(), h)),
             egui::CornerRadius::same(3),
             egui::Color32::from_white_alpha(8),
-            egui::Stroke::new(1.0, theme::MUTED),
+            egui::Stroke::new(1.0_f32, theme::MUTED),
             egui::StrokeKind::Inside,
         );
     }
@@ -11353,7 +11354,7 @@ fn tool_tab(
         egui::Color32::TRANSPARENT
     };
     let stroke = if selected {
-        egui::Stroke::new(1.0, theme::BORDER)
+        egui::Stroke::new(1.0_f32, theme::BORDER)
     } else {
         egui::Stroke::NONE
     };
@@ -11406,7 +11407,7 @@ fn option_row(ui: &mut egui::Ui, icon: icons::Icon, label: &str, shortcut: &str)
             theme::PANEL
         },
         egui::Stroke::new(
-            1.0,
+            1.0_f32,
             if hovered {
                 theme::ACCENT
             } else {
@@ -11524,7 +11525,7 @@ fn ghost_button(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
         rect,
         egui::CornerRadius::same(7),
         fill,
-        egui::Stroke::new(1.0, theme::BORDER),
+        egui::Stroke::new(1.0_f32, theme::BORDER),
         egui::StrokeKind::Inside,
     );
     icons::paint(
@@ -11851,7 +11852,7 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
         egui::Color32::TRANSPARENT
     };
     let stroke = if selected {
-        egui::Stroke::new(1.0, theme::BORDER)
+        egui::Stroke::new(1.0_f32, theme::BORDER)
     } else {
         egui::Stroke::NONE
     };
@@ -11893,7 +11894,7 @@ fn chat_tab(
         egui::Color32::TRANSPARENT
     };
     let stroke = if selected {
-        egui::Stroke::new(1.0, theme::BORDER)
+        egui::Stroke::new(1.0_f32, theme::BORDER)
     } else {
         egui::Stroke::NONE
     };

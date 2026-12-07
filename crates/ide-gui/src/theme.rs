@@ -69,7 +69,7 @@ pub fn serif(size: f32) -> FontId {
 pub fn card(fill: Color32) -> egui::Frame {
     egui::Frame::NONE
         .fill(fill)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(12))
 }
@@ -101,7 +101,7 @@ pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
         egui::Button::new(RichText::new(text).color(TEXT).size(12.5))
             .fill(PANEL_ALT)
-            .stroke(Stroke::new(1.0, BORDER))
+            .stroke(Stroke::new(1.0_f32, BORDER))
             .corner_radius(CornerRadius::same(8))
             .min_size(egui::vec2(0.0, 28.0)),
     )
@@ -111,7 +111,7 @@ pub fn ghost_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 pub fn dialog_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(ELEVATED)
-        .stroke(Stroke::new(1.0, BORDER))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(CornerRadius::same(12))
         .shadow(Shadow {
             offset: [0, 22],
@@ -158,11 +158,11 @@ pub fn apply_prefs(ctx: &egui::Context, high_contrast: bool, text_scale: f32) {
             Color32::from_rgb(158, 158, 158),
             Color32::from_rgb(255, 255, 255),
             Color32::from_rgb(120, 62, 40),
-            1.6,
+            1.6_f32,
         )
     } else {
         (
-            BG, PANEL, PANEL_ALT, ELEVATED, BORDER, TEXT, ACCENT_DIM, 1.0,
+            BG, PANEL, PANEL_ALT, ELEVATED, BORDER, TEXT, ACCENT_DIM, 1.0_f32,
         )
     };
 

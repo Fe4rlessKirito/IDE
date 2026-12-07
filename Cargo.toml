@@ -20,7 +20,6 @@ exclude = ["examples/sample-project"]
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-repository = "https://example.invalid/rush-ide"
 
 [workspace.dependencies]
 # internal
@@ -40,7 +39,6 @@ ide-server = { path = "crates/ide-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-anyhow = "1"
 
 # storage
 rusqlite = { version = "0.43", features = ["bundled"] }

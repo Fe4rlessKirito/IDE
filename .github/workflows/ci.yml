@@ -11,7 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned in rust-toolchain.toml; keep the two in sync so an upstream
+      # stable release cannot break the build between commits.
+      - uses: dtolnay/rust-toolchain@1.100.0
         with:
           components: clippy
 

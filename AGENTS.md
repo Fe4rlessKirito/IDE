@@ -63,7 +63,10 @@ powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Bump patch   # bum
 ```
 
 CI: `.github/workflows/ci.yml` (windows-latest) runs **clippy** (`-D warnings`),
-builds all targets, runs `cargo test --workspace`, then the perf gate.
+builds all targets, runs `cargo test --workspace`, then the perf gate. The
+toolchain is **pinned** in `rust-toolchain.toml` (`1.100.0`) and the workflow
+installs the same tag, so an upstream stable release can't turn `main` red by
+itself; bump both together (then `cargo fmt --all`, clippy, tests).
 
 Screenshots land in **`testing-images/`** at the repo root (`shot.png`,
 `shot-home.png`, `shot-wide.png`, `shot-tabs.png`, `shot-icons.png`,

@@ -1556,7 +1556,6 @@ name = "ide-editor"
 version = "1.0.0"
 dependencies = [
  "ropey",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1592,7 +1591,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1656,7 +1654,6 @@ version = "1.0.0"
 dependencies = [
  "portable-pty",
  "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]
