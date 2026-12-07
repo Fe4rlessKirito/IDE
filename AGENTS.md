@@ -134,6 +134,10 @@ redirects the config dir (the harness uses a temp one).
   ProjectSettings`) overrides `default_mode` and `input_budget_tokens` for that
   project (global `UiPrefs` otherwise) and holds `extra_roots`. Loaded in
   `open_project`; the budget is sent to the daemon via `agent_start`.
+- **Restore open files**: `UiPrefs::open_files` / `active_file` mirror the editor's
+  open files whenever that set changes (`persist_open_files` in `open_file` /
+  `do_close_file`); `restore_open_files` reopens them at launch (existing text
+  files, capped at 20) and re-focuses the active one. Skipped under `RUSH_DEMO*`.
 - **Extras panel** = right-hand side panel with **browser-style tabs**
   (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
   `+` **opens a blank tab**; that blank tab's canvas *is* the options page —
@@ -232,10 +236,13 @@ redirects the config dir (the harness uses a temp one).
   `save_messages`, `set_config` (errors become `Response::error`). `set_config`
   replaces the daemon's config via `Core::apply_config` (rebuild providers +
   skills) and persists it, so a client's config edits reach the daemon.
-  `Daemon::dispatch_async` also handles `models` (list a provider's models, which
-  awaits the network); the `rushd` bin holds the daemon behind a
-  **`tokio::sync::Mutex`** so its handler can await. The GUI's model listing
-  prefers this over the pipe and falls back to the in-process provider client.
+  `Daemon::dispatch_async` also handles `models`, `probe` and `account_status`
+  (list models / test connectivity server-side / per-account health, all of which
+  await the network); the `rushd` bin holds the daemon behind a
+  **`tokio::sync::Mutex`** so its handler can await. `probe` returns a human
+  status string and never sends the API key back. The GUI's model listing and
+  Test connection prefer these over the pipe and fall back to the in-process
+  provider client.
   `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
   `Core::agent(..).run` on the runtime with the requested mode, tags the turn with

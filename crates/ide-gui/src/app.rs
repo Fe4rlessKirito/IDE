@@ -725,6 +725,8 @@ pub struct RushApp {
     update_tx: Sender<Result<String, String>>,
     update_rx: Receiver<Result<String, String>>,
     update_checking: bool,
+    /// Set while restoring previously-open files, to avoid saving on each one.
+    restoring_open_files: bool,
 
     edit_base_url: String,
     edit_default_model: String,
@@ -974,6 +976,7 @@ impl RushApp {
             update_tx,
             update_rx,
             update_checking: false,
+            restoring_open_files: false,
 
             edit_base_url: String::new(),
             edit_default_model: String::new(),
@@ -1031,6 +1034,13 @@ impl RushApp {
                 }
                 app.open_file(path);
             }
+        }
+
+        // Restore the files that were open at the last quit (not in the demo
+        // harness, which seeds its own deterministic state).
+        let demo = std::env::vars().any(|(key, _)| key.starts_with("RUSH_DEMO"));
+        if !demo && prefs.reopen_last_project {
+            app.restore_open_files();
         }
 
         if std::env::var_os("RUSH_DEMO").is_some() {
@@ -2880,6 +2890,7 @@ impl RushApp {
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             self.active_file = Some(index);
             self.status = format!("switched to {}", path.display());
+            self.persist_open_files();
             return;
         }
         match std::fs::read_to_string(&path) {
@@ -2892,9 +2903,58 @@ impl RushApp {
                 self.active_file = Some(self.files.len() - 1);
                 self.lsp_open_active(self.files.len() - 1);
                 self.status = format!("opened {}", path.display());
+                self.persist_open_files();
             }
             Err(err) => self.report_error(format!("open failed: {err}")),
         }
+    }
+
+    /// Remember the currently-open files (and the active one) so the next launch
+    /// can restore the workspace.
+    fn persist_open_files(&mut self) {
+        if self.restoring_open_files {
+            return;
+        }
+        let paths: Vec<PathBuf> = self.files.iter().map(|file| file.path.clone()).collect();
+        let active = self
+            .active_file
+            .and_then(|index| self.files.get(index))
+            .map(|file| file.path.clone());
+        let ui = &mut self.core.config_mut().ui;
+        if ui.open_files != paths || ui.active_file != active {
+            ui.open_files = paths;
+            ui.active_file = active;
+            self.save_config();
+        }
+    }
+
+    /// Reopen the files that were open at the last quit (existing text files
+    /// only, capped), restoring the active one. Called once at startup.
+    fn restore_open_files(&mut self) {
+        let saved = self.core.config().ui.open_files.clone();
+        let active = self.core.config().ui.active_file.clone();
+        let to_open: Vec<PathBuf> = saved
+            .into_iter()
+            .take(20)
+            .filter(|path| path.is_file() && is_text_file(path))
+            .collect();
+        if to_open.is_empty() {
+            return;
+        }
+        self.restoring_open_files = true;
+        for path in to_open {
+            // Skip anything already open (e.g. the command-line file).
+            if !self.files.iter().any(|file| file.path == path) {
+                self.open_file(path);
+            }
+        }
+        self.restoring_open_files = false;
+        if let Some(active) = active {
+            if let Some(index) = self.files.iter().position(|file| file.path == active) {
+                self.active_file = Some(index);
+            }
+        }
+        self.persist_open_files();
     }
 
     fn save_file(&mut self) {
@@ -2951,6 +3011,7 @@ impl RushApp {
         } else {
             Some(index.min(self.files.len() - 1))
         };
+        self.persist_open_files();
     }
 
     /// Whether any open file has unsaved edits.
@@ -4359,23 +4420,46 @@ impl RushApp {
 
     fn start_probe(&mut self) {
         let id = self.settings_provider.clone();
-        let Some(client) = self.core.provider_client(&id) else {
+        if self.core.provider_client(&id).is_none() {
             self.probe_status = Some((id, "unknown provider".into()));
             return;
-        };
-        let Some(credentials) = self.core.probe_credentials(&id) else {
+        }
+        if self.core.probe_credentials(&id).is_none() {
             self.probe_status = Some((id, "no API key configured".into()));
             return;
-        };
+        }
 
         let model = self.model.clone();
         let tx = self.probe_tx.clone();
+        let via_daemon = self.daemon;
+        let client = self.core.provider_client(&id);
+        let credentials = self.core.probe_credentials(&id);
         self.probe_status = Some((id.clone(), "testing…".into()));
 
         self.rt.spawn(async move {
-            let result = match client.probe(&credentials, &model).await {
-                Ok(message) => message,
-                Err(err) => format!("error: {err}"),
+            // Prefer the daemon (the key stays server-side); fall back to the
+            // in-process provider client.
+            if via_daemon {
+                if let Ok(mut daemon) =
+                    ide_server::proto::CoreClient::connect(ide_server::transport::DEFAULT_PIPE)
+                        .await
+                {
+                    match daemon.probe(&id, &model).await {
+                        Ok(message) => {
+                            let _ = tx.send((id, message));
+                            return;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            let result = match (client, credentials) {
+                (Some(client), Some(credentials)) => match client.probe(&credentials, &model).await
+                {
+                    Ok(message) => message,
+                    Err(err) => format!("error: {err}"),
+                },
+                _ => "no provider client available".to_string(),
             };
             let _ = tx.send((id, result));
         });

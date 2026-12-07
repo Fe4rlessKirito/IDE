@@ -4,11 +4,18 @@
 
 ### Added
 
-- **Provider model listing over the pipe (thin client)** — the daemon gains a
-  `models` method (handled by `Daemon::dispatch_async`; `rushd` now holds the
-  daemon behind a `tokio::sync::Mutex` so handlers can await). The GUI's model
-  fetch prefers the daemon and falls back to the in-process provider client. An
-  end-to-end pipe test drives `models` through a real named pipe.
+- **Restore open files on launch** — `UiPrefs::open_files` / `active_file` record
+  the editor's open files (and the active one) whenever that set changes; on the
+  next launch Rush reopens them (existing text files, capped at 20) and re-focuses
+  the active file. Skipped in the `RUSH_DEMO*` harness. Verified end-to-end: two
+  launches with a shared config dir keep the file open.
+- **Provider reads over the pipe (thin client)** — the daemon gains `models`
+  (list a provider's models), `probe` (test connectivity **server-side**, so the
+  API key never leaves the daemon) and `account_status` (per-account health),
+  handled by `Daemon::dispatch_async`; `rushd` now holds the daemon behind a
+  `tokio::sync::Mutex` so handlers can await. The GUI's model fetch and Test
+  connection prefer the daemon and fall back to the in-process provider client. An
+  end-to-end pipe test drives all three through a real named pipe.
 - **Universal keyboard focus ring** — a single foreground pass
   (`paint_focus_ring` at the end of `update`) draws an accent ring around whatever
   control has keyboard focus, so even custom-painted controls (tabs, file/session

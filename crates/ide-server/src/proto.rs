@@ -33,6 +33,8 @@ pub mod method {
     pub const SKILLS: &str = "skills";
     pub const TOOL_COUNT: &str = "tool_count";
     pub const MODELS: &str = "models";
+    pub const PROBE: &str = "probe";
+    pub const ACCOUNT_STATUS: &str = "account_status";
     pub const PROJECTS: &str = "projects";
     pub const OPEN_PROJECT: &str = "open_project";
     pub const SESSIONS: &str = "sessions";
@@ -65,6 +67,13 @@ struct ProjectParams {
 #[derive(Debug, serde::Deserialize)]
 struct ProviderParams {
     provider: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ProbeParams {
+    provider: String,
+    #[serde(default)]
+    model: String,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -238,6 +247,8 @@ impl Daemon {
     pub async fn dispatch_async(&mut self, request: Request) -> Response {
         match request.method.as_str() {
             method::MODELS => self.models(request).await,
+            method::PROBE => self.probe(request).await,
+            method::ACCOUNT_STATUS => self.account_status(request).await,
             _ => self.dispatch(request),
         }
     }
@@ -252,6 +263,37 @@ impl Daemon {
             Ok(models) => Response::ok(request.id, json!(models)),
             Err(err) => Response::error(request.id, err),
         }
+    }
+
+    /// Test connectivity to a provider (server-side, so the client never needs
+    /// the API key). Returns `{ "message": "…" }` — the same human string the
+    /// in-process probe produces, errors included.
+    async fn probe(&mut self, request: Request) -> Response {
+        let params: ProbeParams = match parse(request.params) {
+            Ok(params) => params,
+            Err(err) => return Response::error(request.id, err),
+        };
+        let Some(client) = self.core.provider_client(&params.provider) else {
+            return Response::error(request.id, "unknown provider");
+        };
+        let Some(credentials) = self.core.probe_credentials(&params.provider) else {
+            return Response::error(request.id, "no API key configured");
+        };
+        let message = match client.probe(&credentials, &params.model).await {
+            Ok(message) => message,
+            Err(err) => format!("error: {err}"),
+        };
+        Response::ok(request.id, json!({ "message": message }))
+    }
+
+    /// Per-account health for a provider (`Vec<AccountStatus>`).
+    async fn account_status(&mut self, request: Request) -> Response {
+        let params: ProviderParams = match parse(request.params) {
+            Ok(params) => params,
+            Err(err) => return Response::error(request.id, err),
+        };
+        let statuses = self.core.account_status(&params.provider).await;
+        Response::ok(request.id, json!(statuses))
     }
 
     /// Start a turn and return immediately; the client polls `agent_poll`.
@@ -362,6 +404,7 @@ pub use client::CoreClient;
 #[cfg(windows)]
 mod client {
     use super::{method, Config, Project, ProjectId, Request, Session, SessionId, Value};
+    use ide_app::AccountStatus;
 
     /// A typed client for the daemon protocol over a named pipe.
     pub struct CoreClient {
@@ -433,6 +476,34 @@ mod client {
         pub async fn list_models(&mut self, provider: &str) -> Result<Vec<String>, String> {
             self.get(method::MODELS, serde_json::json!({ "provider": provider }))
                 .await
+        }
+
+        /// Test connectivity to a provider server-side; returns the human status
+        /// string (the API key never leaves the daemon).
+        pub async fn probe(&mut self, provider: &str, model: &str) -> Result<String, String> {
+            let value = self
+                .raw(
+                    method::PROBE,
+                    serde_json::json!({ "provider": provider, "model": model }),
+                )
+                .await?;
+            Ok(value
+                .get("message")
+                .and_then(|message| message.as_str())
+                .unwrap_or_default()
+                .to_owned())
+        }
+
+        /// Per-account health for a provider.
+        pub async fn account_status(
+            &mut self,
+            provider: &str,
+        ) -> Result<Vec<AccountStatus>, String> {
+            self.get(
+                method::ACCOUNT_STATUS,
+                serde_json::json!({ "provider": provider }),
+            )
+            .await
         }
 
         pub async fn projects(&mut self) -> Result<Vec<Project>, String> {
@@ -604,6 +675,30 @@ mod tests {
         assert!(response.error.is_some(), "missing provider must error");
     }
 
+    #[tokio::test]
+    async fn probe_and_account_status_report_cleanly() {
+        let mut daemon = Daemon::new(core());
+        // Probe: unknown provider is a clean error.
+        let response = daemon
+            .dispatch_async(Request {
+                id: 1,
+                method: method::PROBE.into(),
+                params: serde_json::json!({ "provider": "ghost", "model": "m" }),
+            })
+            .await;
+        assert!(response.error.is_some(), "unknown provider must error");
+        // Account status: unknown provider is an empty list, not an error.
+        let response = daemon
+            .dispatch_async(Request {
+                id: 2,
+                method: method::ACCOUNT_STATUS.into(),
+                params: serde_json::json!({ "provider": "ghost" }),
+            })
+            .await;
+        assert!(response.error.is_none());
+        assert_eq!(response.result, serde_json::json!([]));
+    }
+
     #[test]
     fn projects_round_trip_through_dispatch() {
         let mut core = core();
@@ -773,6 +868,10 @@ mod pipe_tests {
                 // The async `models` method is reachable over the pipe too: an
                 // unknown provider is a clean error, not a disconnect.
                 assert!(client.list_models("ghost").await.is_err());
+                // Same for `probe` (server-side, key never leaves the daemon)…
+                assert!(client.probe("ghost", "m").await.is_err());
+                // …and `account_status` returns an empty list for one.
+                assert!(client.account_status("ghost").await.unwrap().is_empty());
             },
         );
     }

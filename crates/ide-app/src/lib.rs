@@ -465,7 +465,7 @@ impl Core {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AccountStatus {
     pub label: String,
     pub has_key: bool,

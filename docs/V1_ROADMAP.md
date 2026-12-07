@@ -177,8 +177,10 @@ milestone is done only when those are met and tests cover them.
   a fully indexed (SQLite) store for very large histories.
 - **Workspace:** ✅ per-project settings (`<root>/.rush/settings.json` →
   `ProjectSettings`: default mode, input budget, extra roots); ✅ **multi-root**
-  (extra roots render in the explorer; palette "Add folder to workspace").
-  Remaining: ignore rules, recent projects, restore open files/scroll.
+  (extra roots render in the explorer; palette "Add folder to workspace"); ✅
+  **restore open files** on launch (`UiPrefs::open_files`/`active_file`; the
+  active file is re-focused). Remaining: ignore rules, recent-projects ordering,
+  per-file scroll restoration.
 - **Settings & keys:** ✅ searchable settings (a nav search over a label/keyword
   index); ✅ keybinding editor for six actions in Settings → Controls
   (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via
@@ -192,13 +194,13 @@ milestone is done only when those are met and tests cover them.
 
 - **Finish daemon parity:** MCP connect and provider probe/list over the pipe (the
   last in-process Core calls), live reload on config change; the GUI holds no
-  provider clients for turns. ✅ **model listing over the pipe** (`models` method via
-  `Daemon::dispatch_async`; the daemon uses a `tokio::sync::Mutex`; the GUI prefers
-  it and falls back in-process). ✅ transport supports **async handlers** (the
-  prerequisite for async daemon methods). Provider probe/credential reads stay
-  **in-process by design** — the in-process `Core` is always fresh and listing runs
-  concurrently (on the GUI's runtime) without blocking the pipe that turns poll;
-  config edits still reach the daemon via `set_config`.
+  provider clients for turns. ✅ **model listing + connectivity probe + account
+  status over the pipe** (`models` / `probe` / `account_status` via
+  `Daemon::dispatch_async`; the daemon uses a `tokio::sync::Mutex`; `probe` runs
+  **server-side** so the API key never leaves the daemon; the GUI prefers the pipe
+  and falls back in-process). ✅ transport supports **async handlers** (the
+  prerequisite for async daemon methods). Config edits still reach the daemon via
+  `set_config`; provider credential *reads* remain in-process only as a fallback.
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
   ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
   "Show logs"). Remaining: opt-in log sharing.

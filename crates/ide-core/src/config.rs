@@ -253,6 +253,12 @@ pub struct UiPrefs {
     /// UI zoom / text scale (1.0 = default).
     #[serde(default = "default_text_scale")]
     pub text_scale: f32,
+    /// Files that were open at the last quit, restored on the next launch.
+    #[serde(default)]
+    pub open_files: Vec<PathBuf>,
+    /// The file that was active at the last quit.
+    #[serde(default)]
+    pub active_file: Option<PathBuf>,
 }
 
 fn default_input_budget() -> u32 {
@@ -275,6 +281,8 @@ impl Default for UiPrefs {
             update_repo: String::new(),
             high_contrast: false,
             text_scale: default_text_scale(),
+            open_files: Vec::new(),
+            active_file: None,
         }
     }
 }
@@ -494,10 +502,14 @@ mod tests {
         let mut edited = UiPrefs::default();
         edited.high_contrast = true;
         edited.text_scale = 1.25;
+        edited.open_files = vec![PathBuf::from("C:/proj/a.rs")];
+        edited.active_file = Some(PathBuf::from("C:/proj/a.rs"));
         let json = serde_json::to_string(&edited).unwrap();
         let back: UiPrefs = serde_json::from_str(&json).unwrap();
         assert!(back.high_contrast);
         assert_eq!(back.text_scale, 1.25);
+        assert_eq!(back.open_files, edited.open_files);
+        assert_eq!(back.active_file, edited.active_file);
     }
 
     #[test]
