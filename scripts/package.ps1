@@ -50,7 +50,9 @@ try {
 
     $zip = Join-Path $root "dist\rush-ide-$version-windows-x64.zip"
     if (Test-Path $zip) { Remove-Item $zip -Force }
-    Compress-Archive -Path (Join-Path $out "*") -DestinationPath $zip
+    # Include the rush-ide-<version>/ folder itself (not just its contents) so
+    # update.ps1 can find the top-level payload folder after extracting.
+    Compress-Archive -Path $out -DestinationPath $zip
     $zipHash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
     "$zipHash  $(Split-Path -Leaf $zip)" |
         Set-Content -Path "$zip.sha256" -Encoding ascii

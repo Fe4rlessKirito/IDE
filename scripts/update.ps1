@@ -11,8 +11,11 @@
 # -DryRun downloads and verifies but does not touch the install.
 
 param(
-    [Parameter(Mandatory = $true)][string]$Repo,
+    [string]$Repo,
     [Parameter(Mandatory = $true)][string]$Version,
+    # Override the download base (a mirror, or a local fixture server). Defaults
+    # to the GitHub release URL for `-Repo`.
+    [string]$BaseUrl,
     [string]$InstallDir = (Split-Path -Parent $PSScriptRoot),
     [switch]$DryRun
 )
@@ -20,7 +23,13 @@ param(
 $ErrorActionPreference = "Stop"
 
 $zipName = "rush-ide-$Version-windows-x64.zip"
-$base = "https://github.com/$Repo/releases/download/v$Version"
+if ($BaseUrl) {
+    $base = $BaseUrl.TrimEnd('/')
+} elseif ($Repo) {
+    $base = "https://github.com/$Repo/releases/download/v$Version"
+} else {
+    throw "one of -Repo or -BaseUrl is required"
+}
 $tmp = Join-Path $env:TEMP ("rush-update-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 

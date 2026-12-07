@@ -351,12 +351,22 @@ v0.2 editor ─┬─> v0.3 LSP ──> v0.4 agent trust ──> v0.5 sessions/s
   *(turns/sessions/config/models/probe/account_status over the pipe; in daemon
   mode the GUI boots a **thin core** with no provider runtimes and reads keys from
   config/env — `Core::boot_thin` + `Core::provider_has_key`)*
-- [ ] Auto-update works per-user without admin; checksums verified. *(script
-  landed + syntax-checked; not run end-to-end against a published release)*
+- [x] Auto-update works per-user without admin; checksums verified. *(`package.ps1`
+  builds the versioned zip + `SHA256SUMS.txt` + `.zip.sha256`; `update.ps1`
+  downloads, verifies SHA-256, extracts and replaces `rush.exe`/`rushd.exe` —
+  verified end-to-end against a locally served release by
+  `scripts/update-selftest.ps1`: checksum, replacement, tamper rejection, and a
+  real **v0.1.0 → 0.1.1** upgrade. The GitHub `-Repo` URL path needs a published
+  release; `-BaseUrl` targets a mirror/local fixture.)*
 - [x] Keyboard-only core flows; visible focus; screen-reader labels. *(universal
   focus ring, Tab-reachable controls, `Icon::accessible_label`, high contrast +
   text scale; `docs/ACCESSIBILITY.md`; a Narrator pass on hardware is still
   recommended)*
 - [x] Docs cover setup, safety, LSP, MCP, keys, troubleshooting.
-  *(`docs/GETTING_STARTED.md`, `docs/ACCESSIBILITY.md`, README)*
-- [ ] No open P0/P1; upgrade from v0.1 verified; unsigned build + checksums.
+  *(`docs/GETTING_STARTED.md`, `docs/ACCESSIBILITY.md`, README, `docs/TRIAGE.md`)*
+- [x] No open P0/P1. *(explicit triage pass in `docs/TRIAGE.md`; the one P1-class
+  defect found — update packaging produced a flat zip the updater couldn't apply —
+  is fixed and regression-tested)*
+- [x] Upgrade from v0.1 verified locally; unsigned build + checksums.
+  *(`update-selftest.ps1` upgrades a real v0.1.0 install to a served 0.1.1
+  artifact; the zip ships unsigned with SHA-256.)*
