@@ -205,6 +205,7 @@ impl McpClient {
 }
 
 /// A connected MCP server over either transport.
+#[allow(clippy::large_enum_variant)]
 pub enum McpConnection {
     Stdio(McpClient),
     Http(crate::http::McpHttpClient),

@@ -369,7 +369,7 @@ impl RequestEstimate {
 }
 
 fn estimate_tokens(text: &str) -> u64 {
-    (text.chars().count() as u64 + 3) / 4
+    (text.chars().count() as u64).div_ceil(4)
 }
 
 /// Cap on a single tool result inside the request view. One large file read or

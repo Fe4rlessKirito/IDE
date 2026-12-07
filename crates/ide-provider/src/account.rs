@@ -30,25 +30,13 @@ impl Account {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AccountHealth {
     pub consecutive_failures: u32,
     pub total_requests: u64,
     pub total_failures: u64,
     pub cooldown_until: Option<Instant>,
     pub last_used: Option<Instant>,
-}
-
-impl Default for AccountHealth {
-    fn default() -> Self {
-        Self {
-            consecutive_failures: 0,
-            total_requests: 0,
-            total_failures: 0,
-            cooldown_until: None,
-            last_used: None,
-        }
-    }
 }
 
 impl AccountHealth {

@@ -142,7 +142,7 @@ impl EditorState {
     pub fn select_word(&mut self, text: &TextBuffer, index: usize) {
         let len = text.len_chars();
         let index = index.min(len);
-        let word_at = |i: usize| text.char_at(i).map_or(false, is_word);
+        let word_at = |i: usize| text.char_at(i).is_some_and(is_word);
         let (mut start, mut end) = (index, index);
         if word_at(index) || (index > 0 && word_at(index - 1)) {
             while start > 0 && word_at(start - 1) {
@@ -503,20 +503,20 @@ fn move_index(text: &TextBuffer, index: usize, motion: Motion) -> usize {
         }
         Motion::WordLeft => {
             let mut i = index;
-            while i > 0 && text.char_at(i - 1).map_or(false, |c| !is_word(c)) {
+            while i > 0 && text.char_at(i - 1).is_some_and(|c| !is_word(c)) {
                 i -= 1;
             }
-            while i > 0 && text.char_at(i - 1).map_or(false, is_word) {
+            while i > 0 && text.char_at(i - 1).is_some_and(is_word) {
                 i -= 1;
             }
             i
         }
         Motion::WordRight => {
             let mut i = index;
-            while i < len && text.char_at(i).map_or(false, is_word) {
+            while i < len && text.char_at(i).is_some_and(is_word) {
                 i += 1;
             }
-            while i < len && text.char_at(i).map_or(false, |c| !is_word(c)) {
+            while i < len && text.char_at(i).is_some_and(|c| !is_word(c)) {
                 i += 1;
             }
             i

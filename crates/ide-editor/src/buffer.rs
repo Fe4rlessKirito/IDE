@@ -51,6 +51,7 @@ impl TextBuffer {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(text: &str) -> Self {
         Self {
             rope: Rope::from_str(text),
@@ -106,10 +107,7 @@ impl TextBuffer {
             return String::new();
         }
         let slice = self.rope.line(line);
-        slice
-            .to_string()
-            .trim_end_matches(|c| c == '\n' || c == '\r')
-            .to_string()
+        slice.to_string().trim_end_matches(['\n', '\r']).to_string()
     }
 
     /// Character count of a line, excluding the trailing newline.

@@ -482,7 +482,7 @@ impl Screen {
         match byte {
             0x08 => self.backspace(),
             0x09 => self.tab(),
-            0x0a | 0x0b | 0x0c => {
+            0x0a..=0x0c => {
                 // LF moves down but (in raw VT) keeps the column; shells send CR
                 // as well, so this matches what people see.
                 self.linefeed();

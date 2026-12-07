@@ -3722,7 +3722,7 @@ impl RushApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            egui::RichText::new(format!("{tier}"))
+                            egui::RichText::new(tier.to_string())
                                 .strong()
                                 .color(tier_color)
                                 .size(12.0),
@@ -3784,7 +3784,7 @@ impl RushApp {
                 self.save_config();
             }
             if let Some(request) = self.pending_approval.take() {
-                let _ = request.responder.send(approved);
+                request.responder.send(approved);
             }
             self.status = match (approved, allow_tool) {
                 (true, true) => format!("approved · always allow {tool}"),
@@ -7434,7 +7434,7 @@ impl RushApp {
                                         .filter(|session| {
                                             matched
                                                 .as_ref()
-                                                .map_or(true, |set| set.contains(&session.id))
+                                                .is_none_or(|set| set.contains(&session.id))
                                         })
                                         .cloned()
                                         .collect();
@@ -10854,6 +10854,7 @@ fn paint_editor_gutter(
 
 /// A scaled-down overview of the file, with problem lines tinted and a viewport
 /// box showing what is currently visible.
+#[allow(clippy::too_many_arguments)]
 fn draw_minimap(
     ui: &mut egui::Ui,
     text: &str,
@@ -11717,7 +11718,7 @@ fn sample_project_dir() -> Option<PathBuf> {
 
 /// Order projects most-recently-opened first (Home's Projects rail).
 fn sort_recent(projects: &mut [ide_core::project::Project]) {
-    projects.sort_by(|a, b| b.last_opened_ms.cmp(&a.last_opened_ms));
+    projects.sort_by_key(|project| std::cmp::Reverse(project.last_opened_ms));
 }
 
 /// Cheap filter so find-in-files does not try to read binaries.

@@ -20,10 +20,7 @@ fn spawn_server() -> String {
 
             let mut data = Vec::new();
             let mut buf = [0u8; 4096];
-            loop {
-                let Ok(read) = stream.read(&mut buf) else {
-                    break;
-                };
+            while let Ok(read) = stream.read(&mut buf) {
                 if read == 0 {
                     break;
                 }
@@ -71,7 +68,7 @@ fn spawn_server() -> String {
 
             let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
-                response_body.as_bytes().len()
+                response_body.len()
             );
             let _ = stream.write_all(response.as_bytes());
             let _ = stream.flush();

@@ -512,11 +512,13 @@ mod tests {
         assert!(!parsed.high_contrast);
         assert_eq!(parsed.text_scale, 1.0);
         // New fields round-trip.
-        let mut edited = UiPrefs::default();
-        edited.high_contrast = true;
-        edited.text_scale = 1.25;
-        edited.open_files = vec![PathBuf::from("C:/proj/a.rs")];
-        edited.active_file = Some(PathBuf::from("C:/proj/a.rs"));
+        let mut edited = UiPrefs {
+            high_contrast: true,
+            text_scale: 1.25,
+            open_files: vec![PathBuf::from("C:/proj/a.rs")],
+            active_file: Some(PathBuf::from("C:/proj/a.rs")),
+            ..UiPrefs::default()
+        };
         edited.file_scroll.insert("C:/proj/a.rs".into(), 42.5);
         let json = serde_json::to_string(&edited).unwrap();
         let back: UiPrefs = serde_json::from_str(&json).unwrap();
