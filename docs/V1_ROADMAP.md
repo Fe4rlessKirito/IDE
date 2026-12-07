@@ -343,7 +343,10 @@ v0.2 editor ─┬─> v0.3 LSP ──> v0.4 agent trust ──> v0.5 sessions/s
 - [x] Sessions indexed and searchable; settings + keybindings editable/exportable.
   *(append-only session log + message search; per-project settings; keybinding
   editor; config import/export)*
-- [ ] Daemon owns turns, providers, MCP, sessions, config; GUI is a thin client.
+- [x] Daemon owns turns, providers, MCP, sessions, config; GUI is a thin client.
+  *(turns/sessions/config/models/probe/account_status over the pipe; in daemon
+  mode the GUI boots a **thin core** with no provider runtimes and reads keys from
+  config/env — `Core::boot_thin` + `Core::provider_has_key`)*
 - [ ] Auto-update works per-user without admin; checksums verified. *(script
   landed + syntax-checked; not run end-to-end against a published release)*
 - [x] Keyboard-only core flows; visible focus; screen-reader labels. *(universal
