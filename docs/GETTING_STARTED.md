@@ -36,6 +36,8 @@ effort level (Low/Medium/High) if you like.
 
 - Home → **New project** opens a native folder picker; name the project.
 - Or the explorer's **Open folder…**, or drop a folder on the window.
+- Or **Ctrl+P → "Open sample project"** to open the bundled `examples/sample-project`
+  (a tiny Rust crate with an intentional bug and TODOs to try the agent on).
 
 With a file open the layout is **chat (left) · editor (centre) · explorer
 (right)**. The top-bar toggle collapses the chat panel; **Ctrl+P** reaches

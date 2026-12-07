@@ -1484,6 +1484,10 @@ impl RushApp {
                 }
             }
         }
+        // Open the bundled sample project (visual check + onboarding demo).
+        if std::env::var_os("RUSH_DEMO_SAMPLE").is_some() {
+            app.open_sample_project();
+        }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
         // turn.
@@ -1968,25 +1972,33 @@ impl RushApp {
         if raw.is_empty() {
             return;
         }
-        let mut path = PathBuf::from(&raw);
+        let path = PathBuf::from(&raw);
         if !path.is_dir() {
             self.report_error(format!("not a directory: {raw}"));
             return;
         }
+        self.open_project_at(path, false);
+    }
 
-        // If a known project contains this folder, reuse it instead of nesting
-        // a second project inside the first (e.g. opening `src/main.rs`).
-        if let Some(existing) = self
-            .core
-            .config()
-            .projects
-            .iter()
-            .filter(|project| path.starts_with(&project.path))
-            .max_by_key(|project| project.path.components().count())
-        {
-            path = existing.path.clone();
-            self.project_path = path.display().to_string();
+    /// Open `path` as the active project. With `exact`, skip the "reuse a
+    /// containing project" heuristic so a nested folder (e.g. the bundled sample
+    /// inside the repo) can be its own project rather than snapping to its parent.
+    fn open_project_at(&mut self, mut path: PathBuf, exact: bool) {
+        if !exact {
+            // If a known project contains this folder, reuse it instead of
+            // nesting a second project inside the first (e.g. opening `src/main.rs`).
+            if let Some(existing) = self
+                .core
+                .config()
+                .projects
+                .iter()
+                .filter(|project| path.starts_with(&project.path))
+                .max_by_key(|project| project.path.components().count())
+            {
+                path = existing.path.clone();
+            }
         }
+        self.project_path = path.display().to_string();
 
         let id = self.core.open_project(path);
         self.active_project = Some(id);
@@ -2000,7 +2012,7 @@ impl RushApp {
         self.ensure_lsp();
         self.save_config();
         self.refresh_git();
-        self.status = format!("opened {raw}");
+        self.status = format!("opened {}", self.project_path);
     }
 
     fn resume_newest_session(&mut self, project_id: ProjectId) {
@@ -3979,6 +3991,18 @@ impl RushApp {
         }
     }
 
+    /// Open the bundled sample project (repo `examples/sample-project` or a copy
+    /// next to the executable).
+    fn open_sample_project(&mut self) {
+        let Some(dir) = sample_project_dir() else {
+            self.report_error("sample project not found");
+            return;
+        };
+        self.open_project_at(dir, true);
+        let lib = self.active_project_path().join("src/lib.rs");
+        self.open_file(lib);
+    }
+
     /// Add the active file's name (or its folder's name) to the project's
     /// `ignore` list, so the explorer, palette file search and find-in-files skip
     /// it. Persists to `<root>/.rush/settings.json`.
@@ -4950,6 +4974,7 @@ impl RushApp {
             "Export config",
             "Import config",
             "Add folder to workspace",
+            "Open sample project",
             "Ignore the active file",
             "Ignore the active file's folder",
             "Revert agent changes",
@@ -5026,6 +5051,7 @@ impl RushApp {
             "Export config" => self.export_config(),
             "Import config" => self.import_config(),
             "Add folder to workspace" => self.add_workspace_folder(),
+            "Open sample project" => self.open_sample_project(),
             "Ignore the active file" => self.ignore_active(false),
             "Ignore the active file's folder" => self.ignore_active(true),
             "Revert agent changes" => self.revert_agent_changes(),
@@ -11623,6 +11649,21 @@ fn is_ignored(name: &str, extra: &[String]) -> bool {
             lower == rule
         }
     })
+}
+
+/// Locate the bundled sample project: next to the executable (packaged/dist) or
+/// in the repo's `examples/` during development.
+fn sample_project_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("sample-project"));
+            candidates.push(dir.join("examples").join("sample-project"));
+        }
+    }
+    candidates
+        .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample-project"));
+    candidates.into_iter().find(|dir| dir.is_dir())
 }
 
 /// Order projects most-recently-opened first (Home's Projects rail).

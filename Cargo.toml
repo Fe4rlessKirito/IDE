@@ -14,6 +14,7 @@ members = [
     "crates/ide-gui",
     "crates/ide-server",
 ]
+exclude = ["examples/sample-project"]
 
 [workspace.package]
 version = "0.1.0"

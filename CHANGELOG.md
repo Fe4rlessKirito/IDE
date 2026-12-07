@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Bundled sample project + "Open sample project"** — `examples/sample-project/`
+  is a tiny Rust crate (excluded from the workspace build) with one intentional
+  bug and TODOs to try the agent on; the palette's **Open sample project** opens
+  it. `open_project_at(path, exact)` lets a nested folder be its own project
+  rather than snapping to a containing project (the old heuristic broke opening
+  the sample inside the repo).
 - **Viewport-only editor layout** — `editor.rs` now highlights and lays out only
   the **visible line range** (computed from `scroll.y` and row height, cached by
   text revision + range). Caret/selection map through a `base_char` offset, caret
