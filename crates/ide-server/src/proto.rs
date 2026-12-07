@@ -421,6 +421,14 @@ mod client {
             })
         }
 
+        /// Connect once with no retry (a fast "is a daemon already serving?").
+        pub async fn connect_once(name: &str) -> std::io::Result<Self> {
+            Ok(Self {
+                pipe: crate::transport::windows::Client::connect_once(name)?,
+                next_id: 1,
+            })
+        }
+
         /// Send one method and return the raw result, or the daemon's error.
         pub async fn raw(&mut self, method: &str, params: Value) -> Result<Value, String> {
             let id = self.next_id;

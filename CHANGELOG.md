@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Release-gate harness** — `scripts/check-gates.ps1` launches the release app,
+  reads the first-frame startup time the GUI now writes to `<config>/startup_ms.txt`
+  (timed from process entry via `BOOT`), samples the idle working set, and fails
+  past the §3 budgets (`-ColdMs 1200 -WarmMs 300 -IdleMb 300`). Measured here:
+  cold **552 ms** ✅, warm **281 ms** ✅ (a fast single-shot daemon connect,
+  `CoreClient::connect_once`, removed a ~1 s startup stall), idle memory
+  **360 MB** ❌.
 - **Recent-projects ordering + per-file scroll restore** — Home's Projects rail
   now orders by most-recently-opened (`sort_recent`). Each open file's editor
   scroll offset is remembered (`UiPrefs::file_scroll`, keyed by path) and restored

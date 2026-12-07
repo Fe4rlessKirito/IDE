@@ -78,11 +78,15 @@ warm cache unless noted.
 `PERF OK` (rope insert **0.30–0.77 µs** flat 1k→100k lines vs String 0.36→36.7 µs;
 10 MB open **4.6 ms**; budgets in `ide-editor/examples/editor_bench.rs`, enforced
 in CI). Stability `scripts/soak.ps1 -Minutes 30` → **274 iterations, 0 crash
-dumps**. Transport fuzzed (`ide-server/src/transport.rs`). Search is capped
-(50k files scanned / 5k hits) with ignore rules applied; session search is over
-the in-memory list. Startup and memory are measured by launching the release
-build; the typing/large-file/scroll gates rest on the editor bench (per-frame
-layout is viewport-only).
+dumps**. Transport fuzzed (`ide-server/src/transport.rs`). Startup/memory gate
+`scripts/check-gates.ps1` (the GUI logs first-frame time to
+`<config>/startup_ms.txt`): **cold 552 ms** (budget 1.2 s) ✅, **warm 281 ms**
+(budget 300 ms) ✅ — a fast single-shot daemon connect (`connect_once`) removed a
+~1 s startup stall — but **idle memory 360 MB** (budget 300 MB) ❌, dominated by
+the wgpu/Vulkan driver on this host and needing re-measurement on the target
+laptop. Search is capped (50k files / 5k hits) with ignore rules; session search
+is over the in-memory list. Typing/large-file/scroll rest on the editor bench
+(per-frame layout is viewport-only).
 
 ---
 

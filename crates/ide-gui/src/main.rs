@@ -13,7 +13,12 @@ mod theme;
 
 use app::RushApp;
 
+/// Process start time, set at the top of `main`, used to log the first-frame
+/// startup time (a §3 release gate).
+pub static BOOT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() -> eframe::Result<()> {
+    BOOT.set(std::time::Instant::now()).ok();
     crash::install_hook();
 
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {

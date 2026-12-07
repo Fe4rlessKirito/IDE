@@ -136,6 +136,14 @@ pub mod windows {
             }))
         }
 
+        /// Open the pipe once, with no retry — for a fast "is a daemon already
+        /// serving?" probe at startup (avoids the retry sleep when it is not).
+        pub fn connect_once(name: &str) -> io::Result<Self> {
+            Ok(Self {
+                pipe: ClientOptions::new().open(name)?,
+            })
+        }
+
         /// Send one request and read its reply.
         pub async fn call(&mut self, request: &Request) -> io::Result<Response> {
             self.pipe.write_all(&encode(request)?).await?;

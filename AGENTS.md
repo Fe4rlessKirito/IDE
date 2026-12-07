@@ -55,6 +55,7 @@ cargo check --workspace                    # type-check everything
 
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
 powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1  # editor perf gate
+powershell -ExecutionPolicy Bypass -File scripts/check-gates.ps1 # startup/memory gates
 powershell -ExecutionPolicy Bypass -File scripts/soak.ps1        # stability soak (30 min)
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip
 ```
@@ -282,7 +283,11 @@ redirects the config dir (the harness uses a temp one).
   persistence (`project_sessions`/`new_session`/`persist_messages` route to it,
   else fall back to the in-process `Core`). `connect_or_spawn_daemon` starts
   `rushd` (the binary next to the GUI) when the pipe is not already served, so
-  it works on its own; the daemon is left running. **The daemon is on by
+  it works on its own; the daemon is left running. It probes with a **one-shot**
+  `CoreClient::connect_once` first, so a missing daemon doesn't pay the ~1 s
+  connect retry before spawning (`main` also records `BOOT`; the first `update`
+  writes the first-frame time to `<config>/startup_ms.txt` for
+  `scripts/check-gates.ps1`). **The daemon is on by
   default** (`daemon_enabled`: `RUSH_DAEMON=0/false/off` turns it off,
   `RUSH_DAEMON=1` forces it on; any `RUSH_DEMO*` flag keeps the visual harness
   in-process for deterministic shots unless forced). The connection is opened

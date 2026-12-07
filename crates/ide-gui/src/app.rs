@@ -731,6 +731,8 @@ pub struct RushApp {
     /// each frame so it can be persisted for restore.
     active_scroll_key: Option<String>,
     active_scroll_y: f32,
+    /// Whether the first-frame startup timing has been recorded.
+    startup_logged: bool,
 
     edit_base_url: String,
     edit_default_model: String,
@@ -983,6 +985,7 @@ impl RushApp {
             restoring_open_files: false,
             active_scroll_key: None,
             active_scroll_y: 0.0,
+            startup_logged: false,
 
             edit_base_url: String::new(),
             edit_default_model: String::new(),
@@ -1433,7 +1436,7 @@ impl RushApp {
         let pipe = ide_server::transport::DEFAULT_PIPE;
         if let Ok(client) = self
             .rt
-            .block_on(ide_server::proto::CoreClient::connect(pipe))
+            .block_on(ide_server::proto::CoreClient::connect_once(pipe))
         {
             return Some(client);
         }
@@ -8926,6 +8929,17 @@ impl RushApp {
 
 impl eframe::App for RushApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Record the first-frame startup time (main sets `BOOT` at entry). Written
+        // to `<config>/startup_ms.txt` so the harness can read it deterministically.
+        if !self.startup_logged {
+            self.startup_logged = true;
+            if let Some(boot) = crate::BOOT.get() {
+                let ms = boot.elapsed().as_millis();
+                tracing::info!(startup_ms = ms as u64, "first frame");
+                let path = ide_core::config::Config::dir().join("startup_ms.txt");
+                let _ = std::fs::write(path, ms.to_string());
+            }
+        }
         self.poll_agent();
         self.poll_mcp();
         self.poll_approval();
