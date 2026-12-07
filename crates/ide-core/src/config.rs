@@ -220,6 +220,10 @@ pub struct Config {
     /// Tool names the user marked "always allow" (skip the approval gate).
     #[serde(default)]
     pub allowed_tools: Vec<String>,
+    /// Per-tool permission overrides from onboarding/settings:
+    /// `tool name` → `allow` / `ask` / `deny`. Applied after `allowed_tools`.
+    #[serde(default)]
+    pub tool_permissions: std::collections::BTreeMap<String, String>,
     /// General app preferences (theme, controls, startup).
     #[serde(default)]
     pub ui: UiPrefs,
@@ -293,6 +297,9 @@ pub struct UiPrefs {
     /// The first-run "Agent setup" panel has been shown.
     #[serde(default)]
     pub agent_setup_seen: bool,
+    /// Wizard page to resume on (0 = code map, 1 = memory, 2 = tools).
+    #[serde(default)]
+    pub agent_setup_step: u32,
 }
 
 /// Fold when the request reaches 92% of the usable input budget.
@@ -351,6 +358,7 @@ impl Default for UiPrefs {
             keep_recent_groups: default_keep_groups(),
             symbol_index: true,
             agent_setup_seen: false,
+            agent_setup_step: 0,
         }
     }
 }
@@ -438,6 +446,7 @@ impl Config {
             mcp_servers: Vec::new(),
             hidden_models: Vec::new(),
             allowed_tools: Vec::new(),
+            tool_permissions: std::collections::BTreeMap::new(),
             ui: UiPrefs::default(),
             lsp_servers: default_lsp_servers(),
             model_context: std::collections::HashMap::new(),
@@ -650,6 +659,27 @@ mod tests {
         assert!(auto > 20_000 && auto < 32_000, "auto = {auto}");
         assert_eq!(config.usable_input_tokens("anthropic", "x", 100_000), auto);
         assert_eq!(config.usable_input_tokens("anthropic", "x", 8_000), 8_000);
+    }
+
+    #[test]
+    fn agent_setup_and_tool_permissions_round_trip() {
+        let mut config = Config::default();
+        config.ui.agent_setup_step = 2;
+        config
+            .tool_permissions
+            .insert("write_file".into(), "deny".into());
+        let json = serde_json::to_string(&config).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.ui.agent_setup_step, 2);
+        assert_eq!(
+            back.tool_permissions.get("write_file").map(String::as_str),
+            Some("deny")
+        );
+
+        // Absent fields fall back to defaults so old configs still load.
+        let empty: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.ui.agent_setup_step, 0);
+        assert!(empty.tool_permissions.is_empty());
     }
 
     #[test]

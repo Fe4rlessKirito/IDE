@@ -6,11 +6,11 @@
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
-/// Step order matches the wizard: code map, tools & MCP, conversation memory.
+/// Step order matches the wizard: code map, conversation memory, tools & MCP.
 const ASSETS: [&[u8]; 3] = [
     include_bytes!("../assets/onboarding/code-map.png"),
-    include_bytes!("../assets/onboarding/tools.png"),
     include_bytes!("../assets/onboarding/memory.png"),
+    include_bytes!("../assets/onboarding/tools.png"),
 ];
 
 #[derive(Default)]

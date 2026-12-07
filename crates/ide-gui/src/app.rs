@@ -586,6 +586,8 @@ pub struct RushApp {
     show_agent_setup: bool,
     /// Current page of the agent setup wizard (0..=2).
     agent_setup_step: usize,
+    /// Whether the Tools step's inline permission list is expanded.
+    setup_tools_open: bool,
     /// Lazily loaded illustrations for the setup wizard.
     onboarding_art: OnboardingArt,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
@@ -924,6 +926,7 @@ impl RushApp {
             show_help: false,
             show_agent_setup: false,
             agent_setup_step: 0,
+            setup_tools_open: false,
             onboarding_art: OnboardingArt::default(),
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
             model_menu_open: false,
@@ -1332,6 +1335,7 @@ impl RushApp {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or(0)
                 .min(2);
+            app.setup_tools_open = std::env::var_os("RUSH_SETUP_TOOLS").is_some();
         }
         // Accessibility demo: force high contrast and/or a text scale for shots.
         let demo_scale = std::env::var("RUSH_TEXT_SCALE")
@@ -5152,7 +5156,7 @@ impl RushApp {
             "Agent setup" => {
                 self.show_settings = false;
                 self.show_agent_setup = true;
-                self.agent_setup_step = 0;
+                self.agent_setup_step = self.core.config().ui.agent_setup_step.min(2) as usize;
             }
             "Show logs" => self.logs_open = true,
             "Check for updates" => self.check_for_updates(),
@@ -5331,6 +5335,9 @@ impl RushApp {
                                             .on_hover_text("Home")
                                             .clicked()
                                             {
+                                                if self.show_agent_setup {
+                                                    self.show_agent_setup = false;
+                                                }
                                                 self.show_home = !self.show_home;
                                                 self.model_menu_open = false;
                                             }
@@ -7943,22 +7950,22 @@ impl RushApp {
     /// Full-window agent setup wizard. Each feature gets its own two-panel
     /// page: preview/examples on the left, explanation + confirmation on the
     /// right, with Back/Next (or Done) and three step pills at the bottom.
+    /// Full-window agent setup wizard. Steps are ordered Code map → Memory →
+    /// Tools & MCP (tools always last), each a two-panel page: illustration on
+    /// the left, explanation + inline configuration on the right. Progress is
+    /// persisted (`UiPrefs::agent_setup_step`) so leaving and reopening resumes.
     fn agent_setup_page(&mut self, ui: &mut egui::Ui) {
         let mut prefs = self.core.config().ui.clone();
         let snapshot = prefs.clone();
         let step = self.agent_setup_step.min(2);
-        let builtin = self.core.tool_count();
-        let servers = self
-            .core
-            .config()
-            .mcp_servers
-            .iter()
-            .filter(|server| server.enabled)
-            .count();
+        let tools = self.core.agent_tools();
+        let mut permissions = self.core.config().tool_permissions.clone();
+        let permissions_snapshot = permissions.clone();
+        let mut tools_open = self.setup_tools_open;
 
         let avail = ui.available_size();
         let gap = 16.0;
-        let footer_h = 60.0;
+        let footer_h = 58.0;
         let panel_h = (avail.y - footer_h).max(200.0);
         // Two panels + the explicit gap + egui's item spacing around it.
         let spacing = ui.spacing().item_spacing.x;
@@ -7967,22 +7974,22 @@ impl RushApp {
         let mut nav = SetupNav::default();
         let art = self.onboarding_art.texture(ui.ctx(), step);
         ui.horizontal_top(|ui| {
-            // Left: what this feature looks like in practice.
             setup_preview_panel(ui, step, panel_w - 48.0, panel_h - 48.0, art.as_ref());
             ui.add_space(gap);
-            // Right: the explanation and the confirmation control.
             nav = setup_confirm_panel(
                 ui,
                 step,
                 panel_w - 48.0,
                 panel_h - 48.0,
                 &mut prefs,
-                builtin,
-                servers,
+                &tools,
+                &mut permissions,
+                &mut tools_open,
             );
         });
+        self.setup_tools_open = tools_open;
 
-        ui.add_space(10.0);
+        ui.add_space(6.0);
         if let Some(step) = setup_pager(ui, step) {
             self.agent_setup_step = step;
         }
@@ -7992,27 +7999,24 @@ impl RushApp {
         if nav.next {
             self.agent_setup_step = (self.agent_setup_step + 1).min(2);
         }
+        if nav.done {
+            self.agent_setup_step = 0;
+        }
+        prefs.agent_setup_step = self.agent_setup_step as u32;
+        if nav.done || nav.skip {
+            prefs.agent_setup_seen = true;
+        }
 
+        if permissions != permissions_snapshot {
+            self.core.config_mut().tool_permissions = permissions;
+            self.save_config();
+        }
         if prefs != snapshot {
             self.core.config_mut().ui = prefs;
             self.save_config();
         }
         if nav.done || nav.skip {
-            if !self.core.config().ui.agent_setup_seen {
-                self.core.config_mut().ui.agent_setup_seen = true;
-                self.save_config();
-            }
             self.show_agent_setup = false;
-            self.agent_setup_step = 0;
-        }
-        if nav.integrations {
-            self.show_agent_setup = false;
-            self.open_integrations_for("");
-        }
-        if nav.settings {
-            self.show_agent_setup = false;
-            self.show_settings = true;
-            self.settings_section = SettingsSection::Extensions;
         }
     }
 
@@ -8852,7 +8856,7 @@ impl RushApp {
         ui.add_space(12.0);
         if ui.button("Run agent setup again").clicked() {
             self.show_agent_setup = true;
-            self.agent_setup_step = 0;
+            self.agent_setup_step = self.core.config().ui.agent_setup_step.min(2) as usize;
             self.show_settings = false;
         }
         ui.add_space(8.0);
@@ -9584,7 +9588,7 @@ impl eframe::App for RushApp {
             && !demo_harness()
         {
             self.show_agent_setup = true;
-            self.agent_setup_step = 0;
+            self.agent_setup_step = self.core.config().ui.agent_setup_step.min(2) as usize;
         }
         self.logs_window(ctx);
         self.palette(ctx);
@@ -10057,8 +10061,6 @@ struct SetupNav {
     next: bool,
     done: bool,
     skip: bool,
-    integrations: bool,
-    settings: bool,
 }
 
 /// Small uppercase label used above titles and preview groups.
@@ -10085,8 +10087,8 @@ fn setup_preview_panel(
         .inner_margin(egui::Margin::same(24))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.set_min_size(egui::vec2(width, height));
                 ui.set_width(width);
+                ui.set_height(height);
                 ui.allocate_ui_with_layout(
                     egui::vec2(width, height),
                     egui::Layout::top_down(egui::Align::Min),
@@ -10098,35 +10100,20 @@ fn setup_preview_panel(
                                 ui.set_min_width(ui.available_width());
                                 setup_eyebrow(ui, "PREVIEW");
                                 ui.add_space(8.0);
-                                let (title, blurb, caption) = match step {
-                                    0 => (
-                                        "Find the function, not the file",
-                                        "Ask for a name; read one definition.",
-                                        "One function instead of 1,204 lines — refreshed on every edit.",
-                                    ),
-                                    1 => (
-                                        "Only the tools in play",
-                                        "Schemas load on demand; side effects still ask.",
-                                        "Schemas arrive when needed; writes and MCP calls still ask first.",
-                                    ),
-                                    _ => (
-                                        "Long chats stay workable",
-                                        "Small live window; nothing is actually lost.",
-                                        "Old turns fold into an archive; nothing is deleted.",
-                                    ),
+                                let title = match step {
+                                    0 => "Find the function, not the file",
+                                    1 => "Long chats stay workable",
+                                    _ => "Only the tools in play",
                                 };
                                 ui.label(
                                     egui::RichText::new(title)
                                         .font(theme::serif(22.0))
                                         .color(theme::TEXT),
                                 );
-                                ui.add_space(6.0);
-                                ui.label(egui::RichText::new(blurb).color(theme::MUTED).size(12.0));
                                 ui.add_space(18.0);
                                 if let Some(texture) = art {
                                     let width = ui.available_width();
-                                    let ratio =
-                                        texture.size()[1] as f32 / texture.size()[0] as f32;
+                                    let ratio = texture.size()[1] as f32 / texture.size()[0] as f32;
                                     let response = ui.add(
                                         egui::Image::new(texture)
                                             .fit_to_exact_size(egui::vec2(width, width * ratio))
@@ -10142,12 +10129,6 @@ fn setup_preview_panel(
                                     // Fallback when the embedded art cannot be decoded.
                                     setup_illustration(ui, step, ui.available_width());
                                 }
-                                ui.add_space(10.0);
-                                ui.label(
-                                    egui::RichText::new(caption)
-                                        .color(theme::MUTED)
-                                        .size(11.0),
-                                );
                             });
                     },
                 );
@@ -10425,14 +10406,16 @@ fn paint_bars(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
 }
 
 /// The right-hand panel: explanation, the confirmation control and navigation.
+#[allow(clippy::too_many_arguments)]
 fn setup_confirm_panel(
     ui: &mut egui::Ui,
     step: usize,
     width: f32,
     height: f32,
     prefs: &mut UiPrefs,
-    builtin: usize,
-    servers: usize,
+    tools: &[ide_app::AgentTool],
+    permissions: &mut std::collections::BTreeMap<String, String>,
+    tools_open: &mut bool,
 ) -> SetupNav {
     let mut nav = SetupNav::default();
     egui::Frame::NONE
@@ -10441,40 +10424,41 @@ fn setup_confirm_panel(
         .inner_margin(egui::Margin::same(24))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.set_min_size(egui::vec2(width, height));
                 ui.set_width(width);
+                ui.set_height(height);
 
-                let content_h = (height - 48.0).max(140.0);
+                let scroll_h = (height - 48.0).max(140.0);
                 ui.allocate_ui_with_layout(
-                    egui::vec2(width, content_h),
+                    egui::vec2(width, scroll_h),
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("agent-setup-confirm")
+                            .max_height(scroll_h)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
-                                setup_eyebrow(ui, &format!("STEP {} OF 3", step + 1));
-                                ui.add_space(8.0);
                                 let (title, body) = match step {
                                     0 => (
                                         "Project code map",
                                         "The agent searches symbols across your project — Rust, \
                                          TypeScript/JavaScript, Python and Go — and reads only \
-                                         the definition it picked. That keeps whole files out of \
-                                         the context window and cuts the cost of finding code.",
+                                         the definition it picked. A 1,200-line file can cost one \
+                                         function instead of the whole file, which keeps whole \
+                                         files out of the context window.",
                                     ),
                                     1 => (
+                                        "Conversation memory",
+                                        "When a chat nears the input budget, older turns move to \
+                                         a searchable archive instead of being dropped. Nothing \
+                                         is deleted: the full transcript stays saved, readable and \
+                                         searchable.",
+                                    ),
+                                    _ => (
                                         "Tools & MCP",
                                         "Rush always ships a small set of tools. MCP servers \
                                          publish their schemas only when the agent needs them, and \
                                          every side effect still asks for approval in Ask mode.",
-                                    ),
-                                    _ => (
-                                        "Conversation memory",
-                                        "When a chat nears the input budget, older turns move to \
-                                         a searchable archive instead of being dropped. The full \
-                                         transcript stays saved and readable.",
                                     ),
                                 };
                                 ui.label(
@@ -10492,14 +10476,14 @@ fn setup_confirm_panel(
                                         "Refreshed after every agent edit",
                                     ],
                                     1 => [
-                                        "Built-ins are always available",
-                                        "MCP schemas load only when needed",
-                                        "Writes and MCP calls ask first",
-                                    ],
-                                    _ => [
                                         "Folds at 92% of the input budget",
                                         "Keeps the last 5 turns verbatim",
                                         "Search the archive at any time",
+                                    ],
+                                    _ => [
+                                        "Built-ins are always available",
+                                        "MCP schemas load only when needed",
+                                        "Writes and MCP calls ask first",
                                     ],
                                 };
                                 for bullet in bullets {
@@ -10515,15 +10499,9 @@ fn setup_confirm_panel(
                                         "search_symbols + read_symbol, refreshed on every edit.",
                                         &mut prefs.symbol_index,
                                     ),
-                                    1 => {
-                                        let (connect, review) =
-                                            setup_tools_card(ui, builtin, servers);
-                                        nav.integrations |= connect;
-                                        nav.settings |= review;
-                                    }
-                                    _ => setup_step(
+                                    1 => setup_step(
                                         ui,
-                                        "03",
+                                        "02",
                                         "Fold old context",
                                         &format!(
                                             "Trigger at {}%, keep the last {} turns verbatim.",
@@ -10531,11 +10509,11 @@ fn setup_confirm_panel(
                                         ),
                                         &mut prefs.fold_context,
                                     ),
+                                    _ => setup_tools_panel(ui, tools, tools_open, permissions),
                                 }
                             });
                     },
                 );
-
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if step > 0 && theme::ghost_button(ui, "Back").clicked() {
@@ -10560,68 +10538,54 @@ fn setup_confirm_panel(
     nav
 }
 
-/// Three clickable step pills, centered under the panels.
+/// Three small elongated dots, centered under the panels. The active dot grows
+/// with a short animation; all are clickable.
 fn setup_pager(ui: &mut egui::Ui, step: usize) -> Option<usize> {
-    let labels = ["Code map", "Tools & MCP", "Memory"];
-    let font = egui::FontId::proportional(11.5);
-    let spacing = 8.0;
-    let widths: Vec<f32> = labels
-        .iter()
-        .enumerate()
-        .map(|(index, label)| {
-            let text = format!("{}  {label}", index + 1);
-            ui.fonts(|fonts| {
-                fonts
-                    .layout_no_wrap(text, font.clone(), theme::TEXT)
-                    .size()
-                    .x
-            }) + 24.0
+    let count = 3usize;
+    let gap = 7.0;
+    let widths: Vec<f32> = (0..count)
+        .map(|index| {
+            let t = ui.ctx().animate_bool_with_time(
+                ui.id().with(("setup-dot", index)),
+                index == step,
+                0.18,
+            );
+            egui::lerp(16.0..=26.0, t)
         })
         .collect();
-    let total: f32 = widths.iter().sum::<f32>() + spacing * (labels.len() as f32 - 1.0);
+    let total = widths.iter().sum::<f32>() + gap * (count as f32 - 1.0);
     let start = ((ui.available_width() - total) * 0.5).max(0.0);
 
     let mut clicked = None;
     ui.horizontal(|ui| {
         ui.add_space(start);
-        for (index, label) in labels.iter().enumerate() {
+        for (index, width) in widths.iter().enumerate() {
             if index > 0 {
-                ui.add_space(spacing);
+                ui.add_space(gap);
             }
-            if setup_step_pill(ui, index + 1, label, index == step).clicked() {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(*width, 5.0), egui::Sense::click());
+            let hover = ui.ctx().animate_bool_with_time(
+                response.id.with("hover"),
+                response.hovered(),
+                0.12,
+            );
+            let color = if index == step {
+                theme::ACCENT
+            } else {
+                lerp_color(theme::BORDER, theme::MUTED, hover)
+            };
+            ui.painter()
+                .rect_filled(rect, egui::CornerRadius::same(3), color);
+            if response.clicked() {
                 clicked = Some(index);
+            }
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
         }
     });
     clicked
-}
-
-/// A single step pill (number + label); the active step is accent-filled.
-fn setup_step_pill(ui: &mut egui::Ui, number: usize, label: &str, active: bool) -> egui::Response {
-    let (fill, stroke, fg) = if active {
-        (theme::ACCENT, theme::ACCENT, theme::BG)
-    } else {
-        (theme::PANEL, theme::BORDER, theme::MUTED)
-    };
-    let text = format!("{number}  {label}");
-    let mut rich = egui::RichText::new(text).size(11.5).color(fg);
-    if active {
-        rich = rich.strong();
-    }
-    let response = egui::Frame::NONE
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0_f32, stroke))
-        .corner_radius(egui::CornerRadius::same(11))
-        .inner_margin(egui::Margin::symmetric(10, 5))
-        .show(ui, |ui| {
-            ui.label(rich);
-        })
-        .response;
-    let response = response.interact(egui::Sense::click());
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response
 }
 
 /// A muted bullet line used in the confirmation panel.
@@ -10632,8 +10596,8 @@ fn setup_bullet(ui: &mut egui::Ui, text: &str) {
     });
 }
 
-/// A settings row: number badge, title + detail, and a switch on the right.
-/// The whole row is clickable, like a preferences list.
+/// A settings row: number badge, title + detail, and an animated switch on the
+/// right. The whole row is clickable and gets a soft hover lift.
 fn setup_step(ui: &mut egui::Ui, index: &str, title: &str, detail: &str, enabled: &mut bool) {
     let mut switch_clicked = false;
     let response = egui::Frame::NONE
@@ -10667,60 +10631,146 @@ fn setup_step(ui: &mut egui::Ui, index: &str, title: &str, detail: &str, enabled
     if row.clicked() && !switch_clicked {
         *enabled = !*enabled;
     }
-    if row.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
+    paint_row_hover(ui, &row);
 }
 
-/// The Tools & MCP confirmation card: what is connected plus the two
-/// management screens. Returns `(connect, review_permissions)`.
-fn setup_tools_card(ui: &mut egui::Ui, builtin: usize, servers: usize) -> (bool, bool) {
-    let mut connect = false;
-    let mut review = false;
-    egui::Frame::NONE
+/// The Tools & MCP configuration: one switch reveals the inline tool list, and
+/// each tool gets a simple Allow / Ask / Deny dropdown.
+fn setup_tools_panel(
+    ui: &mut egui::Ui,
+    tools: &[ide_app::AgentTool],
+    open: &mut bool,
+    permissions: &mut std::collections::BTreeMap<String, String>,
+) {
+    let _ = egui::Frame::NONE
         .fill(theme::PANEL_ALT)
         .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{builtin} built-in tools"))
-                            .strong()
-                            .size(13.0)
-                            .color(theme::TEXT),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        theme::pill(
-                            ui,
-                            &format!("{servers} MCP connected"),
-                            theme::MUTED,
-                            theme::PANEL,
+                ui.horizontal_top(|ui| {
+                    setup_step_badge(ui, "03");
+                    ui.add_space(4.0);
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 50.0).max(120.0));
+                        ui.label(
+                            egui::RichText::new("Tool permissions")
+                                .strong()
+                                .size(14.0)
+                                .color(theme::TEXT),
+                        );
+                        ui.add_space(3.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Show the tools this app offers and choose Allow, Ask or Deny \
+                                 for each one.",
+                            )
+                            .color(theme::MUTED)
+                            .size(11.5),
                         );
                     });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        setup_switch(ui, open, "Show tools and permissions");
+                    });
                 });
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Only the tools a task needs are loaded. Every side effect still asks \
-                         for approval in Ask mode.",
-                    )
-                    .color(theme::MUTED)
-                    .size(11.5),
-                );
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if theme::ghost_button(ui, "Manage").clicked() {
-                        connect = true;
+                if *open {
+                    ui.add_space(10.0);
+                    for tool in tools {
+                        setup_tool_row(ui, tool, permissions);
                     }
-                    if theme::ghost_button(ui, "Permissions").clicked() {
-                        review = true;
-                    }
-                });
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Add MCP servers in Settings → Extensions.")
+                            .color(theme::MUTED)
+                            .size(10.5),
+                    );
+                }
             });
         });
-    (connect, review)
+}
+
+fn setup_tool_row(
+    ui: &mut egui::Ui,
+    tool: &ide_app::AgentTool,
+    permissions: &mut std::collections::BTreeMap<String, String>,
+) {
+    let current = permissions
+        .get(&tool.name)
+        .cloned()
+        .unwrap_or_else(|| tool.level.clone());
+    let response = egui::Frame::NONE
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - 100.0).max(140.0));
+                    ui.label(
+                        egui::RichText::new(&tool.name)
+                            .monospace()
+                            .size(11.5)
+                            .color(theme::TEXT),
+                    );
+                    if !tool.description.is_empty() {
+                        ui.label(
+                            egui::RichText::new(&tool.description)
+                                .color(theme::MUTED)
+                                .size(10.5),
+                        );
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::ComboBox::from_id_salt(("tool-permission", &tool.name))
+                        .selected_text(level_label(&current))
+                        .width(84.0)
+                        .show_ui(ui, |ui| {
+                            for level in ["allow", "ask", "deny"] {
+                                if ui
+                                    .selectable_label(current == level, level_label(level))
+                                    .clicked()
+                                    && current != level
+                                {
+                                    permissions.insert(tool.name.clone(), level.to_string());
+                                }
+                            }
+                        });
+                });
+            });
+        })
+        .response;
+    paint_row_hover(ui, &response);
+}
+
+fn level_label(level: &str) -> &'static str {
+    match level {
+        "allow" => "Allow",
+        "deny" => "Deny",
+        _ => "Ask",
+    }
+}
+
+/// Soft hover lift shared by the wizard's cards and rows.
+fn paint_row_hover(ui: &egui::Ui, response: &egui::Response) {
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    if hover > 0.0 {
+        ui.painter().rect_filled(
+            response.rect,
+            egui::CornerRadius::same(10),
+            egui::Color32::from_white_alpha((6.0 * hover) as u8),
+        );
+        ui.painter().rect_stroke(
+            response.rect,
+            egui::CornerRadius::same(10),
+            egui::Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.4 * hover)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
 }
 
 fn setup_step_badge(ui: &mut egui::Ui, index: &str) {
@@ -10738,8 +10788,8 @@ fn setup_step_badge(ui: &mut egui::Ui, index: &str) {
         });
 }
 
-/// A small iOS-style switch. `Sense::click` keeps it Tab-focusable; Space
-/// toggles it and it exposes a checkbox role/label to screen readers.
+/// A small iOS-style switch with an animated knob/track and a hover glow.
+/// `Sense::click` keeps it Tab-focusable; Space toggles it.
 fn setup_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::click());
     if response.clicked() || (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Space)))
@@ -10748,11 +10798,19 @@ fn setup_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response
     }
     response
         .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, label));
-    let (fill, border) = if *on {
-        (theme::ACCENT, theme::ACCENT)
-    } else {
-        (theme::ELEVATED, theme::BORDER)
-    };
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(ui.id().with(("setup-switch", label)), *on, 0.16);
+    let hover = ui.ctx().animate_bool_with_time(
+        ui.id().with(("setup-switch-hover", label)),
+        response.hovered(),
+        0.12,
+    );
+    let fill = lerp_color(theme::PANEL, theme::ACCENT, t);
+    let mut border = lerp_color(theme::BORDER, theme::ACCENT, t);
+    if hover > 0.0 {
+        border = lerp_color(border, theme::MUTED, 0.45 * hover);
+    }
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -10761,17 +10819,22 @@ fn setup_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response
         egui::Stroke::new(1.0_f32, border),
         egui::StrokeKind::Inside,
     );
-    let knob_x = if *on {
-        rect.right() - 11.0
-    } else {
-        rect.left() + 11.0
-    };
+    let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
     painter.circle_filled(
         egui::pos2(knob_x, rect.center().y),
         7.5,
-        if *on { theme::BG } else { theme::MUTED },
+        lerp_color(theme::MUTED, theme::BG, t),
     );
     response
+}
+
+fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let t = t.clamp(0.0, 1.0);
+    egui::Color32::from_rgb(
+        egui::lerp(a.r() as f32..=b.r() as f32, t) as u8,
+        egui::lerp(a.g() as f32..=b.g() as f32, t) as u8,
+        egui::lerp(a.b() as f32..=b.b() as f32, t) as u8,
+    )
 }
 
 /// A centered, non-movable dialog: dimmed backdrop, title row, close button.
@@ -13366,7 +13429,7 @@ mod tests {
     }
 
     #[test]
-    fn pager_paints_three_steps() {
+    fn pager_paints_dots_without_labels() {
         let ctx = egui::Context::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -13388,12 +13451,11 @@ mod tests {
         for clipped in &output.shapes {
             painted_text(&clipped.shape, &mut texts);
         }
-        for expected in ["1  Code map", "2  Tools & MCP", "3  Memory"] {
-            assert!(
-                texts.iter().any(|text| text == expected),
-                "missing step pill `{expected}` in {texts:?}"
-            );
-        }
+        assert!(
+            texts.is_empty(),
+            "pager dots must not paint labels: {texts:?}"
+        );
+        assert!(output.shapes.len() >= 3, "expected three dots");
     }
 
     #[test]

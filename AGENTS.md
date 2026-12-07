@@ -96,8 +96,8 @@ in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
 `RUSH_DEMO_LOGS` (the logs modal), `RUSH_DEMO_AGENT_SETUP` (the agent setup
-wizard; `RUSH_SETUP_STEP=0|1|2` picks a page), `RUSH_HIGH_CONTRAST`
-(high-contrast chrome),
+wizard; `RUSH_SETUP_STEP=0|1|2` picks a page and `RUSH_SETUP_TOOLS=1` opens the
+tool list), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
 `RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a
 project ignore rule), `RUSH_DEMO_TYPING=type|scroll` (per-frame latency harness),
 `RUSH_DEMO_GOTO=<line>` (jump the caret), `RUSH_DEMO_SAMPLE` (open the bundled
@@ -444,7 +444,9 @@ redirects the config dir (the harness uses a temp one).
   because `Allow` tools never consulted the gate. The approval dialog's
   **"Always allow this tool"** appends the tool to `Config::allowed_tools`
   (persisted, pushed to the daemon); `Core::agent` marks those `Allow`, so they
-  never prompt again.
+  never prompt again. **`Config::tool_permissions`** (name → `allow`/`ask`/`deny`,
+  set by the onboarding tool list) is applied after that and wins, so a tool can
+  be forced back to Ask or Deny.
 - **Path sandbox + agent revert.** Every file tool resolves its path through
   `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
   (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. It then
@@ -505,16 +507,21 @@ redirects the config dir (the harness uses a temp one).
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`; not every schema
   is injected.
 - **Agent setup onboarding**: a skippable **full-page wizard**
-  (`agent_setup_page`, `UiPrefs::agent_setup_seen`): one page per feature, each a
-  two-panel split with an **embedded illustration** on the left
+  (`agent_setup_page`, `UiPrefs::agent_setup_seen` / `agent_setup_step`): steps
+  are ordered **Code map → Conversation memory → Tools & MCP** (tools always
+  last; future capabilities insert before it). Each step is a two-panel split
+  with an **embedded illustration** on the left
   (`crates/ide-gui/assets/onboarding/*.png`, decoded lazily in `onboarding.rs`
   and cached as textures; the old hand-drawn vector diagrams remain as a
   decode fallback) and the explanation, switch/actions and
-  **Back · Skip · Next/Done** on the right; three clickable step pills sit
-  centered at the bottom. It replaces the main surface (top bar stays, side
-  panels hide) and is re-openable from Settings → General or the palette.
-  `RUSH_DEMO_AGENT_SETUP` shows it (with `RUSH_SETUP_STEP=0|1|2` for a specific
-  page).
+  **Back · Skip · Next/Done** on the right. The Tools step has **no navigation
+  buttons**: one switch reveals the inline tool list and each tool gets an
+  Allow/Ask/Deny dropdown (persisted in `Config::tool_permissions`). Three
+  small clickable **dots** (no labels) sit centered at the bottom; the active
+  one lengthens with a short animation. Step progress is saved, so leaving and
+  reopening resumes where you left off (the Home button closes the wizard).
+  Re-openable from Settings → General or the palette. `RUSH_DEMO_AGENT_SETUP`
+  shows it (`RUSH_SETUP_STEP=0|1|2`, `RUSH_SETUP_TOOLS=1` opens the list).
 - **Windows MCP stdio commands**: `ide-mcp` resolves a bare command on `PATH`
   (`.exe` preferred, then `.cmd`/`.bat`) and runs batch shims through `cmd /C`,
   so `npx` works without an explicit extension.

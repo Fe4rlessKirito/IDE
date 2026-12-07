@@ -56,15 +56,20 @@
   and optional one-line `description` are listed, pointing the model at
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool` instead of
   injecting every schema. Reconnect refreshes the list.
-- **Onboarding "Agent setup"** is a **three-page wizard**: each feature gets a
-  two-panel page with an **embedded illustration** on the left
+- **Onboarding "Agent setup"** is a **three-page wizard**, ordered **Code map →
+  Memory → Tools & MCP** (tools always last). Each page is a two-panel split
+  with an **embedded illustration** on the left
   (`crates/ide-gui/assets/onboarding/{code-map,tools,memory}.png`, decoded with
   the `image` crate and cached as egui textures; hand-drawn vector diagrams
-  remain as a decode fallback) and its explanation, switch (or Tools
-  manage/permissions actions) plus **Back · Skip · Next/Done** on the right.
-  Three clickable step pills sit centered at the bottom; equal full-height
-  panels line up with the top bar. Re-openable from Settings → General and the
-  palette; `RUSH_DEMO_AGENT_SETUP` (+ `RUSH_SETUP_STEP`) captures it.
+  remain as a decode fallback) and its explanation on the right. Steps use one
+  consistent **switch** control; the Tools step's switch reveals the inline tool
+  list with an **Allow / Ask / Deny** dropdown per tool (persisted in
+  `Config::tool_permissions`, applied after `allowed_tools`). No Manage or
+  Permissions buttons jump to other screens. Three small clickable dots replace
+  the labelled pills; switches and cards animate on hover/toggle, and **step
+  progress is saved** so leaving and reopening resumes. Re-openable from
+  Settings → General and the palette; `RUSH_DEMO_AGENT_SETUP` (+
+  `RUSH_SETUP_STEP`, `RUSH_SETUP_TOOLS`) captures it.
 
 ### Security / hardening
 

@@ -34,12 +34,15 @@ shares with a long-lived daemon.
   (`Esc`), queued messages, token usage, tool-result capping and a **context
   budget derived from the model's window**. Long chats **fold** older turns into
   a searchable archive (`search_archive` / `read_archive`) instead of dropping
-  them, and a **symbol index** (`search_symbols` / `read_symbol`) lets the agent
-  fetch one function's code rather than whole files. Ask mode prompts via a
-  tiered approval dialog with **"Always allow this tool"**; file tools are
-  **sandboxed to the workspace root** (symlinks/junctions included) and a turn's
-  edits can be **reverted** from Review. A skippable **Agent setup** panel
-  introduces the code map, tools/MCP and memory on first use.
+  them, and a **symbol index** (`search_symbols` / `read_symbol`) across **Rust,
+  TypeScript/JavaScript, Python and Go** lets the agent fetch one definition's
+  code rather than whole files. Ask mode prompts via a tiered approval dialog
+  with **"Always allow this tool"**; every tool can be set to **Allow / Ask /
+  Deny** from the onboarding tool list (`Config::tool_permissions`). File tools
+  are **sandboxed to the workspace root** (symlinks/junctions included) and a
+  turn's edits can be **reverted** from Review. A skippable three-step **Agent
+  setup** wizard introduces the code map, memory folding and MCP tools on first
+  use.
 - **MCP** — JSON-RPC over stdio and Streamable HTTP; small servers inject their
   tools directly, large ones go behind discovery meta-tools.
 - **LSP** — diagnostics, hover, definition, **type definition**, **implementation**,

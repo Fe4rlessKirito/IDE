@@ -46,6 +46,22 @@ pub struct Core {
     session_db: Option<std::sync::Mutex<SessionDb>>,
 }
 
+/// Apply the user's "always allow" list and per-tool permission overrides to a
+/// registry (overrides win). Shared by `Core::agent` and tests.
+fn apply_tool_permissions(registry: &mut ide_agent::ToolRegistry, config: &Config) {
+    for name in &config.allowed_tools {
+        registry.set_permission(name, ide_agent::Permission::Allow);
+    }
+    for (name, level) in &config.tool_permissions {
+        let permission = match level.as_str() {
+            "allow" => ide_agent::Permission::Allow,
+            "deny" => ide_agent::Permission::Deny,
+            _ => ide_agent::Permission::Ask,
+        };
+        registry.set_permission(name, permission);
+    }
+}
+
 /// The agent's system prompt: base instructions, the skill catalog (loaded on
 /// demand with `read_skill`) and a pointer to connected MCP servers (their
 /// tools are discovered, not all injected).
@@ -85,6 +101,15 @@ fn agent_system_prompt(skills: &SkillSet, servers: &[ide_core::config::McpServer
         system.push('\n');
     }
     system
+}
+
+/// One tool as shown in onboarding/settings, with its effective permission.
+#[derive(Debug, Clone)]
+pub struct AgentTool {
+    pub name: String,
+    pub description: String,
+    /// `allow`, `ask` or `deny`.
+    pub level: String,
 }
 
 impl Core {
@@ -610,9 +635,9 @@ impl Core {
         // enforces permissions on the tools it calls.
         registry.set_permission("task", ide_agent::Permission::Allow);
         // Tools the user marked "always allow" skip the approval gate.
-        for name in &self.config.allowed_tools {
-            registry.set_permission(name, ide_agent::Permission::Allow);
-        }
+        // Tools the user marked "always allow" skip the approval gate, then
+        // explicit per-tool overrides (onboarding / settings) win over both.
+        apply_tool_permissions(&mut registry, &self.config);
         if !self.config.ui.symbol_index {
             registry.remove("search_symbols");
             registry.remove("read_symbol");
@@ -643,6 +668,40 @@ impl Core {
     /// Number of tools currently available to agents.
     pub fn tool_count(&self) -> usize {
         self.tools.names().count()
+    }
+
+    /// The tool list with descriptions and effective permissions, sorted by
+    /// name. Used by onboarding and settings; MCP tools appear once connected.
+    pub fn agent_tools(&self) -> Vec<AgentTool> {
+        let mut names: Vec<&str> = self.tools.names().collect();
+        names.sort_unstable();
+        names
+            .into_iter()
+            .map(|name| {
+                let description = self
+                    .tools
+                    .get(name)
+                    .map(|tool| tool.schema().description)
+                    .unwrap_or_default();
+                let level = if let Some(level) = self.config.tool_permissions.get(name) {
+                    level.clone()
+                } else if self.config.allowed_tools.iter().any(|tool| tool == name) {
+                    "allow".to_string()
+                } else {
+                    match self.tools.permission(name) {
+                        ide_agent::Permission::Allow => "allow",
+                        ide_agent::Permission::Ask => "ask",
+                        ide_agent::Permission::Deny => "deny",
+                    }
+                    .to_string()
+                };
+                AgentTool {
+                    name: name.to_string(),
+                    description,
+                    level,
+                }
+            })
+            .collect()
     }
 
     /// Replace the tool registry with built-ins plus freshly connected MCP tools.
@@ -1005,6 +1064,58 @@ mod tests {
         assert!(!prompt.contains("hidden"), "{prompt}");
         assert!(prompt.contains("search_mcp_tools"), "{prompt}");
         assert!(prompt.contains("search_symbols"), "{prompt}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tool_permissions_override_defaults() {
+        let mut registry = ide_agent::ToolRegistry::with_builtins();
+        let mut config = Config::default();
+        config.allowed_tools.push("write_file".into());
+        apply_tool_permissions(&mut registry, &config);
+        assert_eq!(
+            registry.permission("write_file"),
+            ide_agent::Permission::Allow,
+            "always-allow lifts the default Ask"
+        );
+
+        config
+            .tool_permissions
+            .insert("write_file".into(), "deny".into());
+        config
+            .tool_permissions
+            .insert("read_file".into(), "ask".into());
+        apply_tool_permissions(&mut registry, &config);
+        assert_eq!(
+            registry.permission("write_file"),
+            ide_agent::Permission::Deny,
+            "explicit override wins over always-allow"
+        );
+        assert_eq!(registry.permission("read_file"), ide_agent::Permission::Ask);
+    }
+
+    #[test]
+    fn agent_tools_report_effective_levels() {
+        let root = std::env::temp_dir().join(format!("rush-agent-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut core = Core::from_config_with_root(Config::default(), root.clone());
+
+        let tools = core.agent_tools();
+        let read = tools.iter().find(|tool| tool.name == "read_file").unwrap();
+        assert_eq!(read.level, "allow");
+        let write = tools.iter().find(|tool| tool.name == "write_file").unwrap();
+        assert_eq!(write.level, "ask");
+        assert!(!write.description.is_empty());
+
+        core.config_mut()
+            .tool_permissions
+            .insert("write_file".into(), "deny".into());
+        let write = core
+            .agent_tools()
+            .into_iter()
+            .find(|tool| tool.name == "write_file")
+            .unwrap();
+        assert_eq!(write.level, "deny");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

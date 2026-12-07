@@ -158,6 +158,9 @@ $env:RUSH_SETUP_STEP = '1'
 Capture-Rush -Arguments @() -Out 'shot-agent-setup-2.png'
 $env:RUSH_SETUP_STEP = '2'
 Capture-Rush -Arguments @() -Out 'shot-agent-setup-3.png'
+$env:RUSH_SETUP_TOOLS = '1'
+Capture-Rush -Arguments @() -Out 'shot-agent-setup-tools.png'
+Remove-Item Env:RUSH_SETUP_TOOLS
 Remove-Item Env:RUSH_DEMO_AGENT_SETUP
 Remove-Item Env:RUSH_SETUP_STEP
 
