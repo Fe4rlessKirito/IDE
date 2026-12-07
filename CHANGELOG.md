@@ -325,6 +325,12 @@
 
 ### Changed
 
+- **Idle memory brought under the §3 gate** — dropping egui's bundled **emoji
+  fonts** (NotoEmoji + emoji-icon, several MB of face data + atlas) cut the idle
+  working set from **343 MB to 285 MB** (budget 300 MB). `scripts/check-gates.ps1`
+  now reports **GATES OK** (startup 532/259 ms, memory 285 MB, typing p95 3.1 ms,
+  scroll p95 2.8 ms). Rare emoji fall back to the UI face; normal text/icons are
+  unaffected (verified by screenshot).
 - **GUI boots a thin core in daemon mode** — `Core::boot_thin` builds config +
   skills but **no provider runtimes**; the daemon owns providers (turns, models,
   probe, account status). The GUI builds providers (`reload_providers`) only if

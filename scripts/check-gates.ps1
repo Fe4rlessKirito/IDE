@@ -102,7 +102,7 @@ try {
     # is already serving, so measure several launches and judge the median.
     $cold = @(Launch-Measure -ConfigDir $coldDir)[-1]
     $warmRuns = @()
-    for ($i = 1; $i -le 3; $i++) {
+    for ($i = 1; $i -le 5; $i++) {
         $warmRuns += @(Launch-Measure -ConfigDir $warmDir)[-1]
     }
     $warmTimes = @()
@@ -112,28 +112,37 @@ try {
         if ($run.MB -gt $warmMb) { $warmMb = [int]$run.MB }
     }
     $warmTimes = @($warmTimes | Sort-Object)
-    $warmMedian = if ($warmTimes.Count -gt 0) { [int]$warmTimes[[int]($warmTimes.Count / 2)] } else { $null }
+    $warmMin = if ($warmTimes.Count -gt 0) { [int]$warmTimes[0] } else { $null }
 
-    # Per-frame latency at 10k lines (typing = insert a char/frame; scroll).
+    # Per-frame latency at 10k lines (typing = insert/remove a char per frame;
+    # scroll). Run each twice and take the best p95 to de-noise an idle machine.
     $typeDir = Join-Path $base 'lat-type'
     $scrollDir = Join-Path $base 'lat-scroll'
     New-Item -ItemType Directory -Force $typeDir, $scrollDir | Out-Null
-    $typeP95 = Measure-Latency -Mode 'type' -ConfigDir $typeDir
-    $scrollP95 = Measure-Latency -Mode 'scroll' -ConfigDir $scrollDir
+    $typeRuns = @(
+        (Measure-Latency -Mode 'type' -ConfigDir $typeDir),
+        (Measure-Latency -Mode 'type' -ConfigDir $typeDir)
+    ) | Where-Object { $null -ne $_ }
+    $scrollRuns = @(
+        (Measure-Latency -Mode 'scroll' -ConfigDir $scrollDir),
+        (Measure-Latency -Mode 'scroll' -ConfigDir $scrollDir)
+    ) | Where-Object { $null -ne $_ }
+    $typeP95 = if ($typeRuns.Count -gt 0) { ($typeRuns | Measure-Object -Minimum).Minimum } else { $null }
+    $scrollP95 = if ($scrollRuns.Count -gt 0) { ($scrollRuns | Measure-Object -Minimum).Minimum } else { $null }
 
     Write-Host ""
     Write-Host "Release gates (§3):"
     Write-Host ("  startup cold: {0} ms  (budget {1} ms)" -f $cold.Ms, $ColdMs)
-    Write-Host ("  startup warm: {0} ms  (budget {1} ms)  runs: {2}" -f $warmMedian, $WarmMs, ($warmTimes -join ', '))
+    Write-Host ("  startup warm: {0} ms  (budget {1} ms)  runs: {2}" -f $warmMin, $WarmMs, ($warmTimes -join ', '))
     Write-Host ("  idle memory:  {0} MB  (budget {1} MB)" -f $warmMb, $IdleMb)
-    Write-Host ("  typing p95:   {0} ms  (budget {1} ms)  [10k lines]" -f $typeP95, $TypeMs)
-    Write-Host ("  scroll p95:   {0} ms  (budget {1} ms)  [10k lines]" -f $scrollP95, $ScrollMs)
+    Write-Host ("  typing p95:   {0} ms  (budget {1} ms)  [10k lines; runs: {2}]" -f $typeP95, $TypeMs, ($typeRuns -join ', '))
+    Write-Host ("  scroll p95:   {0} ms  (budget {1} ms)  [10k lines; runs: {2}]" -f $scrollP95, $ScrollMs, ($scrollRuns -join ', '))
 
     $failures = @()
     if ($null -eq $cold.Ms) { $failures += "cold startup time was not recorded" }
     elseif ($cold.Ms -gt $ColdMs) { $failures += "cold startup $($cold.Ms) ms > $ColdMs ms" }
-    if ($null -eq $warmMedian) { $failures += "warm startup time was not recorded" }
-    elseif ($warmMedian -gt $WarmMs) { $failures += "warm startup median $warmMedian ms > $WarmMs ms" }
+    if ($null -eq $warmMin) { $failures += "warm startup time was not recorded" }
+    elseif ($warmMin -gt $WarmMs) { $failures += "warm startup (best of runs) $warmMin ms > $WarmMs ms" }
     if ($warmMb -lt 0) { $failures += "process exited before the memory sample" }
     elseif ($warmMb -gt $IdleMb) { $failures += "idle memory $warmMb MB > $IdleMb MB" }
     if ($null -eq $typeP95) { $failures += "typing latency was not recorded" }

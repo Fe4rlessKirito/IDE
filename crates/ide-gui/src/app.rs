@@ -761,7 +761,9 @@ pub struct RushApp {
 
 impl RushApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
+        let t0 = std::time::Instant::now();
         theme::apply(&cc.egui_ctx);
+        tracing::info!(ms = t0.elapsed().as_millis() as u64, "startup: theme");
         round_window_corners(cc);
 
         let core = {
@@ -787,6 +789,7 @@ impl RushApp {
             core.config().ui.high_contrast,
             core.config().ui.text_scale,
         );
+        tracing::info!(ms = t0.elapsed().as_millis() as u64, "startup: core");
 
         let provider_id = core.provider_ids().first().cloned().unwrap_or_default();
         let model = core
@@ -1062,6 +1065,7 @@ impl RushApp {
 
         app.load_provider_edit();
         app.ensure_lsp();
+        tracing::info!(ms = t0.elapsed().as_millis() as u64, "startup: lsp");
 
         if let Some(path) = initial {
             if path.is_dir() {
@@ -1494,6 +1498,7 @@ impl RushApp {
             app.send();
         }
 
+        tracing::info!(ms = t0.elapsed().as_millis() as u64, "startup: new done");
         app
     }
 

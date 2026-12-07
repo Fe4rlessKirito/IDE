@@ -191,7 +191,10 @@ redirects the config dir (the harness uses a temp one).
 - **Tab strip**: one horizontally scrolling row. Tabs never widen the panel or
   wrap; `+` and the panel toggle are pinned to the far right. Closing the last tab
   closes the panel; a persistent toggle under the top bar (right edge) reopens it.
-- **Font**: prefers `SegUIVar.ttf` (Windows 11) then `segoeui.ttf`.
+- **Font**: prefers `SegUIVar.ttf` (Windows 11) then `segoeui.ttf`. Custom UI,
+  mono and serif faces are installed and egui's default **emoji fonts are dropped**
+  (`install_fonts`) to hold the idle-memory gate; rare emoji fall back to the UI
+  face.
 - **Wording — no accounts**: the app has no accounts/sign-in. Provider
   credentials are always called **API keys**, never "accounts", in user-facing
   copy. "Manage models" opens Settings to add a key when a provider has none
@@ -602,11 +605,13 @@ redirects the config dir (the harness uses a temp one).
   running app). When a `ide-core` change must reach `rush.exe`, force it: delete
   `target/release/deps/*ide_core*` (and `*ide_app*`) before the build, then
   confirm the log prints `Compiling ide-core`.
-- **GPU backend memory (this host, AMD RX 7900)**: wgpu's **Vulkan** backend idles
-  at ~343 MB (driver-bound), the **GL** backend at ~117 MB but **renders a black
-  window** (unusable), and **DX12** is unavailable in this wgpu build. So the GUI
-  stays on the platform default (Vulkan); `WGPU_BACKEND` can force another. The
-  §3 idle-memory gate (<300 MB) is not met here and needs a lighter driver.
+- **GPU backend memory (this host, AMD RX 7900)**: wgpu's **Vulkan** backend is
+  driver-bound (a bare eframe window is ~361 MB; GL idles ~117 MB but **renders
+  black**, DX12 is unavailable). Idle memory is now **285 MB** (under the 300 MB
+  §3 gate) after **dropping egui's bundled emoji fonts** in `theme::install_fonts`
+  (NotoEmoji + emoji-icon; `fonts.font_data.remove(..)` + prune the families) —
+  that alone cut 343 → 285 MB. Headroom is thin; re-check on other GPUs. `WGPU_BACKEND`
+  can still force a backend.
 - Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom

@@ -265,6 +265,15 @@ pub fn apply_prefs(ctx: &egui::Context, high_contrast: bool, text_scale: f32) {
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
+    // Drop egui's bundled emoji faces (several MB of face data + atlas). The
+    // §3 idle-memory budget is tight; the odd emoji now falls back to the UI face.
+    for name in ["NotoEmoji-Regular", "emoji-icon-font"] {
+        fonts.font_data.remove(name);
+    }
+    for family in fonts.families.values_mut() {
+        family.retain(|name| name != "NotoEmoji-Regular" && name != "emoji-icon-font");
+    }
+
     if let Some(bytes) = read_first(&[
         // Prefer the newer variable face on Windows 11; it renders cleaner at
         // UI sizes than the legacy Segoe UI.
