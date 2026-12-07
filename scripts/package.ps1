@@ -20,7 +20,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
     $cargo = Get-Content "Cargo.toml" -Raw
-    $version = ([regex]'"(\d+\.\d+\.\d+)"').Match($cargo).Groups[1].Value
+    $section = ([regex]'(?s)\[workspace\.package\](.*?)(\n\[|\z)').Match($cargo)
+    $version = if ($section.Success) {
+        ([regex]'version\s*=\s*"([^"]+)"').Match($section.Groups[1].Value).Groups[1].Value
+    } else { "" }
     if (-not $version) { $version = "0.0.0" }
 
     $out = Join-Path $root "dist\rush-ide-$version"

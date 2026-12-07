@@ -6,6 +6,14 @@
   (`Fe4rlessKirito/IDE/releases/tag/v1.0.0`); a real v0.1.0 install was upgraded to
   1.0.0 through `scripts/update.ps1` (checksum verified, binary hash matches).
 
+### Tooling
+
+- **`scripts/release.ps1`** — one command to bump the `[workspace.package]` version
+  (`-Bump patch|minor|major` or `-Version x.y.z`), build, package, commit/tag/push,
+  and publish the GitHub release with the zip + SHA-256 (`-NoGit`/`-NoPublish`/
+  `-DryRun`/`-Force`). `package.ps1` now reads the version from the
+  `[workspace.package]` section.
+
 ### Added
 
 - **Home session pagination + default update repo** — Home renders at most **50**
@@ -13,7 +21,7 @@
   changes), so huge histories don't build thousands of rows per frame. The in-app
   update check now defaults `UiPrefs::update_repo` to `Fe4rlessKirito/IDE` (the
   published release), so **Settings → About → Check for updates** works out of the
-  box; the GitHub `releases/latest` API returns `v0.1.0`.
+  box; the GitHub `releases/latest` API now returns `v1.0.0`.
 - **SQLite session store (indexed, FTS5)** — sessions now live in
   `<sessions_root>/sessions.db` (one row per session + an FTS5 message index; WAL).
   Saving writes one row and indexes only **new** messages (no more rewriting the

@@ -59,6 +59,7 @@ powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1  # editor perf g
 powershell -ExecutionPolicy Bypass -File scripts/check-gates.ps1 # startup/memory gates
 powershell -ExecutionPolicy Bypass -File scripts/soak.ps1        # stability soak (30 min)
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip
+powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Bump patch   # bump+build+package+tag+push+publish
 ```
 
 CI: `.github/workflows/ci.yml` (windows-latest) runs **clippy** (`-D warnings`),

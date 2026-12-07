@@ -61,6 +61,28 @@ binary replacement, a tampered checksum being rejected, and a v0.1.0 -> 0.1.1
 upgrade). Note the zip must contain the `rush-ide-<version>/` folder at its top
 level — the updater relies on that; `package.ps1` does this.
 
+## One-command release
+
+`scripts/release.ps1` automates the whole flow:
+
+```powershell
+# bump the patch, build, package, commit+tag+push, and publish a GitHub release
+powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Bump patch
+
+# or an explicit version
+powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 1.2.0 -Notes "..."
+```
+
+It reads the current version from `[workspace.package]` in `Cargo.toml`, computes
+the next one (`-Bump patch|minor|major`) or takes `-Version x.y.z`, bumps it, runs
+`cargo build --workspace` (updates `Cargo.lock`), runs `scripts/package.ps1`,
+commits `Cargo.toml`/`Cargo.lock`, tags `v<version>`, pushes `main` + the tag, and
+creates the GitHub release with the zip + `.sha256` (via `gh`, so it needs an
+authenticated CLI). It requires a clean working tree for the git step.
+
+Flags: `-NoGit` (bump/build/package only), `-NoPublish` (no GitHub release),
+`-DryRun` (print the plan), `-Force` (overwrite an existing tag/release).
+
 ## Notes
 
 - The GUI runs agent turns in `rushd` by default (spawning the `rushd.exe` next
