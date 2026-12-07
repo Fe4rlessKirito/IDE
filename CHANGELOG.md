@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Editor galley cache + per-frame latency gate** — `EditorState` now caches the
+  whole-buffer highlight+layout (`CachedGalley`), invalidated on text/language/zoom
+  change, so scrolling/repainting no longer re-highlights and re-lays out the file
+  every frame: measured **scroll p95 1.4 ms** at 10k lines (was ~35 ms). A
+  `RUSH_DEMO_TYPING` harness measures per-frame typing/scroll latency over the
+  release build and `scripts/check-gates.ps1` gates it. **Typing p95 is 70 ms** at
+  10k lines (layout-bound — the editor still lays out the whole buffer per
+  keystroke; viewport-only layout is the fix).
 - **Release-gate harness** — `scripts/check-gates.ps1` launches the release app,
   reads the first-frame startup time the GUI now writes to `<config>/startup_ms.txt`
   (timed from process entry via `BOOT`), samples the idle working set, and fails

@@ -54,6 +54,19 @@ pub struct EditorState {
     /// Where a pointer drag began, so dragging extends a selection instead of
     /// moving a collapsed caret every frame.
     drag_anchor: Option<usize>,
+    /// Cached whole-buffer layout, invalidated when the text, language or zoom
+    /// changes — so scrolling/repainting doesn't re-highlight and re-lay out the
+    /// entire file every frame.
+    galley: Option<CachedGalley>,
+}
+
+/// A cached highlight+layout of the whole buffer (see [`EditorState::galley`]).
+#[derive(Debug, Clone)]
+struct CachedGalley {
+    revision: u64,
+    language: Language,
+    ppp_bits: u32,
+    galley: std::sync::Arc<egui::Galley>,
 }
 
 impl EditorState {
@@ -648,11 +661,27 @@ pub fn show(
         }
     }
 
-    // Lay out the (possibly updated) text.
-    let source = text.text();
-    let mut job = highlight::highlight(&source, language);
-    job.wrap.max_width = f32::INFINITY;
-    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    // Lay out the (possibly updated) text — cached across frames unless the
+    // text, language or zoom changed.
+    let ppp_bits = ui.ctx().pixels_per_point().to_bits();
+    let revision = text.revision();
+    let galley = if let Some(cached) = state.galley.as_ref().filter(|cached| {
+        cached.revision == revision && cached.language == language && cached.ppp_bits == ppp_bits
+    }) {
+        cached.galley.clone()
+    } else {
+        let source = text.text();
+        let mut job = highlight::highlight(&source, language);
+        job.wrap.max_width = f32::INFINITY;
+        let galley = ui.fonts(|fonts| fonts.layout_job(job));
+        state.galley = Some(CachedGalley {
+            revision,
+            language,
+            ppp_bits,
+            galley: galley.clone(),
+        });
+        galley
+    };
     let content = galley.size() + Vec2::new(gutter + pad * 2.0, pad * 2.0);
     let max_scroll = (content - viewport).max(Vec2::ZERO);
 

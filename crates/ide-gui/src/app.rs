@@ -733,6 +733,13 @@ pub struct RushApp {
     active_scroll_y: f32,
     /// Whether the first-frame startup timing has been recorded.
     startup_logged: bool,
+    /// Per-frame update times (ms) and how many more frames the typing/scroll
+    /// latency harness should drive (§3 gate). Empty unless seeded.
+    frame_ms: Vec<f32>,
+    typing_frames_left: u32,
+    /// Harness mode: 0 = plain repaint, 1 = insert a char per frame (typing),
+    /// 2 = scroll a line per frame.
+    typing_mode: u8,
 
     edit_base_url: String,
     edit_default_model: String,
@@ -999,6 +1006,9 @@ impl RushApp {
             active_scroll_key: None,
             active_scroll_y: 0.0,
             startup_logged: false,
+            frame_ms: Vec::new(),
+            typing_frames_left: 0,
+            typing_mode: 0,
 
             edit_base_url: String::new(),
             edit_default_model: String::new(),
@@ -1426,6 +1436,30 @@ impl RushApp {
             if std::fs::write(&path, text).is_ok() {
                 app.open_file(path);
             }
+        }
+        // Per-frame typing/scroll latency harness: open a 10k-line file and drive
+        // continuous repaints, then write p50/p95/max to `<config>/frame_ms.txt`.
+        if std::env::var_os("RUSH_DEMO_TYPING").is_some() {
+            let path = std::env::temp_dir().join("rush-typing-demo.rs");
+            let mut text = String::new();
+            for i in 0..10_000 {
+                text.push_str(&format!(
+                    "    let value_{i} = compute(alpha, beta, gamma); // line {i}\n"
+                ));
+            }
+            text.push_str("fn compute(a: u32, b: u32, c: u32) -> u32 { a + b + c }\n");
+            if std::fs::write(&path, text).is_ok() {
+                app.open_file(path);
+            }
+            app.typing_frames_left = 900;
+            let mode = std::env::var("RUSH_DEMO_TYPING")
+                .unwrap_or_default()
+                .to_lowercase();
+            app.typing_mode = match mode.as_str() {
+                "type" | "1" => 1,
+                "scroll" | "2" => 2,
+                _ => 0,
+            };
         }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
@@ -8945,6 +8979,7 @@ impl RushApp {
 
 impl eframe::App for RushApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let frame_start = Instant::now();
         // Record the first-frame startup time (main sets `BOOT` at entry). Written
         // to `<config>/startup_ms.txt` so the harness can read it deterministically.
         if !self.startup_logged {
@@ -9188,7 +9223,68 @@ impl eframe::App for RushApp {
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
+
+        record_frame(self, frame_start, ctx);
     }
+}
+
+/// Record this frame's UI build time and, while the typing/scroll harness is
+/// active, drive continuous repaints and write the latency summary when done.
+fn record_frame(app: &mut RushApp, start: Instant, ctx: &egui::Context) {
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    if app.frame_ms.len() >= 1200 {
+        app.frame_ms.remove(0);
+    }
+    app.frame_ms.push(ms);
+    if app.typing_frames_left > 0 {
+        match app.typing_mode {
+            1 => {
+                // Simulate a keystroke: append a char (bumps the revision, so the
+                // editor re-highlights and re-lays out the whole buffer).
+                if let Some(index) = app.active_file {
+                    let buffer = &mut app.files[index].buffer;
+                    let end = buffer.len_chars();
+                    buffer.insert(end, "x");
+                }
+            }
+            2 => {
+                if let Some(key) = app.active_scroll_key.clone() {
+                    if let Some(state) = app.editor_states.get_mut(&key) {
+                        state.set_scroll_y(app.active_scroll_y + 40.0);
+                    }
+                }
+            }
+            _ => {}
+        }
+        app.typing_frames_left -= 1;
+        ctx.request_repaint();
+        if app.typing_frames_left == 0 {
+            write_frame_stats(app);
+        }
+    }
+}
+
+/// Write the p50/p95/max frame times (ms) to `<config>/frame_ms.txt`.
+fn write_frame_stats(app: &RushApp) {
+    let mut sorted = app.frame_ms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pick = |q: f32| -> f32 {
+        if sorted.is_empty() {
+            return 0.0;
+        }
+        let idx = ((sorted.len() as f32 - 1.0) * q).round() as usize;
+        sorted[idx.min(sorted.len() - 1)]
+    };
+    let out = format!(
+        "frames={}\np50={:.2}\np95={:.2}\nmax={:.2}\n",
+        sorted.len(),
+        pick(0.50),
+        pick(0.95),
+        sorted.last().copied().unwrap_or(0.0),
+    );
+    tracing::info!(summary = %out.replace('\n', " "), "frame latency");
+    let path = ide_core::config::Config::dir().join("frame_ms.txt");
+    let _ = std::fs::write(path, out);
 }
 
 /// Ask the desktop window manager to round the window's corners (Windows 11).

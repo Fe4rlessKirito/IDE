@@ -322,7 +322,12 @@ redirects the config dir (the harness uses a temp one).
   materialise the whole text. The highlighter,
   minimap, find and LSP sync read `buffer.text()`. **Large files** (> `LARGE_FILE_CHARS`,
   2M chars) drop rich highlighting (plain text) and the minimap, since both scan
-  the whole buffer every frame; the header shows `· large file (plain)`. It is
+  the whole buffer every frame; the header shows `· large file (plain)`. The
+  highlight+layout is **cached** (`EditorState::galley`, invalidated on
+  text/language/zoom change), so scroll/repaint is cheap (**p95 1.4 ms** at 10k
+  lines); **typing still lays out the whole buffer per keystroke (p95 ~70 ms at 10k
+  lines)** — viewport-only layout is the outstanding fix. Measured/gated via
+  `RUSH_DEMO_TYPING` + `scripts/check-gates.ps1`. It is
   enabled by
   `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input

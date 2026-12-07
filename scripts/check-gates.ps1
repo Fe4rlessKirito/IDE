@@ -16,7 +16,9 @@
 param(
     [int]$WarmMs = 300,
     [int]$ColdMs = 1200,
-    [int]$IdleMb = 300
+    [int]$IdleMb = 300,
+    [int]$TypeMs = 16,
+    [int]$ScrollMs = 16
 )
 
 $ErrorActionPreference = 'Continue'
@@ -56,6 +58,30 @@ function Launch-Measure {
     return [pscustomobject]@{ Ms = $ms; MB = $mb }
 }
 
+# Per-frame latency: `RUSH_DEMO_TYPING=<mode>` opens a 10k-line file and drives
+# continuous frames, then writes p95 to <config>/frame_ms.txt.
+function Measure-Latency {
+    param([string]$Mode, [string]$ConfigDir)
+    $env:RUSH_CONFIG_DIR = $ConfigDir
+    $env:RUSH_DEMO_TYPING = $Mode
+    $rush = Join-Path $root 'target\release\rush.exe'
+    $p = Start-Process $rush -PassThru
+    $file = Join-Path $ConfigDir 'frame_ms.txt'
+    $p95 = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $file) {
+            $line = (Get-Content $file -ErrorAction SilentlyContinue | Select-String '^p95=')
+            if ($line) { try { $p95 = [double]($line.Line -replace 'p95=', '') } catch { }; break }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    Get-Process rushd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Remove-Item Env:RUSH_CONFIG_DIR, Env:RUSH_DEMO_TYPING -ErrorAction SilentlyContinue
+    return $p95
+}
+
 try {
     Write-Host "Building release (rush)…"
     cargo build --release -p ide-gui 2>&1 | Out-Null
@@ -88,11 +114,20 @@ try {
     $warmTimes = @($warmTimes | Sort-Object)
     $warmMedian = if ($warmTimes.Count -gt 0) { [int]$warmTimes[[int]($warmTimes.Count / 2)] } else { $null }
 
+    # Per-frame latency at 10k lines (typing = insert a char/frame; scroll).
+    $typeDir = Join-Path $base 'lat-type'
+    $scrollDir = Join-Path $base 'lat-scroll'
+    New-Item -ItemType Directory -Force $typeDir, $scrollDir | Out-Null
+    $typeP95 = Measure-Latency -Mode 'type' -ConfigDir $typeDir
+    $scrollP95 = Measure-Latency -Mode 'scroll' -ConfigDir $scrollDir
+
     Write-Host ""
     Write-Host "Release gates (§3):"
     Write-Host ("  startup cold: {0} ms  (budget {1} ms)" -f $cold.Ms, $ColdMs)
     Write-Host ("  startup warm: {0} ms  (budget {1} ms)  runs: {2}" -f $warmMedian, $WarmMs, ($warmTimes -join ', '))
     Write-Host ("  idle memory:  {0} MB  (budget {1} MB)" -f $warmMb, $IdleMb)
+    Write-Host ("  typing p95:   {0} ms  (budget {1} ms)  [10k lines]" -f $typeP95, $TypeMs)
+    Write-Host ("  scroll p95:   {0} ms  (budget {1} ms)  [10k lines]" -f $scrollP95, $ScrollMs)
 
     $failures = @()
     if ($null -eq $cold.Ms) { $failures += "cold startup time was not recorded" }
@@ -101,6 +136,10 @@ try {
     elseif ($warmMedian -gt $WarmMs) { $failures += "warm startup median $warmMedian ms > $WarmMs ms" }
     if ($warmMb -lt 0) { $failures += "process exited before the memory sample" }
     elseif ($warmMb -gt $IdleMb) { $failures += "idle memory $warmMb MB > $IdleMb MB" }
+    if ($null -eq $typeP95) { $failures += "typing latency was not recorded" }
+    elseif ($typeP95 -gt $TypeMs) { $failures += "typing p95 $typeP95 ms > $TypeMs ms" }
+    if ($null -eq $scrollP95) { $failures += "scroll latency was not recorded" }
+    elseif ($scrollP95 -gt $ScrollMs) { $failures += "scroll p95 $scrollP95 ms > $ScrollMs ms" }
 
     Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue
 

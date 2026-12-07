@@ -89,10 +89,15 @@ the only working backend; `desired_maximum_frame_latency = 1` trims it ~17 MB.
 **Decisive:** a **bare eframe window** (`ide-gui/examples/minimal.rs`) idles at
 **361 MB** — more than the full app — so the app itself contributes ~0 and no app
 change can reach 300 MB on this host; the memory gate needs the Windows/GPU matrix
-(a lighter driver) to re-measure.
-Search is capped (50k files / 5k hits) with ignore rules; session search
-is over the in-memory list. Typing/large-file/scroll rest on the editor bench
-(per-frame layout is viewport-only).
+(a lighter driver) to re-measure. **Per-frame latency** (`RUSH_DEMO_TYPING` over
+the release build, gated in `scripts/check-gates.ps1`): **scroll p95 1.4 ms** ✅ (a
+new **galley cache** — `EditorState::galley`, invalidated on text/language/zoom
+change — stops re-highlighting and re-laying out the whole file on every repaint)
+but **typing p95 70 ms** ❌ at 10k lines, because the editor still lays out the
+**whole buffer per keystroke** (profiled: layout ≈40–70 ms, highlight ≈10–14 ms,
+text ≈0.3 ms). The fix is **viewport-only layout** (lay out just the visible line
+range). Search is capped (50k files / 5k hits) with ignore rules; session search
+is over the in-memory list.
 
 ---
 
