@@ -3240,6 +3240,17 @@ impl RushApp {
         self.attachments.push(Attachment { label, text });
     }
 
+    /// The agent's input-token budget: the project/global cap (0 = auto) clamped
+    /// to the active model's context window minus a reply reserve.
+    fn input_budget(&self) -> u64 {
+        let configured = self
+            .project_settings
+            .effective_input_budget(self.core.config().ui.input_budget_tokens);
+        self.core
+            .config()
+            .usable_input_tokens(&self.provider_id, &self.model, configured)
+    }
+
     fn start_turn(&mut self, text: String) {
         if self.daemon {
             self.start_turn_daemon(text);
@@ -3259,11 +3270,7 @@ impl RushApp {
         let agent = agent.with_cancel(self.cancel.clone());
         let agent = agent.with_max_tokens(self.effort.max_tokens());
         let agent = agent.with_ledger(self.change_ledger.clone());
-        let agent = agent.with_input_budget(
-            self.project_settings
-                .effective_input_budget(self.core.config().ui.input_budget_tokens)
-                as u64,
-        );
+        let agent = agent.with_input_budget(self.input_budget());
         let agent = match self.mode {
             AgentMode::Auto => agent.with_mode(PermissionMode::Auto),
             AgentMode::Ask => {
@@ -3418,10 +3425,7 @@ impl RushApp {
         .to_string();
 
         let cancel = self.cancel.clone();
-        let budget = self
-            .project_settings
-            .effective_input_budget(self.core.config().ui.input_budget_tokens)
-            as u64;
+        let budget = self.input_budget();
         let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
         let ui_tx: Sender<UiMsg> = tx;
         let (approval_tx, approval_rx) = std::sync::mpsc::channel::<bool>();
@@ -8573,7 +8577,7 @@ impl RushApp {
                 );
                 ui.label(
                     egui::RichText::new(
-                        "Older turns are dropped once a conversation passes this many tokens.",
+                        "Auto uses the model's context window minus a reply reserve; pick a value to cap it.",
                     )
                     .color(theme::MUTED)
                     .size(11.0),
@@ -8581,9 +8585,18 @@ impl RushApp {
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("settings-budget")
-                    .selected_text(format!("{}k tokens", prefs.input_budget_tokens / 1000))
-                    .width(130.0)
+                    .selected_text(if prefs.input_budget_tokens == 0 {
+                        "Auto (model context)".to_string()
+                    } else {
+                        format!("{}k tokens", prefs.input_budget_tokens / 1000)
+                    })
+                    .width(160.0)
                     .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut prefs.input_budget_tokens,
+                            0,
+                            "Auto (model context)",
+                        );
                         for k in [16u32, 32, 48, 64, 96, 128] {
                             ui.selectable_value(
                                 &mut prefs.input_budget_tokens,
@@ -8594,6 +8607,24 @@ impl RushApp {
                     });
             });
         });
+        let context = self
+            .core
+            .config()
+            .context_tokens(&self.provider_id, &self.model);
+        let effective = self.core.config().usable_input_tokens(
+            &self.provider_id,
+            &self.model,
+            prefs.input_budget_tokens,
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "{} context window · {}k effective input budget",
+                format_tokens(context),
+                effective / 1000
+            ))
+            .color(theme::MUTED)
+            .size(11.0),
+        );
     }
 
     fn settings_appearance(&mut self, ui: &mut egui::Ui, prefs: &mut UiPrefs) {
@@ -11714,6 +11745,17 @@ fn sample_project_dir() -> Option<PathBuf> {
     candidates
         .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample-project"));
     candidates.into_iter().find(|dir| dir.is_dir())
+}
+
+/// Compact token count for the UI: `200k`, `1M`.
+fn format_tokens(tokens: u32) -> String {
+    if tokens >= 1_000_000 {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000 {
+        format!("{}k", tokens / 1_000)
+    } else {
+        tokens.to_string()
+    }
 }
 
 /// Order projects most-recently-opened first (Home's Projects rail).

@@ -16,6 +16,14 @@
 
 ### Added
 
+- **Context windows + auto budget** — `ProviderConfig::context_tokens` and a
+  per-`provider/model` `Config::model_context` override resolve a model's context
+  window (Anthropic 200k, others 128k default). The agent's input budget is now
+  derived from it (`context − reply reserve`, minus 5% for estimate error); the
+  **Input budget** setting defaults to **Auto** and can cap it, and Settings →
+  General shows the model's window and the effective budget. `docs/CONTEXT.md`
+  documents the folding + prompt-cache design (prefix-stable order, append-only
+  growth, rare folds, Anthropic cache breakpoints).
 - **Home session pagination + default update repo** — Home renders at most **50**
   session rows per page with a **"Show N more"** control (reset when the search
   changes), so huge histories don't build thousands of rows per frame. The in-app

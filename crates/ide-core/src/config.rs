@@ -106,6 +106,10 @@ pub struct ProviderConfig {
     pub rotation: RotationStrategy,
     #[serde(default)]
     pub accounts: Vec<AccountConfig>,
+    /// Context window for this provider's models (tokens), used to derive the
+    /// agent's input budget. `None` falls back to a per-kind default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u32>,
 }
 
 impl ProviderConfig {
@@ -117,6 +121,7 @@ impl ProviderConfig {
             default_model: None,
             rotation: RotationStrategy::default(),
             accounts: Vec::new(),
+            context_tokens: None,
         }
     }
 }
@@ -218,6 +223,9 @@ pub struct Config {
     /// Language servers the editor may launch.
     #[serde(default = "default_lsp_servers")]
     pub lsp_servers: Vec<LspServerConfig>,
+    /// Per-model context-window overrides, keyed `provider/model`.
+    #[serde(default)]
+    pub model_context: std::collections::HashMap<String, u32>,
 }
 
 /// Persisted, user-facing app preferences (the Settings → General/Appearance
@@ -236,8 +244,8 @@ pub struct UiPrefs {
     /// Disable the side-panel slide animation.
     #[serde(default)]
     pub reduce_motion: bool,
-    /// Maximum input tokens assembled per request; older turns are dropped when
-    /// a conversation would exceed it.
+    /// Maximum input tokens assembled per request. `0` = **auto** (the model's
+    /// context window minus a reply reserve); a positive value caps that.
     #[serde(default = "default_input_budget")]
     pub input_budget_tokens: u32,
     /// Keybinding overrides: action id → key spec (e.g. `ctrl+p`). Missing
@@ -264,8 +272,15 @@ pub struct UiPrefs {
     pub file_scroll: std::collections::HashMap<String, f32>,
 }
 
+/// Context window assumed when neither the provider nor a model override sets one.
+pub const DEFAULT_CONTEXT_TOKENS: u32 = 128_000;
+
+/// Tokens reserved for the model's reply before deriving the input budget.
+const REPLY_RESERVE_TOKENS: u64 = 4_096;
+
+/// Default input budget: `0` means "auto" (derive from the model's context).
 fn default_input_budget() -> u32 {
-    48_000
+    0
 }
 
 /// Default repository the in-app update check queries (editable in Settings).
@@ -381,6 +396,7 @@ impl Config {
             allowed_tools: Vec::new(),
             ui: UiPrefs::default(),
             lsp_servers: default_lsp_servers(),
+            model_context: std::collections::HashMap::new(),
         }
     }
 
@@ -394,6 +410,42 @@ impl Config {
 
     pub fn provider_mut(&mut self, id: &str) -> Option<&mut ProviderConfig> {
         self.providers.iter_mut().find(|p| p.id == id)
+    }
+
+    /// Context window (tokens) for `provider_id`/`model`: a `provider/model`
+    /// override wins, then the provider's `context_tokens`, then a per-kind
+    /// default.
+    pub fn context_tokens(&self, provider_id: &str, model: &str) -> u32 {
+        if !model.is_empty() {
+            if let Some(tokens) = self.model_context.get(&format!("{provider_id}/{model}")) {
+                if *tokens > 0 {
+                    return *tokens;
+                }
+            }
+        }
+        if let Some(tokens) = self.provider(provider_id).and_then(|p| p.context_tokens) {
+            if tokens > 0 {
+                return tokens;
+            }
+        }
+        match self.provider(provider_id).map(|p| p.kind) {
+            Some(ProviderKind::Anthropic) => 200_000,
+            _ => DEFAULT_CONTEXT_TOKENS,
+        }
+    }
+
+    /// The agent's input budget: the model's context window minus a reply reserve
+    /// (plus 5% for token-estimate error). `configured` caps it; `0` means
+    /// "auto" (use the whole usable window).
+    pub fn usable_input_tokens(&self, provider_id: &str, model: &str, configured: u32) -> u64 {
+        let context = self.context_tokens(provider_id, model) as u64;
+        let reserve = REPLY_RESERVE_TOKENS + context / 20;
+        let auto = context.saturating_sub(reserve).max(4_000);
+        if configured == 0 {
+            auto
+        } else {
+            (configured as u64).min(auto)
+        }
     }
 
     /// Whether a model is hidden from the normal model selector.
@@ -483,7 +535,11 @@ impl ProjectSettings {
 
     /// The input budget to use, given the global preference as a fallback.
     pub fn effective_input_budget(&self, fallback: u32) -> u32 {
-        self.input_budget_tokens.unwrap_or(fallback).max(1_000)
+        match self.input_budget_tokens {
+            Some(tokens) => tokens.max(1_000),
+            // Preserve `0` = auto (derive from the model's context).
+            None => fallback,
+        }
     }
 }
 
@@ -527,6 +583,29 @@ mod tests {
         assert_eq!(back.file_scroll.get("C:/proj/a.rs"), Some(&42.5));
         assert_eq!(back.open_files, edited.open_files);
         assert_eq!(back.active_file, edited.active_file);
+    }
+
+    #[test]
+    fn context_window_resolution_and_auto_budget() {
+        let mut config = Config::with_defaults();
+        // Per-kind default (Anthropic 200k), global default fallback.
+        assert_eq!(
+            config.context_tokens("anthropic", "claude-sonnet-4-5"),
+            200_000
+        );
+        assert_eq!(config.context_tokens("ghost", "m"), DEFAULT_CONTEXT_TOKENS);
+
+        // Provider override, then a per-model override wins.
+        config.provider_mut("anthropic").unwrap().context_tokens = Some(64_000);
+        assert_eq!(config.context_tokens("anthropic", "x"), 64_000);
+        config.model_context.insert("anthropic/x".into(), 32_000);
+        assert_eq!(config.context_tokens("anthropic", "x"), 32_000);
+
+        // Auto budget = context - (4096 + 5%); explicit caps are clamped.
+        let auto = config.usable_input_tokens("anthropic", "x", 0);
+        assert!(auto > 20_000 && auto < 32_000, "auto = {auto}");
+        assert_eq!(config.usable_input_tokens("anthropic", "x", 100_000), auto);
+        assert_eq!(config.usable_input_tokens("anthropic", "x", 8_000), 8_000);
     }
 
     #[test]

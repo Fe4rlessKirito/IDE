@@ -449,9 +449,13 @@ redirects the config dir (the harness uses a temp one).
   (only at a `Role::User` boundary, so a `ToolUse`/`ToolResult` pair is never
   split) until the request fits `DEFAULT_INPUT_BUDGET_TOKENS` (48k, overridable with
   `Agent::with_input_budget`), prepending an "earlier conversation omitted" note.
-  Again the saved history is untouched. The GUI passes
-  `UiPrefs::input_budget_tokens` (Settings → General, 16k–128k) into
-  `start_turn`.
+  Again the saved history is untouched. **The budget is derived from the model's
+  context window** (`Config::context_tokens` → per-model override → provider
+  `context_tokens` → per-kind default; Anthropic 200k, others 128k) minus a reply
+  reserve via `Config::usable_input_tokens`. `UiPrefs::input_budget_tokens` is now
+  **Auto (0)** by default and caps it when positive; Settings → General shows the
+  model's context and the effective budget. See `docs/CONTEXT.md` for the folding +
+  prompt-cache plan.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.
