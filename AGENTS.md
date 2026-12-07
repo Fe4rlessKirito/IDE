@@ -532,7 +532,8 @@ redirects the config dir (the harness uses a temp one).
   label/keyword and jumps to the section. The palette can **Export/Import config**
   (JSON; import applies via `Core::apply_config` + re-applies prefs).
   **Settings → About** shows the version and an **update check**: a `owner/name`
-  repository field (persisted in `UiPrefs::update_repo`) plus a **Check for
+  repository field (persisted in `UiPrefs::update_repo`, **defaults to the project
+  repo** so it works out of the box; empty disables it) plus a **Check for
   updates** button (also a palette command) that fetches the GitHub
   `releases/latest` tag on the GUI runtime, compares it with `CARGO_PKG_VERSION`
   (`parse_version`/`is_newer_version`) and reports newer/current.

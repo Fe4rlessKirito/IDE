@@ -577,6 +577,9 @@ pub struct RushApp {
     /// Measured width of the left chat panel.
     chat_panel_width: f32,
     home_query: String,
+    /// Extra Home session rows revealed by "Show more" (keeps the per-frame
+    /// row count bounded with very large histories).
+    home_extra: usize,
     show_help: bool,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
     show_icons: bool,
@@ -910,6 +913,7 @@ impl RushApp {
             show_chat_panel: true,
             chat_panel_width: 340.0,
             home_query: String::new(),
+            home_extra: 0,
             show_help: false,
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
             model_menu_open: false,
@@ -7276,12 +7280,15 @@ impl RushApp {
                                 ui.set_min_width(region - 24.0);
                                 ui.horizontal(|ui| {
                                     icons::icon(ui, icons::Icon::Search, 14.0, theme::MUTED);
-                                    ui.add(
+                                    let response = ui.add(
                                         egui::TextEdit::singleline(&mut self.home_query)
                                             .frame(false)
                                             .hint_text(search_hint.clone())
                                             .desired_width(f32::INFINITY),
                                     );
+                                    if response.changed() {
+                                        self.home_extra = 0;
+                                    }
                                 });
                             });
                     });
@@ -7438,7 +7445,13 @@ impl RushApp {
                                                 .size(12.0),
                                         );
                                     }
-                                    for session in sessions {
+                                    // Render at most HOME_PAGE rows per page so a
+                                    // huge history doesn't build thousands of rows
+                                    // every frame; "Show more" reveals the next page.
+                                    const HOME_PAGE: usize = 50;
+                                    let shown = HOME_PAGE + self.home_extra;
+                                    let total = sessions.len();
+                                    for session in sessions.into_iter().take(shown) {
                                         let selected = self.session_id == Some(session.id);
                                         let (rect, response) = ui.allocate_exact_size(
                                             egui::vec2(ui.available_width(), 34.0),
@@ -7471,6 +7484,15 @@ impl RushApp {
                                         if response.clicked() {
                                             opened = Some(session);
                                         }
+                                    }
+                                    if total > shown
+                                        && ghost_button(
+                                            ui,
+                                            icons::Icon::ChevronDown,
+                                            &format!("Show {} more", total - shown),
+                                        )
+                                    {
+                                        self.home_extra += HOME_PAGE;
                                     }
                                 } else {
                                     ui.label(

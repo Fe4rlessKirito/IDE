@@ -235,9 +235,9 @@ milestone is done only when those are met and tests cover them.
 - **Auto-update:** ✅ `scripts/update.ps1 -Repo -Version` downloads a release,
   verifies SHA-256, and replaces the binaries (`-DryRun` verifies only).
   ✅ in-app **Check for updates** (Settings → About / palette): queries the GitHub
-  `releases/latest` API for the configured `owner/name` (`UiPrefs::update_repo`)
-  and reports newer/current. Remaining: run the updater end-to-end against a
-  published release.
+  `releases/latest` API for `owner/name` (`UiPrefs::update_repo`, **defaults to the
+  project repo**) and reports newer/current. The updater is verified end-to-end
+  against the published **v0.1.0** release (`scripts/update-selftest.ps1` too).
 - **Security:** ✅ the named pipe rejects remote clients
   (`reject_remote_clients(true)`); ✅ secrets stay in env. Remaining: full
   per-user pipe ACL (security descriptor); document proxy/custom-CA support.

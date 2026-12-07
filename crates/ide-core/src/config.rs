@@ -245,7 +245,7 @@ pub struct UiPrefs {
     #[serde(default)]
     pub keybindings: std::collections::HashMap<String, String>,
     /// GitHub `owner/name` to check for updates against (empty = disabled).
-    #[serde(default)]
+    #[serde(default = "default_update_repo")]
     pub update_repo: String,
     /// High-contrast chrome (stronger borders, higher-contrast selection/text).
     #[serde(default)]
@@ -268,6 +268,11 @@ fn default_input_budget() -> u32 {
     48_000
 }
 
+/// Default repository the in-app update check queries (editable in Settings).
+fn default_update_repo() -> String {
+    "Fe4rlessKirito/IDE".to_string()
+}
+
 fn default_text_scale() -> f32 {
     1.0
 }
@@ -281,7 +286,7 @@ impl Default for UiPrefs {
             reduce_motion: false,
             input_budget_tokens: default_input_budget(),
             keybindings: std::collections::HashMap::new(),
-            update_repo: String::new(),
+            update_repo: default_update_repo(),
             high_contrast: false,
             text_scale: default_text_scale(),
             open_files: Vec::new(),

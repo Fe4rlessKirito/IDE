@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Home session pagination + default update repo** — Home renders at most **50**
+  session rows per page with a **"Show N more"** control (reset when the search
+  changes), so huge histories don't build thousands of rows per frame. The in-app
+  update check now defaults `UiPrefs::update_repo` to `Fe4rlessKirito/IDE` (the
+  published release), so **Settings → About → Check for updates** works out of the
+  box; the GitHub `releases/latest` API returns `v0.1.0`.
 - **SQLite session store (indexed, FTS5)** — sessions now live in
   `<sessions_root>/sessions.db` (one row per session + an FTS5 message index; WAL).
   Saving writes one row and indexes only **new** messages (no more rewriting the
