@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use ide_core::message::{Message, Role};
+use ide_core::message::{ContentBlock, Message, Role};
 use ide_provider::{RotatingProvider, ToolSchema};
 use serde_json::{json, Value};
 
@@ -22,7 +22,15 @@ pub enum ToolError {
 
 pub type ToolOutput = Result<String, ToolError>;
 
-#[derive(Clone)]
+/// A skill the agent may load on demand with `read_skill`.
+#[derive(Debug, Clone)]
+pub struct SkillRef {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+}
+
+#[derive(Clone, Default)]
 pub struct ToolContext {
     pub root: PathBuf,
     pub approvals: Option<Arc<dyn ApprovalGate>>,
@@ -32,6 +40,13 @@ pub struct ToolContext {
     /// boundary so even tools the registry has no explicit permission for
     /// (e.g. freshly connected MCP tools) obey Plan/Ask/Auto.
     pub mode: PermissionMode,
+    /// Searchable archive of folded conversation groups (`search_archive`,
+    /// `read_archive`). Shared with the running `Agent`.
+    pub archive: Option<Arc<std::sync::Mutex<crate::archive::Archive>>>,
+    /// Project symbol index (`search_symbols`, `read_symbol`).
+    pub symbols: Option<Arc<std::sync::Mutex<crate::symbols::SymbolIndex>>>,
+    /// Skills listed in the system prompt, loadable with `read_skill`.
+    pub skills: Vec<SkillRef>,
 }
 
 impl ToolContext {
@@ -40,6 +55,16 @@ impl ToolContext {
         if let Some(ledger) = &self.ledger {
             let before = std::fs::read_to_string(path).ok();
             ledger.record(path.to_path_buf(), before);
+        }
+    }
+
+    /// Drop a file's stale symbols so the next `search_symbols`/`read_symbol`
+    /// sees an agent's own edit.
+    fn refresh_symbols(&self, path: &Path) {
+        if let Some(index) = &self.symbols {
+            if let Ok(mut index) = index.lock() {
+                index.refresh_file(path);
+            }
         }
     }
 }
@@ -145,10 +170,20 @@ impl ToolRegistry {
         registry.register(Arc::new(ListDirTool));
         registry.register(Arc::new(ReplaceInFileTool));
         registry.register(Arc::new(TodoWriteTool));
+        registry.register(Arc::new(SearchSymbolsTool));
+        registry.register(Arc::new(ReadSymbolTool));
+        registry.register(Arc::new(SearchArchiveTool));
+        registry.register(Arc::new(ReadArchiveTool));
+        registry.register(Arc::new(ReadSkillTool));
         // Read-only / plan-state tools can run in every mode, including Plan.
         registry.set_permission("read_file", Permission::Allow);
         registry.set_permission("list_dir", Permission::Allow);
         registry.set_permission("todo_write", Permission::Allow);
+        registry.set_permission("search_symbols", Permission::Allow);
+        registry.set_permission("read_symbol", Permission::Allow);
+        registry.set_permission("search_archive", Permission::Allow);
+        registry.set_permission("read_archive", Permission::Allow);
+        registry.set_permission("read_skill", Permission::Allow);
         // File mutations always need approval.
         registry.set_permission("write_file", Permission::Ask);
         registry.set_permission("replace_in_file", Permission::Ask);
@@ -157,6 +192,12 @@ impl ToolRegistry {
 
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
         self.tools.insert(tool.schema().name, tool);
+    }
+
+    /// Drop a tool (so its schema and policy never reach a model).
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.permissions.remove(name);
+        self.tools.remove(name).is_some()
     }
 
     pub fn set_permission(&mut self, name: &str, permission: Permission) {
@@ -279,7 +320,50 @@ fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, ToolError> {
             }
         }
     }
-    Ok(normalized)
+    // `resolve_inside` returns `Result` (a link may escape the workspace).
+    resolve_inside(&root_norm, &normalized, relative)
+}
+
+/// Resolve symlinks / Windows junctions on the deepest existing ancestor and
+/// confirm the result stays inside `root`. The non-existent tail (a file about
+/// to be created) is appended verbatim — nothing can be linked there yet.
+fn resolve_inside(
+    root_norm: &Path,
+    normalized: &Path,
+    relative: &str,
+) -> Result<PathBuf, ToolError> {
+    let Some(root_canon) = root_norm.canonicalize().ok() else {
+        // Root missing (headless test with a fake root): keep the lexical path.
+        return Ok(normalized.to_path_buf());
+    };
+    let mut existing = normalized.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(|n| n.to_os_string()) else {
+            break;
+        };
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        tail.push(name);
+        existing = parent.to_path_buf();
+    }
+    let Ok(mut resolved) = existing.canonicalize() else {
+        return Ok(normalized.to_path_buf());
+    };
+    for part in tail.iter().rev() {
+        resolved.push(part);
+    }
+    if !resolved.starts_with(&root_canon) {
+        tracing::warn!(
+            path = relative,
+            "refusing a path that resolves outside the workspace"
+        );
+        return Err(ToolError::Failed(format!(
+            "path `{relative}` escapes the workspace through a link"
+        )));
+    }
+    Ok(resolved)
 }
 
 fn normalize(path: &Path) -> PathBuf {
@@ -400,6 +484,7 @@ impl Tool for WriteFileTool {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::write(&path, &content)?;
+        ctx.refresh_symbols(&path);
         Ok(format!(
             "wrote {} bytes to {}",
             content.len(),
@@ -503,6 +588,7 @@ impl Tool for ReplaceInFileTool {
             text.replacen(&old, &new, 1)
         };
         std::fs::write(&path, &updated)?;
+        ctx.refresh_symbols(&path);
         Ok(format!(
             "replaced {count} occurrence(s) in {}",
             path.display()
@@ -553,6 +639,288 @@ impl Tool for TodoWriteTool {
     async fn run(&self, _ctx: &ToolContext, input: Value) -> ToolOutput {
         let todos = crate::plan::parse_todos(&input).map_err(ToolError::InvalidInput)?;
         Ok(crate::plan::summarize(&todos))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// search_symbols / read_symbol
+// ---------------------------------------------------------------------------
+
+pub struct SearchSymbolsTool;
+
+#[async_trait]
+impl Tool for SearchSymbolsTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "search_symbols".into(),
+            description: "Search the project's symbol index (Rust functions, structs, enums, \
+                          traits, constants, types and modules) and return a short list of matches \
+                          with their file and line. Cheaper than reading whole files: follow up \
+                          with read_symbol to fetch one definition's current code."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Name or part of a name (case-insensitive); multiple terms must all match." },
+                    "path": { "type": "string", "description": "Optional path substring filter, e.g. `src/editor`." },
+                    "kind": { "type": "string", "description": "Optional kind filter: fn, struct, enum, trait, const, static, type, mod." },
+                    "limit": { "type": "integer", "description": "Maximum matches (default 20, max 50)." }
+                },
+                "required": ["query"]
+            }),
+        }
+    }
+
+    async fn run(&self, ctx: &ToolContext, input: Value) -> ToolOutput {
+        let query = require_str(&input, "query")?;
+        let path = input.get("path").and_then(Value::as_str);
+        let kind = input.get("kind").and_then(Value::as_str);
+        let limit = input
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|l| (l as usize).clamp(1, 50))
+            .unwrap_or(20);
+        let Some(index) = &ctx.symbols else {
+            return Err(ToolError::Failed(
+                "the symbol index is not available in this run".into(),
+            ));
+        };
+        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
+        let hits = index.search(&query, path, kind, limit);
+        if hits.is_empty() {
+            return Ok(format!(
+                "no symbols match `{query}` (Rust files only; use list_dir/read_file for other \
+                 languages)"
+            ));
+        }
+        let mut out = String::new();
+        for symbol in &hits {
+            out.push_str(&format!(
+                "{}\t{}\t{}\n",
+                symbol.id(),
+                symbol.kind,
+                symbol.qualified
+            ));
+        }
+        out.push_str("\nCall read_symbol with the first column (path:line) to read one.");
+        Ok(out)
+    }
+}
+
+pub struct ReadSymbolTool;
+
+#[async_trait]
+impl Tool for ReadSymbolTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "read_symbol".into(),
+            description: "Read the current source of one symbol by its `path:line` id from \
+                          search_symbols. Re-reads the file, so the code is never stale."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "`path/to/file.rs:line` from search_symbols." }
+                },
+                "required": ["id"]
+            }),
+        }
+    }
+
+    async fn run(&self, ctx: &ToolContext, input: Value) -> ToolOutput {
+        let id = require_str(&input, "id")?;
+        let Some(index) = &ctx.symbols else {
+            return Err(ToolError::Failed(
+                "the symbol index is not available in this run".into(),
+            ));
+        };
+        let mut index = index.lock().unwrap_or_else(|e| e.into_inner());
+        let (symbol, code) = index.read(id.trim()).map_err(ToolError::Failed)?;
+        Ok(format!(
+            "// {} ({} {}, lines {}-{})\n{}",
+            symbol.id(),
+            symbol.kind,
+            symbol.qualified,
+            symbol.line,
+            symbol.end_line,
+            code
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// search_archive / read_archive
+// ---------------------------------------------------------------------------
+
+pub struct SearchArchiveTool;
+
+#[async_trait]
+impl Tool for SearchArchiveTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "search_archive".into(),
+            description: "Search earlier conversation turns that were folded out of the prompt to \
+                          save context. Returns matching group ids; use read_archive(id) for the \
+                          original messages."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Words to look for (case-insensitive)." },
+                    "limit": { "type": "integer", "description": "Maximum matches (default 8, max 20)." }
+                },
+                "required": ["query"]
+            }),
+        }
+    }
+
+    async fn run(&self, ctx: &ToolContext, input: Value) -> ToolOutput {
+        let query = require_str(&input, "query")?;
+        let limit = input
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|l| (l as usize).clamp(1, 20))
+            .unwrap_or(8);
+        let Some(archive) = &ctx.archive else {
+            return Err(ToolError::Failed(
+                "no conversation archive in this run".into(),
+            ));
+        };
+        let archive = archive.lock().unwrap_or_else(|e| e.into_inner());
+        let hits = archive.search(&query, limit);
+        if hits.is_empty() {
+            return Ok(format!("nothing in the archive matches `{query}`"));
+        }
+        let mut out = String::new();
+        for (id, snippet) in hits {
+            out.push_str(&format!("#{id}\t{snippet}\n"));
+        }
+        Ok(out)
+    }
+}
+
+pub struct ReadArchiveTool;
+
+#[async_trait]
+impl Tool for ReadArchiveTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "read_archive".into(),
+            description: "Read the original messages of one folded conversation group by id."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Group id from the archive block or search_archive, e.g. `#3`." }
+                },
+                "required": ["id"]
+            }),
+        }
+    }
+
+    async fn run(&self, ctx: &ToolContext, input: Value) -> ToolOutput {
+        let raw = require_str(&input, "id")?;
+        let id: usize = raw
+            .trim()
+            .trim_start_matches('#')
+            .parse()
+            .map_err(|_| ToolError::InvalidInput(format!("`{raw}` is not a group id")))?;
+        let Some(archive) = &ctx.archive else {
+            return Err(ToolError::Failed(
+                "no conversation archive in this run".into(),
+            ));
+        };
+        let archive = archive.lock().unwrap_or_else(|e| e.into_inner());
+        let group = archive
+            .read(id)
+            .ok_or_else(|| ToolError::Failed(format!("no archived group #{id}")))?;
+        let mut out = String::new();
+        for message in &group.messages {
+            for block in &message.content {
+                match block {
+                    ContentBlock::Text { text } => {
+                        out.push_str(&format!("[{}] {text}\n\n", role_name(message.role)));
+                    }
+                    ContentBlock::ToolUse { name, input, .. } => {
+                        out.push_str(&format!("[tool call] {name} {input}\n\n"));
+                    }
+                    ContentBlock::ToolResult {
+                        content, is_error, ..
+                    } => {
+                        let label = if *is_error {
+                            "tool error"
+                        } else {
+                            "tool result"
+                        };
+                        out.push_str(&format!("[{label}] {content}\n\n"));
+                    }
+                }
+            }
+        }
+        const MAX_CHARS: usize = 24_000;
+        if out.chars().count() > MAX_CHARS {
+            out = out.chars().take(MAX_CHARS).collect::<String>();
+            out.push_str("\n… [archived group truncated]");
+        }
+        Ok(out)
+    }
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::System => "system",
+        Role::User => "user",
+        Role::Assistant => "assistant",
+        Role::Tool => "tool",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// read_skill
+// ---------------------------------------------------------------------------
+
+pub struct ReadSkillTool;
+
+#[async_trait]
+impl Tool for ReadSkillTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "read_skill".into(),
+            description: "Load the full instructions of a skill listed in the system prompt. \
+                          Read the skill before following it."
+                .into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Skill name exactly as listed." }
+                },
+                "required": ["name"]
+            }),
+        }
+    }
+
+    async fn run(&self, ctx: &ToolContext, input: Value) -> ToolOutput {
+        let name = require_str(&input, "name")?;
+        let skill = ctx
+            .skills
+            .iter()
+            .find(|skill| skill.name == name.trim())
+            .ok_or_else(|| {
+                let available: Vec<&str> =
+                    ctx.skills.iter().map(|skill| skill.name.as_str()).collect();
+                ToolError::Failed(format!(
+                    "unknown skill `{name}`. Available: {}",
+                    if available.is_empty() {
+                        "none".to_string()
+                    } else {
+                        available.join(", ")
+                    }
+                ))
+            })?;
+        Ok(format!(
+            "# {}\n{}\n\n{}",
+            skill.name, skill.description, skill.instructions
+        ))
     }
 }
 
@@ -685,6 +1053,7 @@ mod tests {
             approvals: None,
             ledger: None,
             mode: PermissionMode::Ask,
+            ..Default::default()
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -722,6 +1091,7 @@ mod tests {
             approvals: None,
             ledger: None,
             mode: PermissionMode::Ask,
+            ..Default::default()
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -753,6 +1123,7 @@ mod tests {
             approvals: None,
             ledger: Some(ledger.clone()),
             mode: PermissionMode::Ask,
+            ..Default::default()
         };
 
         let runtime = tokio::runtime::Builder::new_current_thread()

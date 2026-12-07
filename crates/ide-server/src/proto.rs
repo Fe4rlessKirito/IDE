@@ -118,6 +118,41 @@ struct AgentStartParams {
     /// Request input-token budget (project/global preference).
     #[serde(default)]
     input_budget: Option<u64>,
+    /// Context-folding policy for old turns (defaults when omitted).
+    #[serde(default)]
+    fold: Option<FoldParams>,
+}
+
+/// Folding knobs sent with `agent_start` (see `ide_agent::FoldConfig`).
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct FoldParams {
+    pub enabled: bool,
+    pub trigger_pct: u64,
+    pub target_pct: u64,
+    pub keep_recent_groups: usize,
+}
+
+impl Default for FoldParams {
+    fn default() -> Self {
+        let config = ide_agent::FoldConfig::default();
+        Self {
+            enabled: config.enabled,
+            trigger_pct: config.trigger_pct,
+            target_pct: config.target_pct,
+            keep_recent_groups: config.keep_recent_groups,
+        }
+    }
+}
+
+impl From<FoldParams> for ide_agent::FoldConfig {
+    fn from(params: FoldParams) -> Self {
+        Self {
+            enabled: params.enabled,
+            trigger_pct: params.trigger_pct,
+            target_pct: params.target_pct,
+            keep_recent_groups: params.keep_recent_groups,
+        }
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -334,6 +369,10 @@ impl Daemon {
             Some(budget) => agent.with_input_budget(budget),
             None => agent,
         };
+        let agent = match params.fold {
+            Some(fold) => agent.with_folding(fold.into()),
+            None => agent,
+        };
         let (tx, rx) = unbounded_channel();
         let finished = Arc::new(Mutex::new(None));
         let input = params.messages.clone();
@@ -403,7 +442,9 @@ pub use client::CoreClient;
 
 #[cfg(windows)]
 mod client {
-    use super::{method, Config, Project, ProjectId, Request, Session, SessionId, Value};
+    use super::{
+        method, Config, FoldParams, Project, ProjectId, Request, Session, SessionId, Value,
+    };
     use ide_app::AccountStatus;
 
     /// A typed client for the daemon protocol over a named pipe.
@@ -587,6 +628,7 @@ mod client {
             project_id: Option<ProjectId>,
             session_id: Option<SessionId>,
             input_budget: Option<u64>,
+            fold: Option<FoldParams>,
         ) -> Result<(), String> {
             self.raw(
                 method::AGENT_START,
@@ -599,6 +641,7 @@ mod client {
                     "project_id": project_id,
                     "session_id": session_id,
                     "input_budget": input_budget,
+                    "fold": fold,
                 }),
             )
             .await
@@ -886,7 +929,7 @@ mod pipe_tests {
                 assert!(!status.active);
                 // Starting against an unknown provider is a clean error.
                 assert!(client
-                    .agent_start("ghost", "m", ".", &[], None, None, None, None)
+                    .agent_start("ghost", "m", ".", &[], None, None, None, None, None)
                     .await
                     .is_err());
                 assert!(client.agent_stop().await.is_ok());

@@ -94,6 +94,34 @@ the frontend and blocks the agent thread until a decision arrives on the
 `SyncSender`; denial returns an error and the tool body never runs. Headless
 contexts (daemon, CI) have no gate and proceed, logging a warning.
 
+Read-only agent capabilities are always `Allow` (so they work in Plan mode):
+`read_file`, `list_dir`, `todo_write`, `search_symbols`, `read_symbol`,
+`search_archive`, `read_archive`, `read_skill`. Unknown tools (notably MCP)
+default to `Ask`.
+
+## Context window and folding
+
+`Agent::request_view` caps oversized tool results, then — above
+`FoldConfig::trigger_pct` (92%) of the input budget — replaces older interaction
+groups with an append-only archive block and keeps the newest groups verbatim.
+`ide_agent::Archive` backs `search_archive` / `read_archive`; the saved session
+is never modified. See `docs/CONTEXT.md`.
+
+## Workspace sandbox
+
+`safe_path` rejects `..`, absolute escapes, `.git/` and `.env*` lexically, then
+canonicalises the deepest existing ancestor of the path and requires it to stay
+inside the workspace — so symlinks and Windows junctions cannot be used to read
+or write outside the project.
+
+## Symbol index
+
+`ide_agent::symbols::SymbolIndex` scans Rust files (comments/strings blanked,
+items located by brace matching) for `search_symbols` / `read_symbol`. It is
+per project, lazily built, skips `target`/`node_modules`/…, re-stats changed
+files at most every 2 s and refreshes a file right after an agent write.
+`read_symbol` always re-reads the file, so returned code is current.
+
 ## Reviewable edits
 
 The agent writes files directly; *review* is a frontend concern layered on top.

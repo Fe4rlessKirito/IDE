@@ -581,6 +581,8 @@ pub struct RushApp {
     /// row count bounded with very large histories).
     home_extra: usize,
     show_help: bool,
+    /// First-run "Agent setup" panel (indexing, tools, memory folding).
+    show_agent_setup: bool,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
     show_icons: bool,
     /// Expanded model picker state.
@@ -915,6 +917,7 @@ impl RushApp {
             home_query: String::new(),
             home_extra: 0,
             show_help: false,
+            show_agent_setup: false,
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
             model_menu_open: false,
             model_query: String::new(),
@@ -1314,6 +1317,9 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_LOGS").is_some() {
             app.logs_open = true;
+        }
+        if std::env::var_os("RUSH_DEMO_AGENT_SETUP").is_some() {
+            app.show_agent_setup = true;
         }
         // Accessibility demo: force high contrast and/or a text scale for shots.
         let demo_scale = std::env::var("RUSH_TEXT_SCALE")
@@ -3251,6 +3257,28 @@ impl RushApp {
             .usable_input_tokens(&self.provider_id, &self.model, configured)
     }
 
+    /// Context-folding policy from Settings → General.
+    fn fold_config(&self) -> ide_agent::FoldConfig {
+        let prefs = &self.core.config().ui;
+        ide_agent::FoldConfig {
+            enabled: prefs.fold_context,
+            trigger_pct: prefs.fold_trigger_pct as u64,
+            target_pct: prefs.fold_target_pct as u64,
+            keep_recent_groups: prefs.keep_recent_groups as usize,
+        }
+    }
+
+    /// The same policy in wire form, for `rushd`.
+    fn fold_params(&self) -> ide_server::proto::FoldParams {
+        let prefs = &self.core.config().ui;
+        ide_server::proto::FoldParams {
+            enabled: prefs.fold_context,
+            trigger_pct: prefs.fold_trigger_pct as u64,
+            target_pct: prefs.fold_target_pct as u64,
+            keep_recent_groups: prefs.keep_recent_groups as usize,
+        }
+    }
+
     fn start_turn(&mut self, text: String) {
         if self.daemon {
             self.start_turn_daemon(text);
@@ -3270,6 +3298,7 @@ impl RushApp {
         let agent = agent.with_cancel(self.cancel.clone());
         let agent = agent.with_max_tokens(self.effort.max_tokens());
         let agent = agent.with_ledger(self.change_ledger.clone());
+        let agent = agent.with_folding(self.fold_config());
         let agent = agent.with_input_budget(self.input_budget());
         let agent = match self.mode {
             AgentMode::Auto => agent.with_mode(PermissionMode::Auto),
@@ -3426,6 +3455,7 @@ impl RushApp {
 
         let cancel = self.cancel.clone();
         let budget = self.input_budget();
+        let fold = self.fold_params();
         let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
         let ui_tx: Sender<UiMsg> = tx;
         let (approval_tx, approval_rx) = std::sync::mpsc::channel::<bool>();
@@ -3469,6 +3499,7 @@ impl RushApp {
                             project,
                             session,
                             Some(budget),
+                            Some(fold),
                         )
                         .await
                     {
@@ -4882,6 +4913,7 @@ impl RushApp {
             args,
             env: Vec::new(),
             url,
+            description: None,
         });
 
         self.new_mcp_name.clear();
@@ -5016,6 +5048,7 @@ impl RushApp {
             "Ignore the active file's folder",
             "Revert agent changes",
             "Open settings",
+            "Agent setup",
             "Show logs",
             "Check for updates",
             "Quit",
@@ -5093,6 +5126,7 @@ impl RushApp {
             "Ignore the active file's folder" => self.ignore_active(true),
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
+            "Agent setup" => self.show_agent_setup = true,
             "Show logs" => self.logs_open = true,
             "Check for updates" => self.check_for_updates(),
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -7868,6 +7902,131 @@ impl RushApp {
         }
     }
 
+    /// First-run (and re-openable) agent setup: project code map, tools/MCP and
+    /// conversation memory. Every choice stays available in Settings.
+    fn agent_setup_window(&mut self, ctx: &egui::Context) {
+        if !self.show_agent_setup {
+            return;
+        }
+        let mut prefs = self.core.config().ui.clone();
+        let snapshot = prefs.clone();
+        let mut close = false;
+        let mut open_integrations = false;
+        let mut open_settings = false;
+        let done = modal(ctx, "agent-setup", "Agent setup", 520.0, |ui| {
+            ui.label(
+                egui::RichText::new(
+                    "Three optional capabilities make the agent cheaper and sharper.",
+                )
+                .color(theme::MUTED)
+                .size(11.5),
+            );
+            ui.add_space(10.0);
+
+            ui.label(
+                egui::RichText::new("Project code map")
+                    .font(theme::serif(15.0))
+                    .color(theme::TEXT),
+            );
+            ui.checkbox(
+                &mut prefs.symbol_index,
+                "Let the agent search Rust symbols instead of reading whole files",
+            );
+            ui.label(
+                egui::RichText::new(
+                    "search_symbols lists matching functions, structs and traits; read_symbol \
+                     returns just that definition's current code.",
+                )
+                .color(theme::MUTED)
+                .size(11.0),
+            );
+            ui.add_space(10.0);
+
+            ui.label(
+                egui::RichText::new("Tools & MCP")
+                    .font(theme::serif(15.0))
+                    .color(theme::TEXT),
+            );
+            let builtin = self.core.tool_count();
+            let servers = self
+                .core
+                .config()
+                .mcp_servers
+                .iter()
+                .filter(|s| s.enabled)
+                .count();
+            ui.label(
+                egui::RichText::new(format!(
+                    "{builtin} tools available · {servers} MCP server(s) connected. \
+                     Every side effect still asks for approval in Ask mode.",
+                ))
+                .color(theme::MUTED)
+                .size(11.0),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Connect providers & MCP").clicked() {
+                    open_integrations = true;
+                }
+                if ui.button("Review tool permissions").clicked() {
+                    open_settings = true;
+                }
+            });
+            ui.add_space(10.0);
+
+            ui.label(
+                egui::RichText::new("Conversation memory")
+                    .font(theme::serif(15.0))
+                    .color(theme::TEXT),
+            );
+            ui.checkbox(
+                &mut prefs.fold_context,
+                "Fold old context into a searchable archive when the window fills up",
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "At {}% of the model's input budget, older turns are summarised out of the \
+                     request (keeping the last {} verbatim). The full chat is kept; the agent can \
+                     search_archive / read_archive it. This keeps almost the whole window for the \
+                     live task.",
+                    prefs.fold_trigger_pct, prefs.keep_recent_groups
+                ))
+                .color(theme::MUTED)
+                .size(11.0),
+            );
+            ui.add_space(12.0);
+
+            ui.horizontal(|ui| {
+                if ui.button("Done").clicked() {
+                    close = true;
+                }
+                if ui.button("Skip for now").clicked() {
+                    close = true;
+                }
+            });
+        });
+
+        if prefs != snapshot {
+            self.core.config_mut().ui = prefs;
+            self.save_config();
+        }
+        if done || close {
+            if !self.core.config().ui.agent_setup_seen {
+                self.core.config_mut().ui.agent_setup_seen = true;
+                self.save_config();
+            }
+            self.show_agent_setup = false;
+        }
+        if open_integrations {
+            self.show_agent_setup = false;
+            self.open_integrations_for("");
+        }
+        if open_settings {
+            self.show_agent_setup = false;
+            self.show_settings = true;
+            self.settings_section = SettingsSection::Extensions;
+        }
+    }
+
     fn help_window(&mut self, ctx: &egui::Context) {
         if !self.show_help {
             return;
@@ -8625,6 +8784,81 @@ impl RushApp {
             .color(theme::MUTED)
             .size(11.0),
         );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new("Fold old context")
+                        .strong()
+                        .size(12.5)
+                        .color(theme::TEXT),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Older turns move to a searchable archive (the full chat is kept) so the \
+                         model keeps almost its whole window for the live task.",
+                    )
+                    .color(theme::MUTED)
+                    .size(11.0),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.checkbox(&mut prefs.fold_context, "");
+            });
+        });
+        if prefs.fold_context {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Fold at")
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+                egui::ComboBox::from_id_salt("settings-fold-trigger")
+                    .selected_text(format!("{}% of budget", prefs.fold_trigger_pct))
+                    .width(140.0)
+                    .show_ui(ui, |ui| {
+                        for pct in [80u32, 85, 90, 92, 95] {
+                            ui.selectable_value(
+                                &mut prefs.fold_trigger_pct,
+                                pct,
+                                format!("{pct}% of budget"),
+                            );
+                        }
+                    });
+                ui.label(
+                    egui::RichText::new("keep last")
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+                egui::ComboBox::from_id_salt("settings-fold-keep")
+                    .selected_text(format!("{} turns", prefs.keep_recent_groups))
+                    .width(100.0)
+                    .show_ui(ui, |ui| {
+                        for groups in [3u32, 5, 8, 12] {
+                            ui.selectable_value(
+                                &mut prefs.keep_recent_groups,
+                                groups,
+                                format!("{groups} turns"),
+                            );
+                        }
+                    });
+                ui.label(egui::RichText::new("target").color(theme::MUTED).size(11.0));
+                egui::ComboBox::from_id_salt("settings-fold-target")
+                    .selected_text(format!("{}%", prefs.fold_target_pct))
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        for pct in [10u32, 20, 30, 40] {
+                            ui.selectable_value(&mut prefs.fold_target_pct, pct, format!("{pct}%"));
+                        }
+                    });
+            });
+        }
+        ui.add_space(12.0);
+        if ui.button("Run agent setup again").clicked() {
+            self.show_agent_setup = true;
+        }
+        ui.add_space(8.0);
     }
 
     fn settings_appearance(&mut self, ui: &mut egui::Ui, prefs: &mut UiPrefs) {
@@ -9343,6 +9577,16 @@ impl eframe::App for RushApp {
         self.git_window(ctx);
         self.review_window(ctx);
         self.help_window(ctx);
+        // First run: offer the three agent capabilities once (skippable).
+        if !self.show_home
+            && !self.show_settings
+            && !self.show_agent_setup
+            && !self.core.config().ui.agent_setup_seen
+            && !demo_harness()
+        {
+            self.show_agent_setup = true;
+        }
+        self.agent_setup_window(ctx);
         self.logs_window(ctx);
         self.palette(ctx);
         self.model_menu(ctx);
@@ -11745,6 +11989,16 @@ fn sample_project_dir() -> Option<PathBuf> {
     candidates
         .push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/sample-project"));
     candidates.into_iter().find(|dir| dir.is_dir())
+}
+
+/// Any `RUSH_DEMO*` flag: the visual harness wants deterministic screens, so
+/// first-run/onboarding surfaces stay off unless explicitly requested.
+fn demo_harness() -> bool {
+    // Env vars can't change while the app runs; scan once.
+    static DEMO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEMO.get_or_init(|| {
+        std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("RUSH_DEMO"))
+    })
 }
 
 /// Compact token count for the UI: `200k`, `1M`.

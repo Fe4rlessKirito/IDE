@@ -175,9 +175,12 @@ milestone is done only when those are met and tests cover them.
 - **Checkpoints & revert:** ✅ snapshot before each turn (the `ChangeLedger`
   records pre-turn content) and ✅ **Review → Revert all** / palette "Revert
   agent changes" restores it. *(A per-turn history stack is future work.)*
-- **Context control:** context-budget panel showing what is sent per request;
-  summarization/compaction for long sessions; pin files/symbols; `@file`/`@symbol`
-  mentions in the composer.
+- **Context control:** ✅ folding + searchable archive (`search_archive` /
+  `read_archive`; trigger/target/kept-groups in Settings), ✅ auto budget from
+  the model's context window, ✅ symbol index (`search_symbols` / `read_symbol`)
+  so the agent reads one definition instead of whole files. Remaining: a
+  context-budget panel showing what is sent per request; pin files/symbols;
+  `@file`/`@symbol` mentions in the composer.
 - **Robustness:** cancel mid-tool; per-request timeouts; retry/failover UX;
   resume streaming after reconnect (daemon already buffers).
 - **Approvals:** "always allow" scoped per tool + path, persisted. *(Per-*tool*

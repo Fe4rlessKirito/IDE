@@ -87,7 +87,8 @@ with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
 in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
-`RUSH_DEMO_LOGS` (the logs modal), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
+`RUSH_DEMO_LOGS` (the logs modal), `RUSH_DEMO_AGENT_SETUP` (the agent setup
+panel), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
 `RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a
 project ignore rule), `RUSH_DEMO_TYPING=type|scroll` (per-frame latency harness),
 `RUSH_DEMO_GOTO=<line>` (jump the caret), `RUSH_DEMO_SAMPLE` (open the bundled
@@ -434,8 +435,11 @@ redirects the config dir (the harness uses a temp one).
   never prompt again.
 - **Path sandbox + agent revert.** Every file tool resolves its path through
   `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
-  (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. The
-  `ChangeLedger` records each file's pre-turn content; **Review → Revert all**
+  (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. It then
+  canonicalises the deepest **existing** ancestor so a symlink or Windows
+  junction inside the workspace cannot point outside it (the non-existent tail
+  of a new file is appended after the check). The `ChangeLedger` records each
+  file's pre-turn content; **Review → Revert all**
   (or the palette's "Revert agent changes") restores every edited file to that
   base (deleting files the agent created) and reloads open buffers.
 - **Token usage**: the agent emits `AgentEvent::Usage(TokenUsage)` per request
@@ -456,6 +460,41 @@ redirects the config dir (the harness uses a temp one).
   **Auto (0)** by default and caps it when positive; Settings → General shows the
   model's context and the effective budget. See `docs/CONTEXT.md` for the folding +
   prompt-cache plan.
+- **Context folding + archive** (`ide-agent::archive`, `Agent::request_view`):
+  above **92%** of the usable budget (`FoldConfig.trigger_pct`, 80–95 in
+  Settings) the request view keeps the system prompt, tool schemas and the last
+  **5** interaction groups (more if they fit the **10%** target) and replaces
+  older groups with a compact, append-only archive block. The saved history is
+  never modified; `search_archive(query)` / `read_archive(id)` read the
+  originals from the agent's `Archive` (`ToolContext.archive`). A 97% hard cap
+  falls back to drop-oldest, and a provider context-length error folds to the
+  newest group and retries the step once. `FoldParams` carries the same policy
+  to `rushd` in `agent_start`.
+- **Symbol index** (`ide-agent::symbols`): `search_symbols(query, path, kind,
+  limit)` and `read_symbol(path:line)` over a per-project Rust scanner (no
+  Tree-sitter dependency): it blanks comments/strings/raw strings/chars, then
+  records `fn`/`struct`/`enum`/`trait`/`impl`/`const`/`static`/`type`/`mod` with
+  line ranges and `Type::name` qualification inside `impl` blocks. The index is
+  built lazily on first search, skips `target`/`node_modules`/`.git`/…,
+  re-stats changed files at most every 2 s, and refreshes a file immediately
+  after `write_file`/`replace_in_file`. `read_symbol` always re-reads and
+  re-scans the file, so it can never serve stale code. Off via
+  `UiPrefs::symbol_index` (tools removed from the registry).
+- **Skill invocation**: the system prompt lists skills and `read_skill(name)`
+  returns the full `SKILL.md` instructions for one (`ToolContext.skills`,
+  filled by `Core::agent` from the `SkillSet`). The catalog is no longer
+  unreachable.
+- **Connected MCP servers** are listed (name + optional
+  `McpServerConfig::description`) in the system prompt as pointers to
+  `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`; not every schema
+  is injected.
+- **Agent setup onboarding**: a skippable first-run modal (`agent_setup_window`,
+  `UiPrefs::agent_setup_seen`) covers the code map, tools/MCP (buttons to
+  Integrations and Settings → Extensions) and conversation memory; re-open from
+  Settings → General or the palette. `RUSH_DEMO_AGENT_SETUP` shows it for shots.
+- **Windows MCP stdio commands**: `ide-mcp` resolves a bare command on `PATH`
+  (`.exe` preferred, then `.cmd`/`.bat`) and runs batch shims through `cmd /C`,
+  so `npx` works without an explicit extension.
 - **Icons** are hand-authored on the 24×24 grid in `icons.rs`. `Gear` and `Help`
   were redrawn (clean cog, ring + curved "?"); `FolderPlus` is the new-project
   glyph, shown as an icon button in the Home projects header.

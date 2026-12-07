@@ -48,7 +48,9 @@ impl McpClient {
             .clone()
             .ok_or_else(|| McpError::Protocol("stdio server has no `command`".into()))?;
 
-        let mut cmd = Command::new(command);
+        let (program, prefix) = resolve_program(&command);
+        let mut cmd = Command::new(&program);
+        cmd.args(&prefix);
         cmd.args(&config.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -224,5 +226,91 @@ impl McpConnection {
             McpConnection::Stdio(client) => client.call_tool(name, arguments).await,
             McpConnection::Http(client) => client.call_tool(name, arguments).await,
         }
+    }
+}
+
+/// Resolve the configured command for `Command::new`.
+///
+/// On Windows a bare name is only searched with `.exe` appended, so `npx`
+/// (a `.cmd` shim) would fail. Search `PATH` for `.exe` / `.cmd` / `.bat` and
+/// run batch shims through `cmd /C`. Everywhere else the command is unchanged.
+fn resolve_program(command: &str) -> (String, Vec<String>) {
+    #[cfg(windows)]
+    {
+        let has_sep = command.contains('\\') || command.contains('/');
+        let has_ext = std::path::Path::new(command)
+            .extension()
+            .map(|ext| !ext.is_empty())
+            .unwrap_or(false);
+        let lower = command.to_lowercase();
+        if !has_sep && !has_ext {
+            if let Some(path) = search_path(command) {
+                if is_batch(&path.to_string_lossy()) {
+                    return (
+                        "cmd".to_string(),
+                        vec!["/C".to_string(), path.to_string_lossy().to_string()],
+                    );
+                }
+                return (path.to_string_lossy().to_string(), Vec::new());
+            }
+            return (command.to_string(), Vec::new());
+        }
+        if is_batch(&lower) {
+            return (
+                "cmd".to_string(),
+                vec!["/C".to_string(), command.to_string()],
+            );
+        }
+    }
+    (command.to_string(), Vec::new())
+}
+
+#[cfg(windows)]
+fn is_batch(command: &str) -> bool {
+    let lower = command.to_lowercase();
+    lower.ends_with(".cmd") || lower.ends_with(".bat")
+}
+
+/// Find an executable on `PATH`, preferring `.exe` over `.cmd`/`.bat`.
+#[cfg(windows)]
+fn search_path(name: &str) -> Option<std::path::PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    let mut batch = None;
+    for dir in std::env::split_paths(&paths) {
+        let exe = dir.join(format!("{name}.exe"));
+        if exe.is_file() {
+            return Some(exe);
+        }
+        for ext in ["cmd", "bat"] {
+            let candidate = dir.join(format!("{name}.{ext}"));
+            if candidate.is_file() && batch.is_none() {
+                batch = Some(candidate);
+            }
+        }
+    }
+    batch
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_program;
+
+    #[test]
+    fn batch_shims_run_through_cmd() {
+        let (program, args) = resolve_program("C:/tools/npx.cmd");
+        if cfg!(windows) {
+            assert_eq!(program, "cmd");
+            assert_eq!(args, vec!["/C", "C:/tools/npx.cmd"]);
+        } else {
+            assert_eq!(program, "C:/tools/npx.cmd");
+            assert!(args.is_empty());
+        }
+    }
+
+    #[test]
+    fn plain_commands_are_untouched() {
+        let (program, args) = resolve_program("node");
+        assert!(!program.is_empty());
+        assert!(args.is_empty());
     }
 }

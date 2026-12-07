@@ -32,6 +32,7 @@ async fn denied_write_does_not_touch_disk() {
         approvals: Some(Arc::new(FixedGate { approve: false })),
         ledger: None,
         mode: PermissionMode::Ask,
+        ..Default::default()
     };
 
     let registry = ToolRegistry::with_builtins();
@@ -60,6 +61,7 @@ async fn approved_write_goes_through() {
         approvals: Some(Arc::new(FixedGate { approve: true })),
         ledger: None,
         mode: PermissionMode::Ask,
+        ..Default::default()
     };
 
     let registry = ToolRegistry::with_builtins();
@@ -97,6 +99,7 @@ async fn channel_gate_relays_the_decision() {
         approvals: Some(gate),
         ledger: None,
         mode: PermissionMode::Ask,
+        ..Default::default()
     };
 
     ToolRegistry::with_builtins()
@@ -122,6 +125,7 @@ async fn plan_mode_denies_mutating_tools() {
         approvals: None,
         ledger: None,
         mode: PermissionMode::Plan,
+        ..Default::default()
     };
 
     let result = ToolRegistry::with_builtins()
@@ -147,6 +151,7 @@ async fn plan_mode_allows_read_only_tools() {
         approvals: None,
         ledger: None,
         mode: PermissionMode::Plan,
+        ..Default::default()
     };
 
     let text = ToolRegistry::with_builtins()
@@ -168,6 +173,7 @@ async fn unknown_tools_are_denied_in_plan_mode() {
         approvals: None,
         ledger: None,
         mode: PermissionMode::Plan,
+        ..Default::default()
     };
 
     let result = ToolRegistry::with_builtins()
@@ -190,6 +196,7 @@ async fn auto_mode_applies_without_an_approval_gate() {
         approvals: None,
         ledger: None,
         mode: PermissionMode::Auto,
+        ..Default::default()
     };
 
     ToolRegistry::with_builtins()

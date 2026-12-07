@@ -15,23 +15,28 @@ useful while folding old history.
 - Settings → General's **Input budget** now defaults to **Auto** and shows the
   model's context window and the effective input budget.
 
-## Folding (planned)
+## Folding (implemented)
 
-- Group messages into **interaction groups** (one user request through its tool
-  cycle); never split a tool call from its result.
-- Keep the system prompt, the plan (`todo_write`), the current request, and the
-  last **5** groups verbatim.
-- **Trigger** at **92%** of the usable budget (configurable 85–97). **Hard cap**
-  97% with a provider context-length retry. Fold older groups toward a **10%**
-  target, floored at the mandatory keep-set (10% can be smaller than the floor on
-  small windows).
-- Replaced groups become a compact archive block; `search_archive` / `read_archive`
-  read the originals from the session (the full transcript is never deleted).
+- Messages are grouped into **interaction groups** (one user request through its
+  tool cycle) in `ide_agent::Archive`; a tool call is never split from its
+  result.
+- The system prompt, tool schemas and the plan stay outside the group list.
+  The last **5** groups (plus any older groups that still fit the target) are
+  sent verbatim.
+- **Trigger** at **92%** of the usable budget (Settings → General; 80–95).
+  **Hard cap** 97%: if folding to the floor still does not fit, the oldest kept
+  group is dropped as a last resort. A provider context-length error folds to
+  the newest group and retries the step once.
+- Replaced groups become a compact archive block whose lines are append-only,
+  and `search_archive` / `read_archive` read the originals from the in-memory
+  archive (the saved session keeps the full transcript forever).
+- Settings: `fold_context` (on), `fold_trigger_pct` (92), `fold_target_pct`
+  (10), `keep_recent_groups` (5). The same values travel to `rushd` with
+  `agent_start` as `FoldParams`.
 
 ## Keeping the prompt cache (the important part)
 
 Providers cache a **prefix**. The rules we follow:
-
 1. **Stable prefix order**: `[system prompt][tool schemas][archive block][kept
    groups…]`. The system prompt, tool schemas and archive block are rendered
    deterministically (no timestamps, no re-ordering, stable JSON), so they form a

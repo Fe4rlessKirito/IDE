@@ -95,6 +95,7 @@ async fn initializes_lists_and_calls_over_http() {
         args: Vec::new(),
         env: Vec::new(),
         url: Some(url),
+        description: None,
     };
 
     let mut client = McpHttpClient::connect(&config).await.expect("connect");

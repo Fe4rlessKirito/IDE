@@ -153,6 +153,9 @@ pub struct McpServerConfig {
     /// For `Http`.
     #[serde(default)]
     pub url: Option<String>,
+    /// One-line description shown to the agent (what this server is for).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// A language server the editor can launch.
@@ -270,6 +273,41 @@ pub struct UiPrefs {
     /// Per-file vertical scroll offset (keyed by file path key), restored on open.
     #[serde(default)]
     pub file_scroll: std::collections::HashMap<String, f32>,
+    /// Fold older conversation turns into a searchable archive instead of
+    /// dropping them (the full transcript is always kept).
+    #[serde(default = "default_true")]
+    pub fold_context: bool,
+    /// Start folding at this % of the input budget.
+    #[serde(default = "default_fold_trigger")]
+    pub fold_trigger_pct: u32,
+    /// Keep extra recent groups while they fit in this % of the budget.
+    #[serde(default = "default_fold_target")]
+    pub fold_target_pct: u32,
+    /// Interaction groups always kept verbatim.
+    #[serde(default = "default_keep_groups")]
+    pub keep_recent_groups: u32,
+    /// Keep a per-project Rust symbol index so the agent can search symbols
+    /// instead of reading whole files.
+    #[serde(default = "default_true")]
+    pub symbol_index: bool,
+    /// The first-run "Agent setup" panel has been shown.
+    #[serde(default)]
+    pub agent_setup_seen: bool,
+}
+
+/// Fold when the request reaches 92% of the usable input budget.
+fn default_fold_trigger() -> u32 {
+    92
+}
+
+/// Aim the live window at roughly 10% of the budget (floored at the kept set).
+fn default_fold_target() -> u32 {
+    10
+}
+
+/// Five verbatim interaction groups is enough to keep the current task's shape.
+fn default_keep_groups() -> u32 {
+    5
 }
 
 /// Context window assumed when neither the provider nor a model override sets one.
@@ -307,6 +345,12 @@ impl Default for UiPrefs {
             open_files: Vec::new(),
             active_file: None,
             file_scroll: std::collections::HashMap::new(),
+            fold_context: true,
+            fold_trigger_pct: default_fold_trigger(),
+            fold_target_pct: default_fold_target(),
+            keep_recent_groups: default_keep_groups(),
+            symbol_index: true,
+            agent_setup_seen: false,
         }
     }
 }

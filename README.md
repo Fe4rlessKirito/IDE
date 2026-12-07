@@ -31,10 +31,15 @@ shares with a long-lived daemon.
   LM Studio, …) and Anthropic, both streaming with tool calls, per-provider
   rotation and mid-stream failover. Keys come from env vars.
 - **Agent** — plan card (`todo_write`), sub-agents (`task`), streaming, stop
-  (`Esc`), queued messages, token usage, tool-result capping and an input budget.
-  Ask mode prompts via a tiered approval dialog with **"Always allow this tool"**;
-  file tools are **sandboxed to the workspace root** (`.git`/`.env*` denied) and a
-  turn's edits can be **reverted** from Review.
+  (`Esc`), queued messages, token usage, tool-result capping and a **context
+  budget derived from the model's window**. Long chats **fold** older turns into
+  a searchable archive (`search_archive` / `read_archive`) instead of dropping
+  them, and a **symbol index** (`search_symbols` / `read_symbol`) lets the agent
+  fetch one function's code rather than whole files. Ask mode prompts via a
+  tiered approval dialog with **"Always allow this tool"**; file tools are
+  **sandboxed to the workspace root** (symlinks/junctions included) and a turn's
+  edits can be **reverted** from Review. A skippable **Agent setup** panel
+  introduces the code map, tools/MCP and memory on first use.
 - **MCP** — JSON-RPC over stdio and Streamable HTTP; small servers inject their
   tools directly, large ones go behind discovery meta-tools.
 - **LSP** — diagnostics, hover, definition, **type definition**, **implementation**,

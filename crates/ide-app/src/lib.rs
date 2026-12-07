@@ -46,6 +46,47 @@ pub struct Core {
     session_db: Option<std::sync::Mutex<SessionDb>>,
 }
 
+/// The agent's system prompt: base instructions, the skill catalog (loaded on
+/// demand with `read_skill`) and a pointer to connected MCP servers (their
+/// tools are discovered, not all injected).
+fn agent_system_prompt(skills: &SkillSet, servers: &[ide_core::config::McpServerConfig]) -> String {
+    let mut system = String::from(
+        "You are a coding agent inside Rush IDE. Use the provided tools to inspect and edit \
+         the workspace. Prefer small, verifiable changes and explain what you did. For \
+         multi-step work, first record a plan with the `todo_write` tool (one step \
+         in_progress at a time) and update it as you complete each step. You can hand a \
+         self-contained chunk of work to a sub-agent with the `task` tool. When you need to \
+         find code, prefer `search_symbols` + `read_symbol` over reading whole files.",
+    );
+    if !skills.is_empty() {
+        system.push_str(
+            "\n\nAvailable skills (call `read_skill` with a name to load its full \
+             instructions before following it):\n",
+        );
+        system.push_str(&skills.catalog());
+    }
+    let servers: Vec<String> = servers
+        .iter()
+        .filter(|server| server.enabled)
+        .map(|server| match server.description.as_deref() {
+            Some(description) if !description.trim().is_empty() => {
+                format!("- {}: {}", server.name, description.trim())
+            }
+            _ => format!("- {}", server.name),
+        })
+        .collect();
+    if !servers.is_empty() {
+        system.push_str(
+            "\n\nConnected MCP servers (their tools are not all listed; use \
+             `search_mcp_tools` to find one, `describe_mcp_tool` for its schema, then \
+             `call_mcp_tool`):\n",
+        );
+        system.push_str(&servers.join("\n"));
+        system.push('\n');
+    }
+    system
+}
+
 impl Core {
     pub fn boot() -> Result<Self, CoreInitError> {
         let config = Config::load_or_default();
@@ -572,21 +613,31 @@ impl Core {
         for name in &self.config.allowed_tools {
             registry.set_permission(name, ide_agent::Permission::Allow);
         }
+        if !self.config.ui.symbol_index {
+            registry.remove("search_symbols");
+            registry.remove("read_symbol");
+        }
         let registry = Arc::new(registry);
 
-        let mut system = String::from(
-            "You are a coding agent inside Rush IDE. Use the provided tools to inspect and edit \
-             the workspace. Prefer small, verifiable changes and explain what you did. For \
-             multi-step work, first record a plan with the `todo_write` tool (one step \
-             in_progress at a time) and update it as you complete each step. You can hand a \
-             self-contained chunk of work to a sub-agent with the `task` tool.",
-        );
-        if !self.skills.is_empty() {
-            system.push_str("\n\nAvailable skills:\n");
-            system.push_str(&self.skills.catalog());
-        }
+        let system = agent_system_prompt(&self.skills, &self.config.mcp_servers);
 
-        Some(Agent::new(rotating, registry, model, root).with_system(system))
+        let skills: Vec<ide_agent::SkillRef> = self
+            .skills
+            .skills()
+            .iter()
+            .map(|skill| ide_agent::SkillRef {
+                name: skill.name.clone(),
+                description: skill.description.clone(),
+                instructions: skill.instructions.clone(),
+            })
+            .collect();
+
+        Some(
+            Agent::new(rotating, registry, model, root)
+                .with_system(system)
+                .with_skills(skills)
+                .with_symbol_index(self.config.ui.symbol_index),
+        )
     }
 
     /// Number of tools currently available to agents.
@@ -910,6 +961,50 @@ mod tests {
         let core = Core::from_config_with_root(config, root.clone());
         assert!(core.provider_has_key("anthropic"));
         std::env::remove_var("RUSH_TEST_KEY");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn system_prompt_lists_skills_and_connected_servers() {
+        let root =
+            std::env::temp_dir().join(format!("rush-prompt-{}-{}", std::process::id(), "skills"));
+        let skill_dir = root.join("demo-skill");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: demo-skill\ndescription: Review Rust code.\n---\nCheck ownership.\n",
+        )
+        .unwrap();
+        let skills = SkillSet::discover(std::slice::from_ref(&root));
+
+        let server = |name: &str, enabled: bool, description: Option<&str>| {
+            ide_core::config::McpServerConfig {
+                name: name.into(),
+                enabled,
+                transport: ide_core::config::McpTransportKind::Stdio,
+                command: None,
+                args: Vec::new(),
+                env: Vec::new(),
+                url: None,
+                description: description.map(str::to_string),
+            }
+        };
+        let servers = vec![
+            server("github", true, Some("Issues, PRs and code search")),
+            server("hidden", false, Some("should not be listed")),
+        ];
+
+        let prompt = agent_system_prompt(&skills, &servers);
+        assert!(prompt.contains("demo-skill: Review Rust code."), "{prompt}");
+        assert!(prompt.contains("read_skill"), "{prompt}");
+        assert!(
+            prompt.contains("github: Issues, PRs and code search"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("hidden"), "{prompt}");
+        assert!(prompt.contains("search_mcp_tools"), "{prompt}");
+        assert!(prompt.contains("search_symbols"), "{prompt}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

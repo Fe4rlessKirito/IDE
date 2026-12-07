@@ -12,6 +12,7 @@ fn config() -> McpServerConfig {
         args: Vec::new(),
         env: Vec::new(),
         url: None,
+        description: None,
     }
 }
 

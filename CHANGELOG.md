@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Context folding + searchable archive** — the agent no longer drops old
+  turns. Before each request it groups the transcript by user turn; above
+  **92%** of the input budget (configurable) older groups are replaced by a
+  compact archive block, keeping the system prompt, tools and the newest
+  **5** groups verbatim (extra recent groups are kept while they fit the
+  **10%** target). The full transcript is untouched and the model can pull
+  details back with **`search_archive(query)`** / **`read_archive(id)`**. A
+  provider context-length error folds to the floor and retries once.
+  Settings → General exposes the toggle, trigger, target and kept-turn count.
+- **Rust symbol index** — **`search_symbols(query, path?, kind?, limit?)`**
+  returns `path:line`, kind and qualified name; **`read_symbol(id)`** returns
+  that definition's current source (always re-read from disk, never stale).
+  The index is per project root, lazily built, skips `target`/`node_modules`
+  and friends, refreshes changed files on a throttled mtime check and
+  immediately after an agent **`write_file`** / **`replace_in_file`**. On by
+  default (`UiPrefs::symbol_index`).
+- **`read_skill(name)`** — the system prompt lists skills; this tool loads a
+  skill's full `SKILL.md` instructions on demand (no more catalog you cannot
+  invoke).
+- **Connected MCP servers in the system prompt** — each enabled server's name
+  and optional one-line `description` are listed, pointing the model at
+  `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool` instead of
+  injecting every schema. Reconnect refreshes the list.
+- **Onboarding "Agent setup"** — a skippable first-run panel covering the code
+  map, tools/MCP (with links to Integrations and permissions) and conversation
+  memory; re-openable from Settings → General or the palette
+  (`RUSH_DEMO_AGENT_SETUP` for shots).
+
+### Security / hardening
+
+- **Symlink-safe sandbox** — `safe_path` now canonicalises the deepest existing
+  ancestor of every path, so a symlink or Windows junction inside the workspace
+  can no longer reach outside it (the lexical `..` check stays).
+- **Windows MCP stdio commands** — a bare command is resolved on `PATH` for
+  `.exe` / `.cmd` / `.bat`, and batch shims (e.g. `npx`) run through `cmd /C`,
+  matching how Windows resolves them.
+
 ## 1.0.0 — 2026-12-07
 
 - **v1.0.0 released** — published on GitHub

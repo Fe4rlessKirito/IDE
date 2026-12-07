@@ -180,6 +180,7 @@ async fn task_tool_runs_a_focused_subagent() {
         approvals: None,
         ledger: None,
         mode: PermissionMode::Auto,
+        ..Default::default()
     };
 
     let report = tool

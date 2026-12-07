@@ -497,6 +497,7 @@ mod tests {
             approvals: None,
             ledger: None,
             mode: PermissionMode::Auto,
+            ..Default::default()
         }
     }
 

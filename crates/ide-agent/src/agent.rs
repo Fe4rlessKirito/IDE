@@ -8,7 +8,9 @@ use ide_core::ToolCallId;
 use ide_provider::{ChatEvent, ChatRequest, ProviderError, RotatingProvider, TokenUsage};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::tools::{PermissionMode, ToolContext, ToolRegistry};
+use crate::archive::Archive;
+use crate::symbols::SymbolIndex;
+use crate::tools::{PermissionMode, SkillRef, ToolContext, ToolRegistry};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -55,6 +57,47 @@ struct PendingCall {
 /// [`Agent::with_input_budget`].
 pub const DEFAULT_INPUT_BUDGET_TOKENS: u64 = 48_000;
 
+/// How old conversation turns leave the request view.
+///
+/// Folding keeps the full transcript (and [archive](crate::archive)) intact and
+/// only rewrites what is sent to the model: the system prompt, tool schemas and
+/// the most recent groups stay; older groups become a one-line-each archive
+/// block that the model can search.
+#[derive(Debug, Clone, Copy)]
+pub struct FoldConfig {
+    /// Fold at all. Off falls back to dropping the oldest turns.
+    pub enabled: bool,
+    /// Start folding when the request reaches this % of the input budget.
+    pub trigger_pct: u64,
+    /// Keep extra recent groups while they fit in this % of the budget
+    /// (floored at [`FoldConfig::keep_recent_groups`]).
+    pub target_pct: u64,
+    /// Interaction groups always kept verbatim.
+    pub keep_recent_groups: usize,
+}
+
+impl Default for FoldConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            // Let the agent use most of its window; folding is rare and the
+            // archive keeps everything recoverable.
+            trigger_pct: 92,
+            target_pct: 10,
+            keep_recent_groups: 5,
+        }
+    }
+}
+
+impl FoldConfig {
+    /// Clamp user-supplied percentages to a sane range.
+    pub fn with_percentages(mut self, trigger_pct: u64, target_pct: u64) -> Self {
+        self.trigger_pct = trigger_pct.clamp(50, 97);
+        self.target_pct = target_pct.clamp(1, self.trigger_pct);
+        self
+    }
+}
+
 pub struct Agent {
     provider: Arc<RotatingProvider>,
     registry: Arc<ToolRegistry>,
@@ -64,6 +107,10 @@ pub struct Agent {
     max_tokens: Option<u32>,
     /// Cap on system + tools + conversation tokens for one request.
     input_budget: u64,
+    /// Folding policy for old turns.
+    fold: FoldConfig,
+    /// Searchable view of the full transcript, shared with the archive tools.
+    archive: Arc<std::sync::Mutex<Archive>>,
     context: ToolContext,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -75,6 +122,8 @@ impl Agent {
         model: impl Into<String>,
         root: impl Into<std::path::PathBuf>,
     ) -> Self {
+        let root = root.into();
+        let archive = Arc::new(std::sync::Mutex::new(Archive::default()));
         Self {
             provider,
             registry,
@@ -83,12 +132,17 @@ impl Agent {
             max_steps: 24,
             max_tokens: None,
             input_budget: DEFAULT_INPUT_BUDGET_TOKENS,
+            fold: FoldConfig::default(),
             context: ToolContext {
-                root: root.into(),
+                root: root.clone(),
                 approvals: None,
                 ledger: None,
                 mode: PermissionMode::Ask,
+                archive: Some(archive.clone()),
+                symbols: Some(Arc::new(std::sync::Mutex::new(SymbolIndex::new(root)))),
+                skills: Vec::new(),
             },
+            archive,
             cancel: None,
         }
     }
@@ -135,6 +189,33 @@ impl Agent {
         self
     }
 
+    /// Use a custom folding policy for old turns.
+    pub fn with_folding(mut self, fold: FoldConfig) -> Self {
+        self.fold = fold;
+        self
+    }
+
+    /// Skills listed in the system prompt, loadable with the `read_skill` tool.
+    pub fn with_skills(mut self, skills: Vec<SkillRef>) -> Self {
+        self.context.skills = skills;
+        self
+    }
+
+    /// Enable or disable the project symbol index (`search_symbols` /
+    /// `read_symbol`). Off keeps the tools but they report the index is off.
+    pub fn with_symbol_index(mut self, enabled: bool) -> Self {
+        if enabled {
+            if self.context.symbols.is_none() {
+                self.context.symbols = Some(Arc::new(std::sync::Mutex::new(SymbolIndex::new(
+                    self.context.root.clone(),
+                ))));
+            }
+        } else {
+            self.context.symbols = None;
+        }
+        self
+    }
+
     /// Record pre-edit file contents so a frontend can offer per-hunk review.
     pub fn with_ledger(mut self, ledger: crate::changes::ChangeLedger) -> Self {
         self.context.ledger = Some(ledger);
@@ -157,6 +238,8 @@ impl Agent {
         mut messages: Vec<Message>,
         tx: Option<UnboundedSender<AgentEvent>>,
     ) -> Result<Vec<Message>, AgentError> {
+        // Set after a context-length rejection: fold harder and retry the step.
+        let mut aggressive_fold = false;
         for _step in 0..self.max_steps {
             if self.cancelled() {
                 let message = "stopped by user".to_string();
@@ -164,8 +247,14 @@ impl Agent {
                 return Err(AgentError::Other(message));
             }
 
-            // Build a request view: cap oversized tool results and trim old turns
-            // to fit the input budget. The saved history keeps everything.
+            // Refresh the archive view (ids stay stable: groups only append).
+            if let Ok(mut archive) = self.archive.lock() {
+                *archive = Archive::build(&messages);
+            }
+
+            // Build a request view: cap oversized tool results, then fold old
+            // groups into the archive so the live window fits the budget. The
+            // saved history keeps everything.
             let tools = self.registry.schemas();
             let overhead = estimate_tokens(self.system.as_deref().unwrap_or(""))
                 + tools
@@ -173,10 +262,11 @@ impl Agent {
                     .map(|tool| estimate_tokens(&serde_json::to_string(tool).unwrap_or_default()))
                     .sum::<u64>();
             let conversation_budget = self.input_budget.saturating_sub(overhead);
+            let view = self.request_view(&messages, conversation_budget, aggressive_fold);
             let request = ChatRequest {
                 model: self.model.clone(),
                 system: self.system.clone(),
-                messages: budgeted_messages(&messages, conversation_budget),
+                messages: view,
                 tools,
                 max_tokens: self.max_tokens,
                 temperature: None,
@@ -195,9 +285,29 @@ impl Agent {
             let mut calls: Vec<(String, String, serde_json::Value)> = Vec::new();
             let mut pending: HashMap<String, PendingCall> = HashMap::new();
             let mut order: Vec<String> = Vec::new();
+            let mut retry_step = false;
 
             while let Some(item) = events.next().await {
-                match item.map_err(AgentError::Provider)? {
+                let event = match item {
+                    Ok(event) => event,
+                    Err(err) => {
+                        // A context-length rejection means our estimate was low:
+                        // fold the older groups away and retry this step once.
+                        if !aggressive_fold && is_context_overflow(&err) {
+                            aggressive_fold = true;
+                            retry_step = true;
+                            emit(
+                                &tx,
+                                AgentEvent::Restart {
+                                    reason: "context window exceeded; folding older turns".into(),
+                                },
+                            );
+                            break;
+                        }
+                        return Err(AgentError::Provider(err));
+                    }
+                };
+                match event {
                     ChatEvent::Restart { reason } => {
                         text.clear();
                         calls.clear();
@@ -251,6 +361,9 @@ impl Agent {
 
             // Any tool call that never received a terminal event still gets a
             // best-effort input so the loop does not silently drop it.
+            if retry_step {
+                continue;
+            }
             for id in order.drain(..) {
                 if let Some(call) = pending.remove(&id) {
                     let input: serde_json::Value =
@@ -327,6 +440,82 @@ impl Agent {
         let message = format!("agent stopped after {} steps", self.max_steps);
         emit(&tx, AgentEvent::Error(message.clone()));
         Err(AgentError::Other(message))
+    }
+
+    /// Build the message view for one provider request.
+    ///
+    /// Under the trigger this is just the capped history. Above it, older
+    /// interaction groups are replaced by the archive block, keeping the system
+    /// prompt, tools and the newest groups verbatim. `aggressive` (used after a
+    /// provider rejected the request as too long) keeps only the newest group.
+    fn request_view(&self, messages: &[Message], budget: u64, aggressive: bool) -> Vec<Message> {
+        let capped = request_messages(messages);
+        if !self.fold.enabled {
+            return budgeted_messages(messages, budget);
+        }
+        let total: u64 = capped.iter().map(message_tokens).sum();
+        let trigger = budget.saturating_mul(self.fold.trigger_pct) / 100;
+        if !aggressive && total <= trigger {
+            return capped;
+        }
+
+        let archive = Archive::build(&capped);
+        let mut keep = if aggressive {
+            1
+        } else {
+            self.fold.keep_recent_groups
+        }
+        .min(archive.len());
+        if keep >= archive.len() {
+            // Nothing old enough to fold (or folding is off): fall back to the
+            // old drop-oldest behavior so the request still fits.
+            return budgeted_messages(messages, budget);
+        }
+
+        // Keep extra recent groups while the target allows it, so the live
+        // window stays as rich as possible without exceeding the target.
+        if !aggressive {
+            let target = budget.saturating_mul(self.fold.target_pct) / 100;
+            let mut kept_tokens: u64 = archive.groups[archive.len() - keep..]
+                .iter()
+                .flat_map(|group| group.messages.iter())
+                .map(message_tokens)
+                .sum();
+            while keep < archive.len() {
+                let next = &archive.groups[archive.len() - keep - 1];
+                let next_tokens: u64 = next.messages.iter().map(message_tokens).sum();
+                if kept_tokens + next_tokens > target {
+                    break;
+                }
+                kept_tokens += next_tokens;
+                keep += 1;
+            }
+        }
+
+        let folded = archive.len() - keep;
+        let mut out = Vec::with_capacity(capped.len() - folded + 1);
+        out.push(Message::user(archive.block(folded)));
+        for group in &archive.groups[folded..] {
+            out.extend(group.messages.iter().cloned());
+        }
+
+        let after: u64 = out.iter().map(message_tokens).sum();
+        tracing::info!(
+            folded,
+            kept = keep,
+            before = total,
+            after,
+            budget,
+            "folded conversation context"
+        );
+
+        // Hard cap: if folding to the floor still does not fit, drop the oldest
+        // kept groups as a last resort.
+        let hard_cap = budget.saturating_mul(97) / 100;
+        if after > hard_cap {
+            return budgeted_messages(&out, hard_cap);
+        }
+        out
     }
 }
 
@@ -418,6 +607,24 @@ fn cap_tool_result(content: &str) -> String {
 
 fn message_tokens(message: &Message) -> u64 {
     estimate_tokens(&serde_json::to_string(message).unwrap_or_default())
+}
+
+/// Whether a provider error looks like "the request was longer than the model's
+/// context window" (so folding and retrying may help).
+fn is_context_overflow(err: &ProviderError) -> bool {
+    let text = err.to_string().to_lowercase();
+    [
+        "context length",
+        "context window",
+        "too many tokens",
+        "maximum context",
+        "prompt is too long",
+        "reduce the length",
+        "token limit",
+        "exceeds the maximum",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
 }
 
 /// Cap tool results, then drop the oldest turns until the request fits
