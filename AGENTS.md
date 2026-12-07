@@ -419,8 +419,11 @@ redirects the config dir (the harness uses a temp one).
   visuals (pure-black surfaces + thicker strokes when high contrast) and calls
   `ctx.set_zoom_factor(text_scale)`. Headless tests (in `app.rs`) drive Tab/Shift+Tab
   focus order, assert icon buttons and text inputs are reachable, and that
-  **Escape releases focus** (no trap). Still open: a manual keyboard-only
-  walkthrough of every surface.
+  **Escape releases focus** (no trap). A single foreground pass
+  (`paint_focus_ring` at the end of `update`) draws an accent ring around whatever
+  widget has keyboard focus, so even custom-painted controls (tabs, file/session
+  rows, composer labels) show focus. The walkthrough is documented in
+  `docs/ACCESSIBILITY.md`.
 - **Home dashboard** (`home_dashboard`): the search bar sits **above** the
   columns, aligned with the sessions list (placeholder `Search sessions in
   <folder>`). Left rail = **Projects** (header label + `FolderPlus` button, then

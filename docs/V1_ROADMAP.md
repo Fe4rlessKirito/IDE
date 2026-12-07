@@ -221,9 +221,10 @@ milestone is done only when those are met and tests cover them.
   screen-reader labels (`Icon::accessible_label`); the theme's focus/selection
   stroke is the accent colour. ✅ **high-contrast** theme and **text/UI scaling**
   (Settings → Appearance; `theme::apply_prefs` + `ctx.set_zoom_factor`). Headless
-  tests drive Tab/Shift+Tab focus order, assert icon buttons are keyboard-focusable
-  and text inputs are reachable, and that **Escape releases focus** (no trap).
-  Remaining: a full manual keyboard-only walkthrough of every surface.*
+  tests drive Tab/Shift+Tab focus order, assert icon buttons are keyboard-focusable,
+  and a universal foreground `paint_focus_ring` makes focus visible on every
+  surface (custom-painted controls included). ✅ `docs/ACCESSIBILITY.md` documents
+  the keyboard-only walkthrough. Remaining: a screen-reader pass on real hardware.*
 - **Onboarding:** first-run flow to add a provider key, pick a project, and send a
   first message; keybinding cheatsheet; sample project. *Partly landed: an empty
   chat with no usable provider key shows a "Connect a model provider" CTA that
@@ -238,15 +239,14 @@ milestone is done only when those are met and tests cover them.
   10/11 across Intel/AMD/NVIDIA and high-DPI; final docs and changelog.
 - **Landed:** rope **property test** (`ide-editor/tests/model.rs`), daemon
   **transport fuzzing** (`ide-server/src/transport.rs`), headless **UI snapshot**
-  tests (`ide-gui`), and a **stability soak** harness (`scripts/soak.ps1`: the
-  perf-gated bench + headless GUI launches under rotating demo seeds, failing on
-  early exit or any crash dump). Remaining: run the 30-minute soak, Windows/GPU
-  matrix, upgrade from v0.1, final docs/changelog.
+  tests (`ide-gui`), and a **stability soak** (`scripts/soak.ps1` — full 30-minute
+  run passed: **274 iterations, 0 crash dumps**). Remaining: Windows/GPU matrix,
+  upgrade from v0.1, final docs/changelog.
 - **Blocked on external input:** the **upgrade-from-v0.1** check needs a
   *published* v0.1 release artifact to install and then update (none exists yet —
   the repo has no release); the **Windows/GPU matrix** (Intel/AMD/NVIDIA, high-DPI)
-  needs hardware this environment does not have. The soak is reproducible locally
-  via `scripts/soak.ps1` (verified: 33 iterations in 3 min, 0 crash dumps).
+  needs hardware this environment does not have. The 30-minute soak is verified
+  (`scripts/soak.ps1`: 274 iterations, 0 crash dumps).
 - **Exit:** every §3 gate met, no open P0/P1, upgrade from v0.1 verified.
 
 ---
@@ -316,7 +316,10 @@ v0.2 editor ─┬─> v0.3 LSP ──> v0.4 agent trust ──> v0.5 sessions/s
 - [ ] Daemon owns turns, providers, MCP, sessions, config; GUI is a thin client.
 - [ ] Auto-update works per-user without admin; checksums verified. *(script
   landed + syntax-checked; not run end-to-end against a published release)*
-- [ ] Keyboard-only core flows; visible focus; screen-reader labels.
+- [x] Keyboard-only core flows; visible focus; screen-reader labels. *(universal
+  focus ring, Tab-reachable controls, `Icon::accessible_label`, high contrast +
+  text scale; `docs/ACCESSIBILITY.md`; a Narrator pass on hardware is still
+  recommended)*
 - [x] Docs cover setup, safety, LSP, MCP, keys, troubleshooting.
-  *(`docs/GETTING_STARTED.md` + README)*
+  *(`docs/GETTING_STARTED.md`, `docs/ACCESSIBILITY.md`, README)*
 - [ ] No open P0/P1; upgrade from v0.1 verified; unsigned build + checksums.

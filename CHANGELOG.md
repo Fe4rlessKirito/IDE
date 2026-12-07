@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Universal keyboard focus ring** — a single foreground pass
+  (`paint_focus_ring` at the end of `update`) draws an accent ring around whatever
+  control has keyboard focus, so even custom-painted controls (tabs, file/session
+  rows, composer labels) are visible while navigating by keyboard. A headless test
+  asserts the ring paints only when something is focused.
+- **`docs/ACCESSIBILITY.md`** — the keyboard-only walkthrough for Home, editing,
+  Settings and dialogs, the accessibility guarantees, and the automated coverage.
 - **High-contrast theme + text scaling** — Settings → Appearance gains a **High
   contrast** toggle (pure-black surfaces, brighter borders/text, thicker focus
   strokes) and a **Text size** slider (0.8×–1.6×) that zooms the whole UI. Both

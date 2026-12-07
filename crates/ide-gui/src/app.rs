@@ -8933,6 +8933,10 @@ impl eframe::App for RushApp {
         self.find_bar(ctx);
         self.error_pill(ctx);
 
+        // One foreground pass gives every focused control (including custom-
+        // painted ones) a visible focus ring for keyboard navigation.
+        paint_focus_ring(ctx);
+
         // Poll the shell while the terminal tab is visible; egui otherwise
         // sleeps between input events and would never drain the PTY.
         if self.show_extras
@@ -9716,6 +9720,33 @@ fn parse_version(text: &str) -> Vec<u64> {
 /// Whether release `candidate` is newer than the running `current` version.
 fn is_newer_version(candidate: &str, current: &str) -> bool {
     parse_version(candidate) > parse_version(current)
+}
+
+/// Paint a visible focus ring around the keyboard-focused widget, whatever it
+/// is. Many of the app's controls are custom-painted (chat/tool tabs, file and
+/// session rows, composer labels) and give no visual focus hint of their own, so
+/// one foreground pass covers every surface for a keyboard-only walkthrough.
+fn paint_focus_ring(ctx: &egui::Context) {
+    let Some(id) = ctx.memory(|memory| memory.focused()) else {
+        return;
+    };
+    let Some(response) = ctx.read_response(id) else {
+        return;
+    };
+    let rect = response.rect;
+    if rect.width() < 1.0 || rect.height() < 1.0 {
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("rush-focus-ring"),
+    ));
+    painter.rect_stroke(
+        rect.expand(2.0),
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(2.0, theme::ACCENT),
+        egui::StrokeKind::Outside,
+    );
 }
 
 /// File names under `root` that contain `query` (case-insensitive), capped at
@@ -11854,5 +11885,36 @@ mod tests {
         // Escape releases focus — no trap.
         let _ = render(&ctx, &base, vec![escape_event()], &mut text);
         assert_eq!(ctx.memory(|m| m.focused()), None);
+    }
+
+    /// The universal focus ring paints only when a control is focused (and never
+    /// panics otherwise), so a keyboard user can always see where focus is.
+    #[test]
+    fn focus_ring_paints_only_when_something_is_focused() {
+        let base = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        fn shape_count(ctx: &egui::Context, base: &egui::RawInput, request: bool) -> usize {
+            let out = ctx.run(base.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.button("focusable");
+                    if request {
+                        response.request_focus();
+                    }
+                    paint_focus_ring(ctx);
+                });
+            });
+            out.shapes.len()
+        }
+        let unfocused = shape_count(&egui::Context::default(), &base, false);
+        let focused = shape_count(&egui::Context::default(), &base, true);
+        assert!(
+            focused > unfocused,
+            "focused control must add a focus ring ({focused} vs {unfocused})"
+        );
     }
 }
