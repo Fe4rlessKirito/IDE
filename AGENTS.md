@@ -60,8 +60,8 @@ powershell -ExecutionPolicy Bypass -File scripts/soak.ps1        # stability soa
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # dist/ zip
 ```
 
-CI: `.github/workflows/ci.yml` (windows-latest) builds all targets, runs
-`cargo test --workspace`, then the perf gate.
+CI: `.github/workflows/ci.yml` (windows-latest) runs **clippy** (`-D warnings`),
+builds all targets, runs `cargo test --workspace`, then the perf gate.
 
 Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
 `shot-tabs.png`, `shot-icons.png`, …) and are gitignored (`shot*.png`,

@@ -354,6 +354,9 @@
 
 ### Changed
 
+- **CI enforces clippy** — `.github/workflows/ci.yml` now installs the clippy
+  component and runs `cargo clippy --workspace --all-targets -- -D warnings`
+  before the build. The workspace is clippy-clean (0 warnings).
 - **Idle memory brought under the §3 gate** — dropping egui's bundled **emoji
   fonts** (NotoEmoji + emoji-icon, several MB of face data + atlas) cut the idle
   working set from **343 MB to 285 MB** (budget 300 MB). `scripts/check-gates.ps1`
