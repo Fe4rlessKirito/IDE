@@ -9,7 +9,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # Pinned in rust-toolchain.toml; keep the two in sync so an upstream
       # stable release cannot break the build between commits.
