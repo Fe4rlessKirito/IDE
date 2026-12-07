@@ -80,11 +80,14 @@ warm cache unless noted.
 in CI). Stability `scripts/soak.ps1 -Minutes 30` → **274 iterations, 0 crash
 dumps**. Transport fuzzed (`ide-server/src/transport.rs`). Startup/memory gate
 `scripts/check-gates.ps1` (the GUI logs first-frame time to
-`<config>/startup_ms.txt`): **cold 552 ms** (budget 1.2 s) ✅, **warm 281 ms**
+`<config>/startup_ms.txt`): **cold 620 ms** (budget 1.2 s) ✅, **warm 283 ms**
 (budget 300 ms) ✅ — a fast single-shot daemon connect (`connect_once`) removed a
-~1 s startup stall — but **idle memory 360 MB** (budget 300 MB) ❌, dominated by
-the wgpu/Vulkan driver on this host and needing re-measurement on the target
-laptop. Search is capped (50k files / 5k hits) with ignore rules; session search
+~1 s startup stall — but **idle memory 343 MB** (budget 300 MB) ❌. The idle
+working set is the **Vulkan driver**: on this host the GL backend idles at 117 MB
+but **renders black** (unusable) and the DX12 backend is unavailable, so Vulkan is
+the only working backend; `desired_maximum_frame_latency = 1` trims it ~17 MB.
+The memory gate needs the Windows/GPU matrix (a lighter driver) to re-measure.
+Search is capped (50k files / 5k hits) with ignore rules; session search
 is over the in-memory list. Typing/large-file/scroll rest on the editor bench
 (per-frame layout is viewport-only).
 

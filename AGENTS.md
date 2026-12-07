@@ -591,6 +591,11 @@ redirects the config dir (the harness uses a temp one).
   running app). When a `ide-core` change must reach `rush.exe`, force it: delete
   `target/release/deps/*ide_core*` (and `*ide_app*`) before the build, then
   confirm the log prints `Compiling ide-core`.
+- **GPU backend memory (this host, AMD RX 7900)**: wgpu's **Vulkan** backend idles
+  at ~343 MB (driver-bound), the **GL** backend at ~117 MB but **renders a black
+  window** (unusable), and **DX12** is unavailable in this wgpu build. So the GUI
+  stays on the platform default (Vulkan); `WGPU_BACKEND` can force another. The
+  §3 idle-memory gate (<300 MB) is not met here and needs a lighter driver.
 - Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom

@@ -36,12 +36,17 @@ fn main() -> eframe::Result<()> {
         .with_writer(logbuf::make_writer())
         .init();
 
-    let options = eframe::NativeOptions {
+    let make_options = || eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([960.0, 600.0])
             .with_title("Rush IDE")
             .with_decorations(false),
+        // Fewer buffered frames lowers the swapchain memory (§3 idle-memory gate).
+        wgpu_options: egui_wgpu::WgpuConfiguration {
+            desired_maximum_frame_latency: Some(1),
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -52,7 +57,7 @@ fn main() -> eframe::Result<()> {
 
     eframe::run_native(
         "Rush IDE",
-        options,
+        make_options(),
         Box::new(move |cc| Ok(Box::new(RushApp::new(cc, initial.clone())))),
     )
 }
