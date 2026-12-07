@@ -753,10 +753,23 @@ impl RushApp {
         theme::apply(&cc.egui_ctx);
         round_window_corners(cc);
 
-        let core = Core::boot().unwrap_or_else(|err| {
-            tracing::error!(error = %err, "core boot failed, using defaults");
-            Core::from_config(Config::with_defaults())
-        });
+        let core = {
+            // In daemon mode the daemon owns providers, so the GUI boots a thin
+            // core (no provider runtimes) and only builds them if it must fall
+            // back to in-process turns (below).
+            let daemon_on = daemon_enabled();
+            if daemon_on {
+                Core::boot_thin().unwrap_or_else(|err| {
+                    tracing::error!(error = %err, "core boot failed, using defaults");
+                    Core::from_config_thin(Config::with_defaults())
+                })
+            } else {
+                Core::boot().unwrap_or_else(|err| {
+                    tracing::error!(error = %err, "core boot failed, using defaults");
+                    Core::from_config(Config::with_defaults())
+                })
+            }
+        };
         // Apply the saved accessibility preferences (high contrast / text scale).
         theme::apply_prefs(
             &cc.egui_ctx,
@@ -1008,6 +1021,8 @@ impl RushApp {
             if app.daemon_client.is_none() {
                 tracing::warn!("daemon unavailable; falling back to in-process turns");
                 app.daemon = false;
+                // The core booted thin; build providers for in-process turns.
+                app.core.reload_providers();
             }
         }
 
@@ -1483,6 +1498,10 @@ impl RushApp {
         std::thread::sleep(std::time::Duration::from_millis(400));
         self.daemon_client = self.connect_or_spawn_daemon();
         self.daemon = self.daemon_client.is_some();
+        if !self.daemon {
+            // Daemon gone: make sure the core can run in-process turns.
+            self.core.reload_providers();
+        }
     }
 
     /// Persist the config in-process and, in daemon mode, push it to the daemon
@@ -6487,11 +6506,8 @@ impl RushApp {
         let busy = self.busy;
         let mut empty_action: Option<EmptyChoice> = None;
         // Whether the active provider has a usable key (drives the onboarding CTA).
-        let provider_ready = self
-            .core
-            .probe_credentials(&self.provider_id)
-            .and_then(|creds| creds.api_key)
-            .is_some();
+        // Reads config/env only, so it works with a thin core.
+        let provider_ready = self.core.provider_has_key(&self.provider_id);
 
         // The transcript fills the whole column; the composer floats on an
         // opaque rounded tray pinned to the bottom, so messages slide behind it.

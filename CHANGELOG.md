@@ -10,10 +10,12 @@
   past the §3 budgets (`-ColdMs 1200 -WarmMs 300 -IdleMb 300`). Measured here:
   cold **620 ms** ✅, warm **283 ms** ✅ (a fast single-shot daemon connect,
   `CoreClient::connect_once`, removed a ~1 s startup stall), idle memory
-  **343 MB** ❌. The idle working set is the Vulkan driver — GL idles at 117 MB but
-  renders black and DX12 is unavailable here; `desired_maximum_frame_latency = 1`
-  (via the new non-workspace dep `egui-wgpu`) trims ~17 MB. The memory gate needs
-  a lighter driver (the GPU matrix) to re-measure.
+  **343 MB** ❌. The idle working set is the Vulkan driver — a **bare eframe window**
+  (`ide-gui/examples/minimal.rs`) idles at **361 MB**, more than the full app, so
+  the app contributes ~0; GL idles at 117 MB but renders black and DX12 is
+  unavailable here; `desired_maximum_frame_latency = 1` (via the `egui-wgpu`
+  workspace dep) trims ~17 MB. The memory gate needs a lighter driver (the GPU
+  matrix) to re-measure.
 - **Recent-projects ordering + per-file scroll restore** — Home's Projects rail
   now orders by most-recently-opened (`sort_recent`). Each open file's editor
   scroll offset is remembered (`UiPrefs::file_scroll`, keyed by path) and restored
@@ -313,6 +315,11 @@
 
 ### Changed
 
+- **GUI boots a thin core in daemon mode** — `Core::boot_thin` builds config +
+  skills but **no provider runtimes**; the daemon owns providers (turns, models,
+  probe, account status). The GUI builds providers (`reload_providers`) only if
+  the daemon turns out to be unavailable and it must run in-process. The onboarding
+  key check reads config/env (`Core::provider_has_key`), not the provider pool.
 - **Daemon is the sole provider owner in daemon mode** — the GUI's model listing
   and Test connection no longer fall back to an in-process provider client when
   the daemon is enabled; they go only over the pipe (`models`/`probe`). The

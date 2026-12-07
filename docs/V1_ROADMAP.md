@@ -86,7 +86,10 @@ dumps**. Transport fuzzed (`ide-server/src/transport.rs`). Startup/memory gate
 working set is the **Vulkan driver**: on this host the GL backend idles at 117 MB
 but **renders black** (unusable) and the DX12 backend is unavailable, so Vulkan is
 the only working backend; `desired_maximum_frame_latency = 1` trims it ~17 MB.
-The memory gate needs the Windows/GPU matrix (a lighter driver) to re-measure.
+**Decisive:** a **bare eframe window** (`ide-gui/examples/minimal.rs`) idles at
+**361 MB** — more than the full app — so the app itself contributes ~0 and no app
+change can reach 300 MB on this host; the memory gate needs the Windows/GPU matrix
+(a lighter driver) to re-measure.
 Search is capped (50k files / 5k hits) with ignore rules; session search
 is over the in-memory list. Typing/large-file/scroll rest on the editor bench
 (per-frame layout is viewport-only).
@@ -220,8 +223,11 @@ milestone is done only when those are met and tests cover them.
   **server-side** so the API key never leaves the daemon). **In daemon mode the
   GUI has no provider fallback** — probe/model reads go only over the pipe; the
   in-process provider client is used only when the daemon is disabled
-  (`RUSH_DAEMON=0` / the demo harness). ✅ transport supports **async handlers**.
-  Config edits still reach the daemon via `set_config`.
+  (`RUSH_DAEMON=0` / the demo harness); in daemon mode the GUI boots a **thin
+  core** (`Core::boot_thin` — config + skills, **no provider runtimes**) and only
+  calls `reload_providers` if it must fall back to in-process turns. ✅ transport
+  supports **async handlers**. Config edits still reach the daemon via
+  `set_config`.
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
   ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
   "Show logs"). Remaining: opt-in log sharing.

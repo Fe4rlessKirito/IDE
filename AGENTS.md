@@ -252,7 +252,10 @@ redirects the config dir (the harness uses a temp one).
   status string and never sends the API key back. **In daemon mode the GUI has no
   provider fallback for these reads** — they go only over the pipe; the in-process
   provider client is used only when the daemon is disabled (`RUSH_DAEMON=0` / the
-  demo harness).
+  demo harness). In daemon mode the GUI boots a **thin core** (`Core::boot_thin`:
+  config + skills, no provider runtimes) and builds them (`reload_providers`) only
+  if it must fall back to in-process turns; the onboarding key check uses
+  `Core::provider_has_key` (config/env).
   `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
   `Core::agent(..).run` on the runtime with the requested mode, tags the turn with

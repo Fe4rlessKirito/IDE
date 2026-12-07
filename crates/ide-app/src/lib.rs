@@ -54,6 +54,49 @@ impl Core {
         Self::from_config_with_root(config, Config::dir().join("sessions"))
     }
 
+    /// Boot without building provider runtimes (the thin-client path: the daemon
+    /// owns providers). [`Core::reload_providers`] rebuilds them if an in-process
+    /// turn is later needed (e.g. the daemon turns out to be unavailable).
+    pub fn boot_thin() -> Result<Self, CoreInitError> {
+        let config = Config::load_or_default();
+        tracing::info!(
+            config = %Config::path().display(),
+            providers = config.providers.len(),
+            thin = true,
+            "core booted"
+        );
+        Ok(Self::from_config_thin(config))
+    }
+
+    pub fn from_config_thin(config: Config) -> Self {
+        let sessions_root = Config::dir().join("sessions");
+        let skills = SkillSet::discover(&config.skills_dirs);
+        Self {
+            config,
+            registry: ProviderRegistry::from_config(&[]),
+            providers: HashMap::new(),
+            skills,
+            tools: Arc::new(ToolRegistry::with_builtins()),
+            sessions: HashMap::new(),
+            sessions_root,
+        }
+    }
+
+    /// Whether a provider has a usable API key, read from config/env only (no
+    /// provider runtime needed — safe for a thin core).
+    pub fn provider_has_key(&self, id: &str) -> bool {
+        let Some(provider) = self.config.provider(id) else {
+            return false;
+        };
+        provider.accounts.iter().any(|account| {
+            account.api_key.is_some()
+                || account
+                    .api_key_env
+                    .as_deref()
+                    .is_some_and(|env| std::env::var_os(env).is_some())
+        })
+    }
+
     pub fn from_config_with_root(config: Config, sessions_root: PathBuf) -> Self {
         let (registry, providers) = Self::build_providers(&config);
         let skills = SkillSet::discover(&config.skills_dirs);
@@ -603,6 +646,40 @@ mod tests {
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, session.id);
         assert_eq!(sessions[0].messages[0].text_content(), "m99");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn thin_core_holds_no_providers_but_keeps_config() {
+        let core = Core::from_config_thin(Config::default());
+        assert!(core.provider_ids().is_empty());
+        // A thin core still exposes the config (source of truth for the GUI).
+        assert_eq!(core.config().ui.text_scale, 1.0);
+    }
+
+    #[test]
+    fn provider_has_key_reads_config_and_env() {
+        let root = temp_root("haskey");
+        let mut config = Config::with_defaults();
+        // Default providers have no accounts → no key.
+        let core = Core::from_config_with_root(config.clone(), root.clone());
+        assert!(!core.provider_has_key("anthropic"));
+        assert!(!core.provider_has_key("ghost"));
+
+        // Add an account whose key comes from an env var we set.
+        let account: ide_core::config::AccountConfig = serde_json::from_str(
+            r#"{ "id": "00000000-0000-0000-0000-000000000001", "label": "test", "api_key_env": "RUSH_TEST_KEY" }"#,
+        )
+        .unwrap();
+        config
+            .provider_mut("anthropic")
+            .unwrap()
+            .accounts
+            .push(account);
+        std::env::set_var("RUSH_TEST_KEY", "secret");
+        let core = Core::from_config_with_root(config, root.clone());
+        assert!(core.provider_has_key("anthropic"));
+        std::env::remove_var("RUSH_TEST_KEY");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
