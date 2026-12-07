@@ -248,9 +248,10 @@ redirects the config dir (the harness uses a temp one).
   (list models / test connectivity server-side / per-account health, all of which
   await the network); the `rushd` bin holds the daemon behind a
   **`tokio::sync::Mutex`** so its handler can await. `probe` returns a human
-  status string and never sends the API key back. The GUI's model listing and
-  Test connection prefer these over the pipe and fall back to the in-process
-  provider client.
+  status string and never sends the API key back. **In daemon mode the GUI has no
+  provider fallback for these reads** — they go only over the pipe; the in-process
+  provider client is used only when the daemon is disabled (`RUSH_DAEMON=0` / the
+  demo harness).
   `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
   `Core::agent(..).run` on the runtime with the requested mode, tags the turn with

@@ -4497,46 +4497,48 @@ impl RushApp {
 
     fn start_probe(&mut self) {
         let id = self.settings_provider.clone();
-        if self.core.provider_client(&id).is_none() {
+        if self.core.provider_config(&id).is_none() {
             self.probe_status = Some((id, "unknown provider".into()));
-            return;
-        }
-        if self.core.probe_credentials(&id).is_none() {
-            self.probe_status = Some((id, "no API key configured".into()));
             return;
         }
 
         let model = self.model.clone();
         let tx = self.probe_tx.clone();
-        let via_daemon = self.daemon;
-        let client = self.core.provider_client(&id);
-        let credentials = self.core.probe_credentials(&id);
         self.probe_status = Some((id.clone(), "testing…".into()));
 
-        self.rt.spawn(async move {
-            // Prefer the daemon (the key stays server-side); fall back to the
-            // in-process provider client.
-            if via_daemon {
-                if let Ok(mut daemon) =
-                    ide_server::proto::CoreClient::connect(ide_server::transport::DEFAULT_PIPE)
-                        .await
+        if self.daemon {
+            // Thin client: the daemon owns the providers, so it runs the probe
+            // and the API key never leaves the daemon. No in-process fallback.
+            self.rt.spawn(async move {
+                let result = match ide_server::proto::CoreClient::connect(
+                    ide_server::transport::DEFAULT_PIPE,
+                )
+                .await
                 {
-                    match daemon.probe(&id, &model).await {
-                        Ok(message) => {
-                            let _ = tx.send((id, message));
-                            return;
-                        }
-                        Err(_) => {}
-                    }
-                }
-            }
-            let result = match (client, credentials) {
-                (Some(client), Some(credentials)) => match client.probe(&credentials, &model).await
-                {
-                    Ok(message) => message,
+                    Ok(mut daemon) => match daemon.probe(&id, &model).await {
+                        Ok(message) => message,
+                        Err(err) => format!("error: {err}"),
+                    },
                     Err(err) => format!("error: {err}"),
-                },
-                _ => "no provider client available".to_string(),
+                };
+                let _ = tx.send((id, result));
+            });
+            return;
+        }
+
+        // In-process mode (`RUSH_DAEMON=0` / the demo harness).
+        let Some(client) = self.core.provider_client(&id) else {
+            self.probe_status = Some((id, "unknown provider".into()));
+            return;
+        };
+        let Some(credentials) = self.core.probe_credentials(&id) else {
+            self.probe_status = Some((id, "no API key configured".into()));
+            return;
+        };
+        self.rt.spawn(async move {
+            let result = match client.probe(&credentials, &model).await {
+                Ok(message) => message,
+                Err(err) => format!("error: {err}"),
             };
             let _ = tx.send((id, result));
         });
@@ -4546,13 +4548,13 @@ impl RushApp {
     /// the Integrations manager because the provider has no API key yet.
     fn fetch_models(&mut self) -> bool {
         let id = self.provider_id.clone();
-        if self.core.provider_client(&id).is_none() {
+        if self.core.provider_config(&id).is_none() {
             self.report_error("unknown provider");
             return false;
         }
-        if self.core.probe_credentials(&id).is_none() {
-            // No key for this provider yet. There are no accounts — take the
-            // user to the Integrations manager to connect it.
+        if !self.daemon && self.core.probe_credentials(&id).is_none() {
+            // In-process mode with no key. There are no accounts — take the user
+            // to the Integrations manager to connect it.
             self.open_integrations_for(&id);
             return true;
         }
@@ -4561,26 +4563,29 @@ impl RushApp {
         false
     }
 
-    /// Fetch a provider's model list, preferring the daemon (thin client) and
-    /// falling back to the in-process provider client.
+    /// Fetch a provider's model list. In daemon mode this is always over the pipe
+    /// (the daemon owns the providers); the in-process provider client is used
+    /// only when the daemon is disabled.
     fn spawn_models_fetch(&mut self, id: &str) {
         let tx = self.models_tx.clone();
         let id = id.to_string();
-        let via_daemon = self.daemon;
+        if self.daemon {
+            self.rt.spawn(async move {
+                let result = match ide_server::proto::CoreClient::connect(
+                    ide_server::transport::DEFAULT_PIPE,
+                )
+                .await
+                {
+                    Ok(mut daemon) => daemon.list_models(&id).await,
+                    Err(err) => Err(err.to_string()),
+                };
+                let _ = tx.send((id, result));
+            });
+            return;
+        }
         let client = self.core.provider_client(&id);
         let credentials = self.core.probe_credentials(&id);
         self.rt.spawn(async move {
-            if via_daemon {
-                if let Ok(mut daemon) =
-                    ide_server::proto::CoreClient::connect(ide_server::transport::DEFAULT_PIPE)
-                        .await
-                {
-                    if let Ok(models) = daemon.list_models(&id).await {
-                        let _ = tx.send((id, Ok(models)));
-                        return;
-                    }
-                }
-            }
             let result = match (client, credentials) {
                 (Some(client), Some(credentials)) => client
                     .list_models(&credentials)
@@ -4656,12 +4661,13 @@ impl RushApp {
         if self.models_fetching.contains(id) || self.models_cache.contains_key(id) {
             return;
         }
-        let Some(_client) = self.core.provider_client(id) else {
+        if self.core.provider_config(id).is_none() {
             return;
-        };
-        let Some(_credentials) = self.core.probe_credentials(id) else {
+        }
+        // In-process mode needs a usable key; in daemon mode the daemon decides.
+        if !self.daemon && self.core.probe_credentials(id).is_none() {
             return;
-        };
+        }
         self.models_fetching.insert(id.to_string());
         self.spawn_models_fetch(id);
     }

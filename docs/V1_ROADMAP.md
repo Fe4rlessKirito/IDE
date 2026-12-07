@@ -74,6 +74,16 @@ warm cache unless noted.
 | Stability | 30-minute soak + fuzz: zero panics; any panic writes a local dump |
 | Memory | idle < 300 MB; a 10 MB file < 600 MB total |
 
+**Gate status (verified locally).** Editor perf gate `scripts/check-perf.ps1` →
+`PERF OK` (rope insert **0.30–0.77 µs** flat 1k→100k lines vs String 0.36→36.7 µs;
+10 MB open **4.6 ms**; budgets in `ide-editor/examples/editor_bench.rs`, enforced
+in CI). Stability `scripts/soak.ps1 -Minutes 30` → **274 iterations, 0 crash
+dumps**. Transport fuzzed (`ide-server/src/transport.rs`). Search is capped
+(50k files scanned / 5k hits) with ignore rules applied; session search is over
+the in-memory list. Startup and memory are measured by launching the release
+build; the typing/large-file/scroll gates rest on the editor bench (per-frame
+layout is viewport-only).
+
 ---
 
 ## 4. Non-goals for 1.0
@@ -200,10 +210,11 @@ milestone is done only when those are met and tests cover them.
   provider clients for turns. ✅ **model listing + connectivity probe + account
   status over the pipe** (`models` / `probe` / `account_status` via
   `Daemon::dispatch_async`; the daemon uses a `tokio::sync::Mutex`; `probe` runs
-  **server-side** so the API key never leaves the daemon; the GUI prefers the pipe
-  and falls back in-process). ✅ transport supports **async handlers** (the
-  prerequisite for async daemon methods). Config edits still reach the daemon via
-  `set_config`; provider credential *reads* remain in-process only as a fallback.
+  **server-side** so the API key never leaves the daemon). **In daemon mode the
+  GUI has no provider fallback** — probe/model reads go only over the pipe; the
+  in-process provider client is used only when the daemon is disabled
+  (`RUSH_DAEMON=0` / the demo harness). ✅ transport supports **async handlers**.
+  Config edits still reach the daemon via `set_config`.
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
   ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
   "Show logs"). Remaining: opt-in log sharing.

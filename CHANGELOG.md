@@ -303,6 +303,10 @@
 
 ### Changed
 
+- **Daemon is the sole provider owner in daemon mode** — the GUI's model listing
+  and Test connection no longer fall back to an in-process provider client when
+  the daemon is enabled; they go only over the pipe (`models`/`probe`). The
+  in-process provider client is used only with `RUSH_DAEMON=0` / the demo harness.
 - **Session store is now an append-only log** — each project writes
   `sessions/<project>.jsonl` (one `Session` per line); the list is rebuilt by
   replaying the log (last write per id wins), a legacy `.json` array is migrated
