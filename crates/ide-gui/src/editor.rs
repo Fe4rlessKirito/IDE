@@ -58,14 +58,19 @@ pub struct EditorState {
     /// changes — so scrolling/repainting doesn't re-highlight and re-lay out the
     /// entire file every frame.
     galley: Option<CachedGalley>,
+    /// The caret seen last frame; reveal only runs when it moves, so scrolling
+    /// away from a stationary caret is not snapped back.
+    last_head: usize,
 }
 
-/// A cached highlight+layout of the whole buffer (see [`EditorState::galley`]).
+/// A cached highlight+layout of a line range (see [`EditorState::galley`]).
 #[derive(Debug, Clone)]
 struct CachedGalley {
     revision: u64,
     language: Language,
     ppp_bits: u32,
+    first_line: usize,
+    last_line: usize,
     galley: std::sync::Arc<egui::Galley>,
 }
 
@@ -661,29 +666,13 @@ pub fn show(
         }
     }
 
-    // Lay out the (possibly updated) text — cached across frames unless the
-    // text, language or zoom changed.
-    let ppp_bits = ui.ctx().pixels_per_point().to_bits();
-    let revision = text.revision();
-    let galley = if let Some(cached) = state.galley.as_ref().filter(|cached| {
-        cached.revision == revision && cached.language == language && cached.ppp_bits == ppp_bits
-    }) {
-        cached.galley.clone()
-    } else {
-        let source = text.text();
-        let mut job = highlight::highlight(&source, language);
-        job.wrap.max_width = f32::INFINITY;
-        let galley = ui.fonts(|fonts| fonts.layout_job(job));
-        state.galley = Some(CachedGalley {
-            revision,
-            language,
-            ppp_bits,
-            galley: galley.clone(),
-        });
-        galley
-    };
-    let content = galley.size() + Vec2::new(gutter + pad * 2.0, pad * 2.0);
-    let max_scroll = (content - viewport).max(Vec2::ZERO);
+    // Viewport-only layout: highlight and lay out **just the visible line
+    // range**, so a keystroke rebuilds ~40 lines, not the whole buffer.
+    let font = FontId::monospace(13.0);
+    let line_h = ui.fonts(|fonts| fonts.row_height(&font)).max(1.0);
+    let total_lines = text.len_lines().max(1);
+    let content_h = total_lines as f32 * line_h + pad * 2.0;
+    let max_scroll_y = (content_h - viewport.y).max(0.0);
 
     if response.hovered() {
         let delta = ui.input(|i| i.raw_scroll_delta);
@@ -691,33 +680,90 @@ pub fn show(
         state.scroll.y -= delta.y;
     }
 
-    // Reveal the primary caret.
-    let reveal = caret_rect(&galley, state.primary_head());
-    let base = Vec2::new(gutter + pad, pad);
-    let caret_screen = reveal.translate(base + outer.min.to_vec2() - state.scroll);
-    if caret_screen.top() < outer.top() + 4.0 {
-        state.scroll.y -= outer.top() + 4.0 - caret_screen.top();
+    // Reveal the primary caret by line math (works even when it is off-screen),
+    // but only when it moved — otherwise wheel-scrolling away from a stationary
+    // caret would be snapped back.
+    let primary_head = state.primary_head();
+    let head_line = text.char_to_line(primary_head);
+    let head_moved = state.last_head != primary_head;
+    state.last_head = primary_head;
+    if head_moved {
+        let caret_top = pad + head_line as f32 * line_h - state.scroll.y;
+        if caret_top < 4.0 {
+            state.scroll.y -= 4.0 - caret_top;
+        } else if caret_top + line_h > viewport.y - 4.0 {
+            state.scroll.y += caret_top + line_h - (viewport.y - 4.0);
+        }
     }
-    if caret_screen.bottom() > outer.bottom() - 4.0 {
-        state.scroll.y += caret_screen.bottom() - (outer.bottom() - 4.0);
+    state.scroll.y = state.scroll.y.clamp(0.0, max_scroll_y);
+
+    // The visible line window (with a row of overscan on each side).
+    let first_line = ((state.scroll.y / line_h).floor() as usize)
+        .saturating_sub(1)
+        .min(total_lines - 1);
+    let last_line = ((((state.scroll.y + viewport.y) / line_h).ceil() as usize) + 2)
+        .clamp(first_line + 1, total_lines);
+    let base_char = text.line_to_char(first_line);
+    let mut slice = String::new();
+    for line in first_line..last_line {
+        if line > first_line {
+            slice.push('\n');
+        }
+        slice.push_str(&text.line(line));
     }
-    if caret_screen.left() < outer.left() + 4.0 {
-        state.scroll.x -= outer.left() + 4.0 - caret_screen.left();
+    let slice_len = slice.chars().count();
+    let last_abs = base_char + slice_len;
+
+    // Highlight + lay out the slice; cached unless text/range/zoom changed.
+    let ppp_bits = ui.ctx().pixels_per_point().to_bits();
+    let revision = text.revision();
+    let galley = if let Some(cached) = state.galley.as_ref().filter(|cached| {
+        cached.revision == revision
+            && cached.language == language
+            && cached.ppp_bits == ppp_bits
+            && cached.first_line == first_line
+            && cached.last_line == last_line
+    }) {
+        cached.galley.clone()
+    } else {
+        let mut job = highlight::highlight(&slice, language);
+        job.wrap.max_width = f32::INFINITY;
+        let galley = ui.fonts(|fonts| fonts.layout_job(job));
+        state.galley = Some(CachedGalley {
+            revision,
+            language,
+            ppp_bits,
+            first_line,
+            last_line,
+            galley: galley.clone(),
+        });
+        galley
+    };
+
+    let content_w = galley.size().x + gutter + pad * 2.0;
+    let max_scroll_x = (content_w - viewport.x).max(0.0);
+    // Horizontal reveal, now that the caret's line is laid out (only when the
+    // caret moved, so horizontal scroll isn't snapped back).
+    if head_moved {
+        let head_local = primary_head.saturating_sub(base_char).min(slice_len);
+        let caret_local = caret_rect(&galley, head_local).translate(Vec2::new(gutter + pad, 0.0));
+        if caret_local.left() < 4.0 {
+            state.scroll.x -= 4.0 - caret_local.left();
+        } else if caret_local.right() > viewport.x - 4.0 {
+            state.scroll.x += caret_local.right() - (viewport.x - 4.0);
+        }
     }
-    if caret_screen.right() > outer.right() - 4.0 {
-        state.scroll.x += caret_screen.right() - (outer.right() - 4.0);
-    }
-    state.scroll = state.scroll.clamp(Vec2::ZERO, max_scroll);
-    let origin = outer.min + base - state.scroll;
+    state.scroll.x = state.scroll.x.clamp(0.0, max_scroll_x);
+
+    let origin = Pos2::new(
+        outer.left() + gutter + pad - state.scroll.x,
+        outer.top() + pad + first_line as f32 * line_h - state.scroll.y,
+    );
 
     // Pointer → cursor.
     let len_chars = text.len_chars();
     let pointer_index = response.interact_pointer_pos().map(|pointer| {
-        galley
-            .cursor_from_pos(pointer - origin)
-            .ccursor
-            .index
-            .min(len_chars)
+        (galley.cursor_from_pos(pointer - origin).ccursor.index + base_char).min(len_chars)
     });
     let shift = ui.input(|i| i.modifiers.shift);
     if response.drag_started() {
@@ -751,10 +797,10 @@ pub fn show(
 
     // A faint band behind the primary caret's line.
     {
-        let caret = caret_rect(&galley, state.primary_head()).translate(origin.to_vec2());
+        let y = origin.y + (head_line - first_line) as f32 * line_h;
         let band = Rect::from_min_max(
-            Pos2::new(origin.x - 40.0, caret.top()),
-            Pos2::new(outer.right(), caret.bottom()),
+            Pos2::new(origin.x - 40.0, y),
+            Pos2::new(outer.right(), y + line_h),
         );
         painter.rect_filled(
             band,
@@ -763,13 +809,14 @@ pub fn show(
         );
     }
 
-    // Gutter line numbers and problem dots.
-    for (line, row) in galley.rows.iter().enumerate() {
-        let y = origin.y + row.rect.top();
+    // Gutter line numbers and problem dots (rows map to `first_line + row`).
+    for (row, _) in galley.rows.iter().enumerate() {
+        let line = first_line + row;
+        let y = origin.y + row as f32 * line_h;
         if y > clip.bottom() {
             break;
         }
-        if y + row.rect.height() < clip.top() {
+        if y + line_h < clip.top() {
             continue;
         }
         let problem = if error_lines.contains(&line) {
@@ -791,16 +838,21 @@ pub fn show(
         }
     }
 
-    // Find-match highlights (under the selection, over the gutter).
+    // Find-match highlights (under the selection, over the gutter), clipped to
+    // the laid-out slice.
     for &(start, end) in matches {
-        draw_range(
-            &painter,
-            &galley,
-            origin,
-            start,
-            end,
-            Color32::from_rgba_unmultiplied(232, 181, 103, 58),
-        );
+        let s = start.max(base_char);
+        let e = end.min(last_abs);
+        if s < e {
+            draw_range(
+                &painter,
+                &galley,
+                origin,
+                s - base_char,
+                e - base_char,
+                Color32::from_rgba_unmultiplied(232, 181, 103, 58),
+            );
+        }
     }
 
     // Selections.
@@ -809,24 +861,28 @@ pub fn show(
         if start == end {
             continue;
         }
-        draw_range(
-            &painter,
-            &galley,
-            origin,
-            start,
-            end,
-            Color32::from_rgba_unmultiplied(127, 168, 217, 60),
-        );
+        let s = start.max(base_char);
+        let e = end.min(last_abs);
+        if s < e {
+            draw_range(
+                &painter,
+                &galley,
+                origin,
+                s - base_char,
+                e - base_char,
+                Color32::from_rgba_unmultiplied(127, 168, 217, 60),
+            );
+        }
     }
 
     painter.galley(origin, galley.clone(), Color32::WHITE);
 
     if response.has_focus() {
         for &(anchor, head) in &state.cursors {
-            if anchor != head {
+            if anchor != head || head < base_char || head > last_abs {
                 continue;
             }
-            let rect = caret_rect(&galley, head).translate(origin.to_vec2());
+            let rect = caret_rect(&galley, head - base_char).translate(origin.to_vec2());
             painter.rect_filled(
                 Rect::from_min_max(
                     Pos2::new(rect.left(), rect.top()),
@@ -838,13 +894,15 @@ pub fn show(
         }
     }
 
-    let head = state.primary_head();
-    let (line, col) = (text.char_to_line(head), text.char_to_col(head));
+    let (line, col) = (
+        text.char_to_line(primary_head),
+        text.char_to_col(primary_head),
+    );
     EditorOut {
         changed,
         cursor: (line + 1, col + 1),
         scroll_y: state.scroll.y,
-        content_height: content.y,
+        content_height: content_h,
         viewport_height: viewport.y,
     }
 }

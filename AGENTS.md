@@ -87,7 +87,8 @@ mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
 `RUSH_DEMO_LOGS` (the logs modal), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
 `RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a
-project ignore rule). The custom multi-cursor editor is the
+project ignore rule), `RUSH_DEMO_TYPING=type|scroll` (per-frame latency harness),
+`RUSH_DEMO_GOTO=<line>` (jump the caret). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
@@ -323,11 +324,13 @@ redirects the config dir (the harness uses a temp one).
   minimap, find and LSP sync read `buffer.text()`. **Large files** (> `LARGE_FILE_CHARS`,
   2M chars) drop rich highlighting (plain text) and the minimap, since both scan
   the whole buffer every frame; the header shows `· large file (plain)`. The
-  highlight+layout is **cached** (`EditorState::galley`, invalidated on
-  text/language/zoom change), so scroll/repaint is cheap (**p95 1.4 ms** at 10k
-  lines); **typing still lays out the whole buffer per keystroke (p95 ~70 ms at 10k
-  lines)** — viewport-only layout is the outstanding fix. Measured/gated via
-  `RUSH_DEMO_TYPING` + `scripts/check-gates.ps1`. It is
+  editor does **viewport-only layout**: it highlights and lays out just the
+  visible line range (`scroll.y`/row height), cached by text revision + range, so
+  typing/scroll are cheap (**p95 ~2 ms** at 10k lines; the same case was ~70 ms
+  with whole-buffer layout). Caret/selection map through a `base_char` offset and
+  caret reveal uses line math. Measured/gated via `RUSH_DEMO_TYPING` +
+  `scripts/check-gates.ps1`; `RUSH_DEMO_GOTO=<line>` jumps the caret for visual
+  checks. It is
   enabled by
   `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input

@@ -740,6 +740,10 @@ pub struct RushApp {
     /// Harness mode: 0 = plain repaint, 1 = insert a char per frame (typing),
     /// 2 = scroll a line per frame.
     typing_mode: u8,
+    /// Fixed char position the typing harness edits (kept short so it measures
+    /// relayout, not an ever-growing line), and an insert/remove toggle.
+    typing_pos: Option<usize>,
+    typing_toggle: bool,
 
     edit_base_url: String,
     edit_default_model: String,
@@ -1009,6 +1013,8 @@ impl RushApp {
             frame_ms: Vec::new(),
             typing_frames_left: 0,
             typing_mode: 0,
+            typing_pos: None,
+            typing_toggle: false,
 
             edit_base_url: String::new(),
             edit_default_model: String::new(),
@@ -1460,6 +1466,19 @@ impl RushApp {
                 "scroll" | "2" => 2,
                 _ => 0,
             };
+        }
+        // Jump the caret to a line (reveal scrolls there) — for visual checks of
+        // the scrolled viewport.
+        if let Ok(line) = std::env::var("RUSH_DEMO_GOTO") {
+            if let Ok(line) = line.parse::<usize>() {
+                if let Some(index) = app.active_file {
+                    let key = path_key(&app.files[index].path);
+                    let caret = app.files[index].buffer.line_to_char(line);
+                    let mut state = crate::editor::EditorState::default();
+                    state.reset(caret);
+                    app.editor_states.insert(key, state);
+                }
+            }
         }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
@@ -9239,12 +9258,36 @@ fn record_frame(app: &mut RushApp, start: Instant, ctx: &egui::Context) {
     if app.typing_frames_left > 0 {
         match app.typing_mode {
             1 => {
-                // Simulate a keystroke: append a char (bumps the revision, so the
-                // editor re-highlights and re-lays out the whole buffer).
+                // Simulate typing at a fixed spot: insert then remove a char on
+                // alternating frames, so the line stays short (measuring relayout
+                // cost, not an ever-growing line) while the revision bumps each
+                // frame and the view stays on that line.
                 if let Some(index) = app.active_file {
+                    let pos = match app.typing_pos {
+                        Some(pos) => pos,
+                        None => {
+                            let buffer = &app.files[index].buffer;
+                            let pos = buffer.line_to_char(5000).min(buffer.len_chars());
+                            app.typing_pos = Some(pos);
+                            pos
+                        }
+                    };
                     let buffer = &mut app.files[index].buffer;
-                    let end = buffer.len_chars();
-                    buffer.insert(end, "x");
+                    let caret = if app.typing_toggle {
+                        if pos < buffer.len_chars() {
+                            buffer.remove(pos, pos + 1);
+                        }
+                        pos
+                    } else {
+                        buffer.insert(pos, "x");
+                        pos + 1
+                    };
+                    app.typing_toggle = !app.typing_toggle;
+                    if let Some(key) = app.active_scroll_key.clone() {
+                        if let Some(state) = app.editor_states.get_mut(&key) {
+                            state.reset(caret);
+                        }
+                    }
                 }
             }
             2 => {

@@ -90,14 +90,13 @@ the only working backend; `desired_maximum_frame_latency = 1` trims it ~17 MB.
 **361 MB** — more than the full app — so the app itself contributes ~0 and no app
 change can reach 300 MB on this host; the memory gate needs the Windows/GPU matrix
 (a lighter driver) to re-measure. **Per-frame latency** (`RUSH_DEMO_TYPING` over
-the release build, gated in `scripts/check-gates.ps1`): **scroll p95 1.4 ms** ✅ (a
-new **galley cache** — `EditorState::galley`, invalidated on text/language/zoom
-change — stops re-highlighting and re-laying out the whole file on every repaint)
-but **typing p95 70 ms** ❌ at 10k lines, because the editor still lays out the
-**whole buffer per keystroke** (profiled: layout ≈40–70 ms, highlight ≈10–14 ms,
-text ≈0.3 ms). The fix is **viewport-only layout** (lay out just the visible line
-range). Search is capped (50k files / 5k hits) with ignore rules; session search
-is over the in-memory list.
+the release build, gated in `scripts/check-gates.ps1`), at 10k lines: **typing p95
+1.66 ms** ✅ and **scroll p95 2.0 ms** ✅. The editor now does **viewport-only
+layout** (`editor.rs` lays out just the visible line range, computed from
+`scroll.y`/row height, with a cached galley keyed on text revision + range; caret
+and selection map through a `base_char` offset, and caret reveal uses line math),
+so a keystroke rebuilds ~48 rows, not the whole buffer — the same 10k-line typing
+case was **~70 ms** before. Session search is over the in-memory list.
 
 ---
 
