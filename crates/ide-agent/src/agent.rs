@@ -353,6 +353,15 @@ impl Agent {
                         calls.push((id, name, input));
                     }
                     ChatEvent::Usage(usage) => {
+                        // Cache tokens make a folding change judgeable on hit
+                        // rate, not just prompt size (docs/CONTEXT.md).
+                        tracing::debug!(
+                            input = usage.input_tokens,
+                            output = usage.output_tokens,
+                            cache_read = usage.cache_read_tokens,
+                            cache_write = usage.cache_write_tokens,
+                            "provider usage"
+                        );
                         emit(&tx, AgentEvent::Usage(usage));
                     }
                     ChatEvent::Done { .. } => {}
