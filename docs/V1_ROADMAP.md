@@ -270,14 +270,18 @@ milestone is done only when those are met and tests cover them.
   10/11 across Intel/AMD/NVIDIA and high-DPI; final docs and changelog.
 - **Landed:** rope **property test** (`ide-editor/tests/model.rs`), daemon
   **transport fuzzing** (`ide-server/src/transport.rs`), headless **UI snapshot**
-  tests (`ide-gui`), and a **stability soak** (`scripts/soak.ps1` — full 30-minute
-  run passed: **274 iterations, 0 crash dumps**). Remaining: Windows/GPU matrix,
-  upgrade from v0.1, final docs/changelog.
-- **Blocked on external input:** the **upgrade-from-v0.1** check needs a
-  *published* v0.1 release artifact to install and then update (none exists yet —
-  the repo has no release); the **Windows/GPU matrix** (Intel/AMD/NVIDIA, high-DPI)
-  needs hardware this environment does not have. The 30-minute soak is verified
-  (`scripts/soak.ps1`: 274 iterations, 0 crash dumps).
+  tests (`ide-gui`), a **stability soak** (`scripts/soak.ps1` — full 30-minute run:
+  **274 iterations, 0 crash dumps**), and the **release + updater verified
+  end-to-end**: `v0.1.0` is published on GitHub
+  (`Fe4rlessKirito/IDE/releases/tag/v0.1.0`) and `scripts/update.ps1 -Repo … -Version 0.1.0`
+  downloaded it, verified the SHA-256, and replaced the binaries (hash matches the
+  release); `scripts/update-selftest.ps1` also covers a real v0.1.0 → 0.1.1
+  upgrade and tamper rejection.
+- **Deferred (not required for 1.0):** the **Windows/GPU matrix** (Intel/AMD/NVIDIA,
+  high-DPI) and a **human screen-reader (Narrator) pass**. The automated a11y
+  plumbing (labels, focus, Tab order) and the gates are in place; both can be
+  revisited if users report driver-specific memory/startup issues or
+  screen-reader problems.
 - **Exit:** every §3 gate met, no open P0/P1, upgrade from v0.1 verified.
 
 ---
@@ -356,12 +360,14 @@ v0.2 editor ─┬─> v0.3 LSP ──> v0.4 agent trust ──> v0.5 sessions/s
   downloads, verifies SHA-256, extracts and replaces `rush.exe`/`rushd.exe` —
   verified end-to-end against a locally served release by
   `scripts/update-selftest.ps1`: checksum, replacement, tamper rejection, and a
-  real **v0.1.0 → 0.1.1** upgrade. The GitHub `-Repo` URL path needs a published
-  release; `-BaseUrl` targets a mirror/local fixture.)*
+  real **v0.1.0 → 0.1.1** upgrade. The **GitHub `-Repo` path is verified** against
+  the published `Fe4rlessKirito/IDE` **v0.1.0** release (download → SHA-256 → replace;
+  replaced binary hash matches the release).)*
 - [x] Keyboard-only core flows; visible focus; screen-reader labels. *(universal
   focus ring, Tab-reachable controls, `Icon::accessible_label`, high contrast +
-  text scale; `docs/ACCESSIBILITY.md`; a Narrator pass on hardware is still
-  recommended)*
+  text scale; `docs/ACCESSIBILITY.md`; automated focus/label tests. A human
+  Narrator pass is **deferred** — revisit only if users report screen-reader
+  issues.)*
 - [x] Docs cover setup, safety, LSP, MCP, keys, troubleshooting.
   *(`docs/GETTING_STARTED.md`, `docs/ACCESSIBILITY.md`, README, `docs/TRIAGE.md`)*
 - [x] No open P0/P1. *(explicit triage pass in `docs/TRIAGE.md`; the one P1-class

@@ -229,12 +229,17 @@ redirects the config dir (the harness uses a temp one).
   hook (`crash.rs`) writes `<config>/crashes/crash-<ts>.log`.
 - **Packaging**: `scripts/package.ps1` builds the workspace and writes
   `dist/rush-ide-<version>/` (rush.exe, rushd.exe, docs, `SHA256SUMS.txt`) plus a
-  `.zip` and `.zip.sha256`. The portable zip + checksums is the supported
-  distribution (verified: the extracted app runs and auto-spawns its bundled
-  `rushd.exe`). Binaries ship **unsigned** — code signing was removed (see §8).
-  `scripts/update.ps1 -Repo owner/name -Version x.y.z` downloads a release,
-  verifies its SHA-256, and replaces `rush.exe`/`rushd.exe` (`-DryRun` verifies
-  only). `installer/rush.nsi` is a per-user NSIS installer built when `makensis.exe` is
+  `.zip` containing the `rush-ide-<version>/` folder (not a flat archive — the
+  updater relies on that top level) and a `.zip.sha256`. The portable zip +
+  checksums is the supported distribution. Binaries ship **unsigned** — code
+  signing was removed (see §8). `scripts/update.ps1 -Repo owner/name -Version
+  x.y.z` downloads a release, verifies its SHA-256, and replaces
+  `rush.exe`/`rushd.exe` (`-DryRun` verifies only); `-BaseUrl` targets a mirror /
+  local fixture. A **v0.1.0 release is published** at
+  `github.com/Fe4rlessKirito/IDE/releases/tag/v0.1.0`, and the `-Repo` path is
+  verified end-to-end; `scripts/update-selftest.ps1` re-runs the whole flow
+  (checksum, replacement, tamper rejection, v0.1.0→0.1.1 upgrade) offline.
+  `installer/rush.nsi` is a per-user NSIS installer built when `makensis.exe` is
   present. See `docs/PACKAGING.md`.
 - **`rushd` daemon (`ide-server`)**: `transport` is newline-delimited JSON-RPC
   over a Windows named pipe (`DEFAULT_PIPE = \\.\pipe\rushd`): `Request { id,

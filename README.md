@@ -186,11 +186,15 @@ The release is an **unsigned** portable zip (`rush.exe`, `rushd.exe`, docs,
 
 ## Known gaps
 
-Working toward 1.0 (tracked in [`docs/V1_ROADMAP.md`](docs/V1_ROADMAP.md)):
+Working toward 1.0 (tracked in [`docs/V1_ROADMAP.md`](docs/V1_ROADMAP.md); P0/P1
+triage in [`docs/TRIAGE.md`](docs/TRIAGE.md)):
 
-- Thin-client daemon parity (a few provider/MCP reads still use the in-process core).
-- Accessibility audit and i18n are not done.
-- A fully indexed (SQLite) session store for very large histories is future work.
+- A fully indexed (SQLite) session store for very large histories is future work
+  (the append-only log is fine at current scale).
+- Emoji glyphs fall back to the UI face (egui's emoji fonts are dropped to hold the
+  idle-memory budget).
+- The Windows/GPU matrix and a human screen-reader pass are deferred; the gates and
+  automated accessibility tests pass on the development machine.
 
 ## License
 

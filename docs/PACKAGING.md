@@ -53,6 +53,14 @@ It downloads `rush-ide-<version>-windows-x64.zip` and its `.sha256` from the
 release, verifies the hash, extracts, and replaces `rush.exe`/`rushd.exe` in the
 install dir (`-DryRun` verifies only). Restart Rush to pick up the new build.
 
+`-BaseUrl <url>` overrides the download base (a mirror, or a local fixture);
+`-Repo` is only required when `-BaseUrl` is not given. The `v0.1.0` release is
+published at `github.com/Fe4rlessKirito/IDE/releases/tag/v0.1.0`, and
+`scripts/update-selftest.ps1` re-runs the whole flow offline (a good download,
+binary replacement, a tampered checksum being rejected, and a v0.1.0 -> 0.1.1
+upgrade). Note the zip must contain the `rush-ide-<version>/` folder at its top
+level — the updater relies on that; `package.ps1` does this.
+
 ## Notes
 
 - The GUI runs agent turns in `rushd` by default (spawning the `rushd.exe` next

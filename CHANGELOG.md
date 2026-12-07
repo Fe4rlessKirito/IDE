@@ -4,6 +4,12 @@
 
 ### Added
 
+- **v0.1.0 release published + updater verified on GitHub** — `v0.1.0` is live at
+  `github.com/Fe4rlessKirito/IDE/releases/tag/v0.1.0`; `update.ps1 -Repo
+  Fe4rlessKirito/IDE -Version 0.1.0` downloaded it, verified the SHA-256, and
+  replaced `rush.exe`/`rushd.exe` (the replacement's hash matches the release).
+  `package.ps1` now zips the `rush-ide-<version>/` folder (the old flat zip broke
+  updates); `scripts/update-selftest.ps1` re-runs the flow offline.
 - **Bundled sample project + "Open sample project"** — `examples/sample-project/`
   is a tiny Rust crate (excluded from the workspace build) with one intentional
   bug and TODOs to try the agent on; the palette's **Open sample project** opens
