@@ -9,7 +9,10 @@
   Saving writes one row and indexes only **new** messages (no more rewriting the
   whole session per turn), and `Core::search_sessions` does indexed full-text
   search (title + message text) that Home uses instead of scanning every message.
-  A legacy `.jsonl`/`.json` store is migrated on first load. `rusqlite` (bundled)
+  A legacy `.jsonl`/`.json` store is migrated on first load. **Lazy load**:
+  opening a project fetches only session **metadata** (`SessionDb::load_meta`); the
+  full message history is read with `Core::open_session` (and the daemon `session`
+  method) when a chat is opened, then cached. `rusqlite` (bundled)
   is the one new native dep; the connection is wrapped in a `Mutex` because it's
   `Send` but not `Sync`.
 - **v0.1.0 release published + updater verified on GitHub** — `v0.1.0` is live at

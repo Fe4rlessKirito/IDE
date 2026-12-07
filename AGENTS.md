@@ -487,7 +487,10 @@ redirects the config dir (the harness uses a temp one).
   loss-free load) and an **FTS5** table `messages_fts(session_id, text)`.
   `upsert` writes one row and indexes only the **new** messages (append-only
   growth); `search(project, query)` matches titles (LIKE) + message text (FTS
-  prefix terms), exposed as `Core::search_sessions` (Home uses it). WAL mode +
+  prefix terms), exposed as `Core::search_sessions` (Home uses it). **Lazy load**:
+  `load_sessions` returns **metadata-only** rows (`SessionDb::load_meta` — no
+  message bodies); `Core::open_session` (and the daemon `session` method) reads the
+  full `data` when a chat opens and caches it. WAL mode +
   synchronous=NORMAL; the connection is wrapped in a `std::sync::Mutex` because
   `rusqlite::Connection` is `Send` but not `Sync` (the daemon shares `Core`
   across async tasks). A legacy `<project>.jsonl` log or `<project>.json` array is

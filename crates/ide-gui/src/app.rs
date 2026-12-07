@@ -2024,6 +2024,10 @@ impl RushApp {
 
         match newest {
             Some(session) => {
+                let project_id = session.project_id;
+                let session = self
+                    .load_full_session(project_id, session.id)
+                    .unwrap_or(session);
                 self.switch_to_session(session.id);
                 self.ensure_open_chat(session.id);
                 self.chat = session.messages;
@@ -2044,6 +2048,31 @@ impl RushApp {
     /// after writes so the hot UI path never does IPC.
     fn project_sessions(&mut self, project: ProjectId) -> Vec<ide_core::Session> {
         self.core.sessions(project).to_vec()
+    }
+
+    /// Load a session's full history (the list is metadata-only): ask the daemon
+    /// when connected, else the in-process SQLite store, and cache the result.
+    fn load_full_session(
+        &mut self,
+        project: ProjectId,
+        id: SessionId,
+    ) -> Option<ide_core::Session> {
+        let from_daemon = {
+            match self.daemon_client.as_mut() {
+                Some(client) => self.rt.block_on(client.session(project, id)).ok().flatten(),
+                None => None,
+            }
+        };
+        if let Some(session) = from_daemon {
+            let mut list = self.core.sessions(project).to_vec();
+            match list.iter_mut().find(|existing| existing.id == id) {
+                Some(slot) => *slot = session.clone(),
+                None => list.push(session.clone()),
+            }
+            self.core.set_sessions(project, list);
+            return Some(session);
+        }
+        self.core.open_session(project, id)
     }
 
     /// Pull a project's sessions from the daemon (else disk) into the cache.
@@ -7648,6 +7677,9 @@ impl RushApp {
     }
 
     fn resume_session(&mut self, session: ide_core::Session) {
+        let session = self
+            .load_full_session(session.project_id, session.id)
+            .unwrap_or(session);
         self.switch_to_session(session.id);
         self.ensure_open_chat(session.id);
         self.plan = plan_from_history(&session.messages);

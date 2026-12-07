@@ -26,8 +26,12 @@ fn sessions_survive_a_reload() {
 
     let sessions = reloaded.sessions(project_id);
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].messages.len(), 1);
-    assert_eq!(sessions[0].messages[0].text_content(), "hello");
+    assert_eq!(sessions[0].title, "first");
+    let full = reloaded
+        .open_session(project_id, sessions[0].id)
+        .expect("open session");
+    assert_eq!(full.messages.len(), 1);
+    assert_eq!(full.messages[0].text_content(), "hello");
 
     let _ = std::fs::remove_dir_all(&root);
 }

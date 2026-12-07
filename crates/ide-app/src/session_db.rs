@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ide_core::ids::ProjectId;
+use ide_core::ids::{ProjectId, SessionId};
 use ide_core::session::Session;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -38,6 +38,8 @@ impl SessionDb {
                  project_id    TEXT NOT NULL,
                  title         TEXT NOT NULL,
                  updated_ms    INTEGER NOT NULL,
+                 created_ms    INTEGER NOT NULL DEFAULT 0,
+                 model         TEXT,
                  message_count INTEGER NOT NULL DEFAULT 0,
                  data          TEXT NOT NULL
              );
@@ -46,6 +48,12 @@ impl SessionDb {
              CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts
                  USING fts5(session_id UNINDEXED, text, tokenize='unicode61');",
         )?;
+        // Tolerate databases created before the metadata columns existed.
+        let _ = conn.execute(
+            "ALTER TABLE sessions ADD COLUMN created_ms INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE sessions ADD COLUMN model TEXT", []);
         Ok(Self { conn })
     }
 
@@ -53,12 +61,13 @@ impl SessionDb {
         root.join("sessions.db")
     }
 
-    /// All sessions for a project, oldest-updated first.
-    pub fn load_project(&self, project_id: ProjectId) -> Vec<Session> {
-        let mut stmt = match self
-            .conn
-            .prepare("SELECT data FROM sessions WHERE project_id = ?1 ORDER BY updated_ms ASC")
-        {
+    /// Session metadata for the Home list — no message bodies, so opening a
+    /// project doesn't deserialize every chat's history.
+    pub fn load_meta(&self, project_id: ProjectId) -> Vec<Session> {
+        let mut stmt = match self.conn.prepare(
+            "SELECT id, title, updated_ms, created_ms, model
+             FROM sessions WHERE project_id = ?1 ORDER BY updated_ms ASC",
+        ) {
             Ok(stmt) => stmt,
             Err(err) => {
                 tracing::warn!(error = %err, "session db prepare failed");
@@ -66,21 +75,47 @@ impl SessionDb {
             }
         };
         let rows = stmt.query_map(params![project_id.to_string()], |row| {
-            row.get::<_, String>(0)
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
         });
         let mut out = Vec::new();
-        match rows {
-            Ok(rows) => {
-                for data in rows.flatten() {
-                    match serde_json::from_str::<Session>(&data) {
-                        Ok(session) => out.push(session),
-                        Err(err) => tracing::warn!(error = %err, "corrupt session row"),
-                    }
-                }
+        if let Ok(rows) = rows {
+            for (id, title, updated_ms, created_ms, model) in rows.flatten() {
+                let Ok(uuid) = uuid::Uuid::parse_str(&id) else {
+                    continue;
+                };
+                out.push(Session {
+                    id: SessionId(uuid),
+                    project_id,
+                    title,
+                    messages: Vec::new(),
+                    created_ms: created_ms.max(0) as u64,
+                    updated_ms: updated_ms.max(0) as u64,
+                    model,
+                });
             }
-            Err(err) => tracing::warn!(error = %err, "session db query failed"),
         }
         out
+    }
+
+    /// A session with its full message history (called when a chat is opened).
+    pub fn load_session(&self, session_id: SessionId) -> Option<Session> {
+        let data: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT data FROM sessions WHERE id = ?1",
+                params![session_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        data.and_then(|data| serde_json::from_str::<Session>(&data).ok())
     }
 
     /// Insert or replace a session, appending only the *new* messages to the
@@ -100,12 +135,14 @@ impl SessionDb {
         let data = serde_json::to_string(session)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
         self.conn.execute(
-            "INSERT INTO sessions (id, project_id, title, updated_ms, message_count, data)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO sessions (id, project_id, title, updated_ms, created_ms, model, message_count, data)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(id) DO UPDATE SET
                  project_id    = excluded.project_id,
                  title         = excluded.title,
                  updated_ms    = excluded.updated_ms,
+                 created_ms    = excluded.created_ms,
+                 model         = excluded.model,
                  message_count = excluded.message_count,
                  data          = excluded.data",
             params![
@@ -113,6 +150,8 @@ impl SessionDb {
                 session.project_id.to_string(),
                 session.title,
                 session.updated_ms as i64,
+                session.created_ms as i64,
+                session.model,
                 session.messages.len() as i64,
                 data,
             ],
@@ -239,8 +278,11 @@ mod tests {
             db.upsert(&b).unwrap();
         }
         let db = SessionDb::open(&root).unwrap();
-        let loaded = db.load_project(project);
+        let loaded = db.load_meta(project);
         assert_eq!(loaded.len(), 2);
+        assert!(loaded[0].messages.is_empty(), "metadata has no bodies");
+        let full = db.load_session(loaded[0].id).expect("full session");
+        assert_eq!(full.messages.len(), 1);
 
         // Message-text search, case-insensitive.
         let hits = db.search(project, "BROWN");

@@ -175,7 +175,7 @@ fn dispatch_inner(core: &mut Core, method: &str, params: Value) -> Result<Value,
         }
         method::SESSION => {
             let params: SessionParams = parse(params)?;
-            to_value(core.session(params.project_id, params.session_id))
+            to_value(core.open_session(params.project_id, params.session_id))
         }
         method::SAVE_SESSION => {
             let params: SaveSessionParams = parse(params)?;
@@ -531,6 +531,19 @@ mod client {
             .await
         }
 
+        /// One session **with its full message history** (the list is metadata-only).
+        pub async fn session(
+            &mut self,
+            project_id: ProjectId,
+            session_id: SessionId,
+        ) -> Result<Option<Session>, String> {
+            self.get(
+                method::SESSION,
+                serde_json::json!({ "project_id": project_id, "session_id": session_id }),
+            )
+            .await
+        }
+
         pub async fn create_session(
             &mut self,
             project_id: ProjectId,
@@ -827,7 +840,13 @@ mod pipe_tests {
                 let sessions = client.sessions(id).await.expect("sessions");
                 assert_eq!(sessions.len(), 1);
                 assert_eq!(sessions[0].title, "hello");
-                assert_eq!(sessions[0].messages.len(), 1);
+                // The list is metadata-only; fetch the full session for messages.
+                let full = client
+                    .session(id, sessions[0].id)
+                    .await
+                    .expect("session")
+                    .expect("exists");
+                assert_eq!(full.messages.len(), 1);
                 // Pushing a config replaces the daemon's and persists it.
                 let mut config = client.config().await.expect("config");
                 config.ui.reduce_motion = true;

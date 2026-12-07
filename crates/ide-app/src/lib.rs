@@ -302,7 +302,7 @@ impl Core {
     pub fn load_sessions(&mut self, project_id: ProjectId) {
         if let Some(db) = &self.session_db {
             let (loaded, migrated) = if let Ok(db) = db.lock() {
-                let mut sessions = db.load_project(project_id);
+                let mut sessions = db.load_meta(project_id);
                 let mut migrated = false;
                 if sessions.is_empty() {
                     let legacy = self.read_legacy_sessions(project_id);
@@ -444,8 +444,43 @@ impl Core {
             .find(|session| session.id == session_id)
     }
 
-    /// Session ids in `project_id` whose title or **message text** matches
-    /// `query`. Uses the FTS5 index when the SQLite store is present, otherwise a
+    /// Load a session's full message history (lazy-loaded from SQLite when the
+    /// cached copy is metadata-only) and cache it. Returns `None` if unknown.
+    pub fn open_session(
+        &mut self,
+        project_id: ProjectId,
+        session_id: SessionId,
+    ) -> Option<Session> {
+        if let Some(existing) = self
+            .sessions
+            .get(&project_id)
+            .and_then(|list| list.iter().find(|session| session.id == session_id))
+        {
+            if !existing.messages.is_empty() {
+                return Some(existing.clone());
+            }
+        }
+        let full = if let Some(db) = &self.session_db {
+            db.lock().ok().and_then(|db| db.load_session(session_id))
+        } else {
+            None
+        };
+        let session = full.or_else(|| {
+            self.sessions
+                .get(&project_id)
+                .and_then(|list| list.iter().find(|s| s.id == session_id))
+                .cloned()
+        })?;
+        if let Some(list) = self.sessions.get_mut(&project_id) {
+            match list.iter_mut().find(|s| s.id == session_id) {
+                Some(slot) => *slot = session.clone(),
+                None => list.push(session.clone()),
+            }
+        }
+        Some(session)
+    }
+
+    /// Session ids in `project_id` whose title or **message text** matches    /// `query`. Uses the FTS5 index when the SQLite store is present, otherwise a
     /// linear in-memory scan. An empty query returns every session id.
     pub fn search_sessions(&self, project_id: ProjectId, query: &str) -> Vec<SessionId> {
         let query = query.trim();
@@ -720,7 +755,12 @@ mod tests {
         let sessions = reloaded.sessions(project);
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].title, "hello");
-        assert_eq!(sessions[0].messages.len(), 1);
+        // Sessions load lazily: the list is metadata-only; open for messages.
+        assert!(sessions[0].messages.is_empty());
+        let full = reloaded
+            .open_session(project, sessions[0].id)
+            .expect("open");
+        assert_eq!(full.messages.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
