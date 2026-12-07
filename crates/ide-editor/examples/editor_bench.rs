@@ -40,7 +40,9 @@ fn micros_per(start: Instant, ops: usize) -> f64 {
 /// Budgets for `--check`. Deliberately loose (slow CI can pass, real
 /// regressions — e.g. a `String` regression — cannot).
 const MAX_ROPE_INSERT_US: f64 = 10.0;
-const MAX_TEXT_MS_100K: f64 = 5.0;
+// The GitHub windows-latest runner measures ~6 ms for `text()` at 100k lines
+// (local ~5 ms), so 5 ms was a flaky fail. A real regression is much larger.
+const MAX_TEXT_MS_100K: f64 = 12.0;
 const MAX_OPEN_10MB_MS: f64 = 1_500.0;
 
 fn main() {
