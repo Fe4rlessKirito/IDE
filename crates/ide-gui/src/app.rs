@@ -583,6 +583,8 @@ pub struct RushApp {
     show_help: bool,
     /// First-run "Agent setup" panel (indexing, tools, memory folding).
     show_agent_setup: bool,
+    /// Current page of the agent setup wizard (0..=2).
+    agent_setup_step: usize,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
     show_icons: bool,
     /// Expanded model picker state.
@@ -918,6 +920,7 @@ impl RushApp {
             home_extra: 0,
             show_help: false,
             show_agent_setup: false,
+            agent_setup_step: 0,
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
             model_menu_open: false,
             model_query: String::new(),
@@ -1320,6 +1323,11 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_AGENT_SETUP").is_some() {
             app.show_agent_setup = true;
+            app.agent_setup_step = std::env::var("RUSH_SETUP_STEP")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(2);
         }
         // Accessibility demo: force high contrast and/or a text scale for shots.
         let demo_scale = std::env::var("RUSH_TEXT_SCALE")
@@ -5140,6 +5148,7 @@ impl RushApp {
             "Agent setup" => {
                 self.show_settings = false;
                 self.show_agent_setup = true;
+                self.agent_setup_step = 0;
             }
             "Show logs" => self.logs_open = true,
             "Check for updates" => self.check_for_updates(),
@@ -7927,14 +7936,13 @@ impl RushApp {
     /// Full-window agent setup: an explanation/confirmation panel on the left
     /// and a preview panel on the right. Shown on first use (and re-openable
     /// from Settings or the palette); it renders as two full-height cards.
+    /// Full-window agent setup wizard. Each feature gets its own two-panel
+    /// page: preview/examples on the left, explanation + confirmation on the
+    /// right, with Back/Next (or Done) and three step pills at the bottom.
     fn agent_setup_page(&mut self, ui: &mut egui::Ui) {
         let mut prefs = self.core.config().ui.clone();
         let snapshot = prefs.clone();
-        let mut done = false;
-        let mut skip = false;
-        let mut open_integrations = false;
-        let mut open_settings = false;
-
+        let step = self.agent_setup_step.min(2);
         let builtin = self.core.tool_count();
         let servers = self
             .core
@@ -7946,287 +7954,57 @@ impl RushApp {
 
         let avail = ui.available_size();
         let gap = 16.0;
-        let left_w = (avail.x * 0.42).clamp(380.0, 520.0);
-        let right_w = (avail.x - left_w - gap).max(340.0);
-        let panel_h = avail.y;
-        let inner_h = (panel_h - 48.0).max(220.0);
+        let footer_h = 60.0;
+        let panel_h = (avail.y - footer_h).max(200.0);
+        // Two panels + the explicit gap + egui's item spacing around it.
+        let spacing = ui.spacing().item_spacing.x;
+        let panel_w = ((avail.x - gap - spacing) / 2.0).max(300.0);
 
+        let mut nav = SetupNav::default();
         ui.horizontal_top(|ui| {
-            // ---------------------------------------------------------------
-            // Left: what this is, the three choices, and the confirmation.
-            // ---------------------------------------------------------------
-            egui::Frame::NONE
-                .fill(theme::PANEL)
-                .corner_radius(egui::CornerRadius::same(12))
-                .inner_margin(egui::Margin::same(24))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        let width = left_w - 48.0;
-                        ui.set_min_size(egui::vec2(width, inner_h));
-                        ui.set_max_width(width);
-
-                        let content_h = (inner_h - 58.0).max(140.0);
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(width, content_h),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                egui::ScrollArea::vertical()
-                                    .id_salt("agent-setup-text")
-                                    .auto_shrink([false, false])
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        setup_eyebrow(ui, "AGENT SETUP");
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            egui::RichText::new("Set up your agent")
-                                                .font(theme::serif(30.0))
-                                                .color(theme::TEXT),
-                                        );
-                                        ui.add_space(10.0);
-                                        ui.label(
-                                        egui::RichText::new(
-                                            "Three optional capabilities make the agent cheaper \
-                                             and sharper.",
-                                        )
-                                        .color(theme::TEXT)
-                                        .size(12.5),
-                                    );
-                                        ui.add_space(4.0);
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "Nothing is locked in — change any of it later in \
-                                             Settings → General.",
-                                            )
-                                            .color(theme::MUTED)
-                                            .size(11.5),
-                                        );
-                                        ui.add_space(26.0);
-
-                                        setup_step(
-                                        ui,
-                                        "01",
-                                        "Project code map",
-                                        "Find a function, struct or trait by name and read only \
-                                         that definition — not the whole file.",
-                                        &mut prefs.symbol_index,
-                                    );
-                                        ui.add_space(10.0);
-
-                                        let (connect, review) =
-                                            setup_tools_step(ui, builtin, servers);
-                                        open_integrations |= connect;
-                                        open_settings |= review;
-                                        ui.add_space(10.0);
-
-                                        setup_step(
-                                            ui,
-                                            "03",
-                                            "Conversation memory",
-                                            &format!(
-                                            "Fold older turns into a searchable archive at {}% of \
-                                             the budget; the last {} stay verbatim.",
-                                            prefs.fold_trigger_pct, prefs.keep_recent_groups
-                                        ),
-                                            &mut prefs.fold_context,
-                                        );
-                                    });
-                            },
-                        );
-
-                        ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            if theme::primary_button(ui, "Done").clicked() {
-                                done = true;
-                            }
-                            if theme::ghost_button(ui, "Skip for now").clicked() {
-                                skip = true;
-                            }
-                        });
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new("Reopen this from Settings → General.")
-                                .color(theme::MUTED)
-                                .size(11.0),
-                        );
-                    });
-                });
-
+            // Left: what this feature looks like in practice.
+            setup_preview_panel(ui, step, panel_w - 48.0, panel_h - 48.0);
             ui.add_space(gap);
-
-            // ---------------------------------------------------------------
-            // Right: concrete previews of what each capability changes.
-            // ---------------------------------------------------------------
-            egui::Frame::NONE
-                .fill(theme::PANEL)
-                .corner_radius(egui::CornerRadius::same(12))
-                .inner_margin(egui::Margin::same(24))
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        let width = right_w - 48.0;
-                        ui.set_min_size(egui::vec2(width, inner_h));
-                        ui.set_max_width(width);
-                        egui::ScrollArea::vertical()
-                            .id_salt("agent-setup-examples")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                setup_eyebrow(ui, "PREVIEW");
-                                ui.add_space(8.0);
-                                ui.label(
-                                    egui::RichText::new("What changes for the agent")
-                                        .font(theme::serif(20.0))
-                                        .color(theme::TEXT),
-                                );
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Three small examples — not settings, just what the agent \
-                                     does differently.",
-                                    )
-                                    .color(theme::MUTED)
-                                    .size(11.5),
-                                );
-                                ui.add_space(16.0);
-
-                                setup_preview_group(
-                                    ui,
-                                    "CODE MAP",
-                                    "Ask for a name; read one definition.",
-                                    |ui| {
-                                        setup_code(
-                                            ui,
-                                            &[
-                                                (theme::SYN_KEY, "search_symbols(\"insert\")"),
-                                                (
-                                                    theme::MUTED,
-                                                    "src/editor.rs:412  fn  EditorState::insert",
-                                                ),
-                                                (
-                                                    theme::MUTED,
-                                                    "src/buffer.rs:88   fn  TextBuffer::insert",
-                                                ),
-                                                (theme::TEXT, ""),
-                                                (
-                                                    theme::SYN_KEY,
-                                                    "read_symbol(\"src/editor.rs:412\")",
-                                                ),
-                                                (
-                                                    theme::SYN_STRING,
-                                                    "pub fn insert(&mut self, text: &str) {",
-                                                ),
-                                                (
-                                                    theme::SYN_COMMENT,
-                                                    "    // 38 lines, all of it current",
-                                                ),
-                                                (theme::SYN_STRING, "}"),
-                                            ],
-                                        );
-                                        ui.add_space(6.0);
-                                        ui.label(
-                                            egui::RichText::new("1,204 lines not read")
-                                                .color(theme::MUTED)
-                                                .size(10.5),
-                                        );
-                                    },
-                                );
-                                ui.add_space(14.0);
-
-                                setup_preview_group(
-                                    ui,
-                                    "TOOLS",
-                                    "Schemas load on demand; side effects still ask.",
-                                    |ui| {
-                                        egui::Frame::NONE
-                                            .fill(theme::BG)
-                                            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                            .corner_radius(egui::CornerRadius::same(8))
-                                            .inner_margin(egui::Margin::same(12))
-                                            .show(ui, |ui| {
-                                                ui.set_min_width(ui.available_width());
-                                                ui.spacing_mut().item_spacing.y = 7.0;
-                                                for (tool, policy, color) in [
-                                                    ("read_file", "allowed", theme::TEXT),
-                                                    ("write_file", "asks", theme::WARN),
-                                                    ("search_archive", "allowed", theme::TEXT),
-                                                    ("github__create_pr", "asks", theme::WARN),
-                                                ] {
-                                                    ui.horizontal(|ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(tool)
-                                                                .monospace()
-                                                                .size(11.0)
-                                                                .color(theme::TEXT),
-                                                        );
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                theme::pill(
-                                                                    ui,
-                                                                    policy,
-                                                                    color,
-                                                                    theme::PANEL_ALT,
-                                                                );
-                                                            },
-                                                        );
-                                                    });
-                                                }
-                                            });
-                                    },
-                                );
-                                ui.add_space(14.0);
-
-                                setup_preview_group(
-                                    ui,
-                                    "MEMORY",
-                                    "Small live window; nothing is actually lost.",
-                                    |ui| {
-                                        setup_code(
-                                            ui,
-                                            &[
-                                                (
-                                                    theme::SYN_COMMENT,
-                                                    "archived  #1  \"refactor auth\"",
-                                                ),
-                                                (theme::SYN_COMMENT, "archived  #2  \"add tests\""),
-                                                (theme::MUTED, "kept      last 5 turns"),
-                                                (theme::TEXT, ""),
-                                                (theme::SYN_KEY, "search_archive(\"auth\")"),
-                                                (theme::SYN_KEY, "read_archive(#1)"),
-                                            ],
-                                        );
-                                        ui.add_space(6.0);
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "≈10% of the window live · 100% recoverable",
-                                            )
-                                            .color(theme::MUTED)
-                                            .size(10.5),
-                                        );
-                                    },
-                                );
-                            });
-                    });
-                });
+            // Right: the explanation and the confirmation control.
+            nav = setup_confirm_panel(
+                ui,
+                step,
+                panel_w - 48.0,
+                panel_h - 48.0,
+                &mut prefs,
+                builtin,
+                servers,
+            );
         });
+
+        ui.add_space(10.0);
+        if let Some(step) = setup_pager(ui, step) {
+            self.agent_setup_step = step;
+        }
+        if nav.back {
+            self.agent_setup_step = self.agent_setup_step.saturating_sub(1);
+        }
+        if nav.next {
+            self.agent_setup_step = (self.agent_setup_step + 1).min(2);
+        }
 
         if prefs != snapshot {
             self.core.config_mut().ui = prefs;
             self.save_config();
         }
-        if done || skip {
+        if nav.done || nav.skip {
             if !self.core.config().ui.agent_setup_seen {
                 self.core.config_mut().ui.agent_setup_seen = true;
                 self.save_config();
             }
             self.show_agent_setup = false;
+            self.agent_setup_step = 0;
         }
-        if open_integrations {
+        if nav.integrations {
             self.show_agent_setup = false;
             self.open_integrations_for("");
         }
-        if open_settings {
+        if nav.settings {
             self.show_agent_setup = false;
             self.show_settings = true;
             self.settings_section = SettingsSection::Extensions;
@@ -9069,6 +8847,7 @@ impl RushApp {
         ui.add_space(12.0);
         if ui.button("Run agent setup again").clicked() {
             self.show_agent_setup = true;
+            self.agent_setup_step = 0;
             self.show_settings = false;
         }
         ui.add_space(8.0);
@@ -9800,6 +9579,7 @@ impl eframe::App for RushApp {
             && !demo_harness()
         {
             self.show_agent_setup = true;
+            self.agent_setup_step = 0;
         }
         self.logs_window(ctx);
         self.palette(ctx);
@@ -10265,7 +10045,18 @@ fn toggle_switch(ui: &mut egui::Ui, on: bool) -> bool {
     response.clicked()
 }
 
-/// Small uppercase label used above page titles and preview groups.
+/// What the wizard's right panel asked for after a frame.
+#[derive(Default)]
+struct SetupNav {
+    back: bool,
+    next: bool,
+    done: bool,
+    skip: bool,
+    integrations: bool,
+    settings: bool,
+}
+
+/// Small uppercase label used above titles and preview groups.
 fn setup_eyebrow(ui: &mut egui::Ui, text: &str) {
     ui.label(
         egui::RichText::new(text)
@@ -10273,6 +10064,364 @@ fn setup_eyebrow(ui: &mut egui::Ui, text: &str) {
             .size(10.5)
             .color(theme::MUTED),
     );
+}
+
+/// The left-hand panel: one concrete preview per wizard step.
+fn setup_preview_panel(ui: &mut egui::Ui, step: usize, width: f32, height: f32) {
+    egui::Frame::NONE
+        .fill(theme::PANEL)
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(24))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.set_min_size(egui::vec2(width, height));
+                ui.set_width(width);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("agent-setup-preview")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                setup_eyebrow(ui, "PREVIEW");
+                                ui.add_space(8.0);
+                                let (title, blurb) = match step {
+                                    0 => (
+                                        "Find the function, not the file",
+                                        "Ask for a name; read one definition.",
+                                    ),
+                                    1 => (
+                                        "Only the tools in play",
+                                        "Schemas load on demand; side effects still ask.",
+                                    ),
+                                    _ => (
+                                        "Long chats stay workable",
+                                        "Small live window; nothing is actually lost.",
+                                    ),
+                                };
+                                ui.label(
+                                    egui::RichText::new(title)
+                                        .font(theme::serif(22.0))
+                                        .color(theme::TEXT),
+                                );
+                                ui.add_space(6.0);
+                                ui.label(egui::RichText::new(blurb).color(theme::MUTED).size(12.0));
+                                ui.add_space(16.0);
+                                match step {
+                                    0 => {
+                                        setup_code(
+                                            ui,
+                                            &[
+                                                (theme::SYN_KEY, "search_symbols(\"insert\")"),
+                                                (
+                                                    theme::MUTED,
+                                                    "src/editor.rs:412  fn  EditorState::insert",
+                                                ),
+                                                (
+                                                    theme::MUTED,
+                                                    "src/buffer.rs:88   fn  TextBuffer::insert",
+                                                ),
+                                                (theme::TEXT, ""),
+                                                (
+                                                    theme::SYN_KEY,
+                                                    "read_symbol(\"src/editor.rs:412\")",
+                                                ),
+                                                (
+                                                    theme::SYN_STRING,
+                                                    "pub fn insert(&mut self, text: &str) {",
+                                                ),
+                                                (
+                                                    theme::SYN_COMMENT,
+                                                    "    // 38 lines, all of it current",
+                                                ),
+                                                (theme::SYN_STRING, "}"),
+                                            ],
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            egui::RichText::new("1,204 lines not read")
+                                                .color(theme::MUTED)
+                                                .size(11.0),
+                                        );
+                                    }
+                                    1 => {
+                                        egui::Frame::NONE
+                                            .fill(theme::BG)
+                                            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                            .corner_radius(egui::CornerRadius::same(8))
+                                            .inner_margin(egui::Margin::same(14))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(ui.available_width());
+                                                ui.spacing_mut().item_spacing.y = 9.0;
+                                                for (tool, policy, color) in [
+                                                    ("read_file", "allowed", theme::TEXT),
+                                                    ("write_file", "asks", theme::WARN),
+                                                    ("search_archive", "allowed", theme::TEXT),
+                                                    ("github__create_pr", "asks", theme::WARN),
+                                                ] {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(tool)
+                                                                .monospace()
+                                                                .size(11.5)
+                                                                .color(theme::TEXT),
+                                                        );
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                theme::pill(
+                                                                    ui,
+                                                                    policy,
+                                                                    color,
+                                                                    theme::PANEL_ALT,
+                                                                );
+                                                            },
+                                                        );
+                                                    });
+                                                }
+                                            });
+                                    }
+                                    _ => {
+                                        setup_code(
+                                            ui,
+                                            &[
+                                                (
+                                                    theme::SYN_COMMENT,
+                                                    "archived  #1  \"refactor auth\"",
+                                                ),
+                                                (theme::SYN_COMMENT, "archived  #2  \"add tests\""),
+                                                (theme::MUTED, "kept      last 5 turns"),
+                                                (theme::TEXT, ""),
+                                                (theme::SYN_KEY, "search_archive(\"auth\")"),
+                                                (theme::SYN_KEY, "read_archive(#1)"),
+                                            ],
+                                        );
+                                        ui.add_space(8.0);
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "≈10% of the window live · 100% recoverable",
+                                            )
+                                            .color(theme::MUTED)
+                                            .size(11.0),
+                                        );
+                                    }
+                                }
+                            });
+                    },
+                );
+            });
+        });
+}
+
+/// The right-hand panel: explanation, the confirmation control and navigation.
+fn setup_confirm_panel(
+    ui: &mut egui::Ui,
+    step: usize,
+    width: f32,
+    height: f32,
+    prefs: &mut UiPrefs,
+    builtin: usize,
+    servers: usize,
+) -> SetupNav {
+    let mut nav = SetupNav::default();
+    egui::Frame::NONE
+        .fill(theme::PANEL)
+        .corner_radius(egui::CornerRadius::same(12))
+        .inner_margin(egui::Margin::same(24))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.set_min_size(egui::vec2(width, height));
+                ui.set_width(width);
+
+                let content_h = (height - 48.0).max(140.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, content_h),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("agent-setup-confirm")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                setup_eyebrow(ui, &format!("STEP {} OF 3", step + 1));
+                                ui.add_space(8.0);
+                                let (title, body) = match step {
+                                    0 => (
+                                        "Project code map",
+                                        "The agent searches Rust symbols by name and reads only \
+                                         the definition it picked. That keeps whole files out of \
+                                         the context window and cuts the cost of finding code.",
+                                    ),
+                                    1 => (
+                                        "Tools & MCP",
+                                        "Rush always ships a small set of tools. MCP servers \
+                                         publish their schemas only when the agent needs them, and \
+                                         every side effect still asks for approval in Ask mode.",
+                                    ),
+                                    _ => (
+                                        "Conversation memory",
+                                        "When a chat nears the input budget, older turns move to \
+                                         a searchable archive instead of being dropped. The full \
+                                         transcript stays saved and readable.",
+                                    ),
+                                };
+                                ui.label(
+                                    egui::RichText::new(title)
+                                        .font(theme::serif(24.0))
+                                        .color(theme::TEXT),
+                                );
+                                ui.add_space(10.0);
+                                ui.label(egui::RichText::new(body).color(theme::TEXT).size(12.0));
+                                ui.add_space(12.0);
+                                let bullets = match step {
+                                    0 => [
+                                        "Search by name across the whole project",
+                                        "Read one definition, not the whole file",
+                                        "Refreshed after every agent edit",
+                                    ],
+                                    1 => [
+                                        "Built-ins are always available",
+                                        "MCP schemas load only when needed",
+                                        "Writes and MCP calls ask first",
+                                    ],
+                                    _ => [
+                                        "Folds at 92% of the input budget",
+                                        "Keeps the last 5 turns verbatim",
+                                        "Search the archive at any time",
+                                    ],
+                                };
+                                for bullet in bullets {
+                                    setup_bullet(ui, bullet);
+                                }
+                                ui.add_space(16.0);
+
+                                match step {
+                                    0 => setup_step(
+                                        ui,
+                                        "01",
+                                        "Enable the code map",
+                                        "search_symbols + read_symbol, refreshed on every edit.",
+                                        &mut prefs.symbol_index,
+                                    ),
+                                    1 => {
+                                        let (connect, review) =
+                                            setup_tools_card(ui, builtin, servers);
+                                        nav.integrations |= connect;
+                                        nav.settings |= review;
+                                    }
+                                    _ => setup_step(
+                                        ui,
+                                        "03",
+                                        "Fold old context",
+                                        &format!(
+                                            "Trigger at {}%, keep the last {} turns verbatim.",
+                                            prefs.fold_trigger_pct, prefs.keep_recent_groups
+                                        ),
+                                        &mut prefs.fold_context,
+                                    ),
+                                }
+                            });
+                    },
+                );
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if step > 0 && theme::ghost_button(ui, "Back").clicked() {
+                        nav.back = true;
+                    }
+                    if theme::ghost_button(ui, "Skip").clicked() {
+                        nav.skip = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if step == 2 { "Done" } else { "Next" };
+                        if theme::primary_button(ui, label).clicked() {
+                            if step == 2 {
+                                nav.done = true;
+                            } else {
+                                nav.next = true;
+                            }
+                        }
+                    });
+                });
+            });
+        });
+    nav
+}
+
+/// Three clickable step pills, centered under the panels.
+fn setup_pager(ui: &mut egui::Ui, step: usize) -> Option<usize> {
+    let labels = ["Code map", "Tools & MCP", "Memory"];
+    let font = egui::FontId::proportional(11.5);
+    let spacing = 8.0;
+    let widths: Vec<f32> = labels
+        .iter()
+        .enumerate()
+        .map(|(index, label)| {
+            let text = format!("{}  {label}", index + 1);
+            ui.fonts(|fonts| {
+                fonts
+                    .layout_no_wrap(text, font.clone(), theme::TEXT)
+                    .size()
+                    .x
+            }) + 24.0
+        })
+        .collect();
+    let total: f32 = widths.iter().sum::<f32>() + spacing * (labels.len() as f32 - 1.0);
+    let start = ((ui.available_width() - total) * 0.5).max(0.0);
+
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.add_space(start);
+        for (index, label) in labels.iter().enumerate() {
+            if index > 0 {
+                ui.add_space(spacing);
+            }
+            if setup_step_pill(ui, index + 1, label, index == step).clicked() {
+                clicked = Some(index);
+            }
+        }
+    });
+    clicked
+}
+
+/// A single step pill (number + label); the active step is accent-filled.
+fn setup_step_pill(ui: &mut egui::Ui, number: usize, label: &str, active: bool) -> egui::Response {
+    let (fill, stroke, fg) = if active {
+        (theme::ACCENT, theme::ACCENT, theme::BG)
+    } else {
+        (theme::PANEL, theme::BORDER, theme::MUTED)
+    };
+    let text = format!("{number}  {label}");
+    let mut rich = egui::RichText::new(text).size(11.5).color(fg);
+    if active {
+        rich = rich.strong();
+    }
+    let response = egui::Frame::NONE
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0_f32, stroke))
+        .corner_radius(egui::CornerRadius::same(11))
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .show(ui, |ui| {
+            ui.label(rich);
+        })
+        .response;
+    let response = response.interact(egui::Sense::click());
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}
+
+/// A muted bullet line used in the confirmation panel.
+fn setup_bullet(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("•").color(theme::ACCENT).size(11.0));
+        ui.label(egui::RichText::new(text).color(theme::MUTED).size(11.5));
+    });
 }
 
 /// A settings row: number badge, title + detail, and a switch on the right.
@@ -10315,9 +10464,9 @@ fn setup_step(ui: &mut egui::Ui, index: &str, title: &str, detail: &str, enabled
     }
 }
 
-/// The Tools & MCP row: no on/off switch — it reports what is connected and
-/// offers the two management screens. Returns `(connect, review_permissions)`.
-fn setup_tools_step(ui: &mut egui::Ui, builtin: usize, servers: usize) -> (bool, bool) {
+/// The Tools & MCP confirmation card: what is connected plus the two
+/// management screens. Returns `(connect, review_permissions)`.
+fn setup_tools_card(ui: &mut egui::Ui, builtin: usize, servers: usize) -> (bool, bool) {
     let mut connect = false;
     let mut review = false;
     egui::Frame::NONE
@@ -10328,18 +10477,16 @@ fn setup_tools_step(ui: &mut egui::Ui, builtin: usize, servers: usize) -> (bool,
         .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.horizontal(|ui| {
-                    setup_step_badge(ui, "02");
-                    ui.add_space(4.0);
                     ui.label(
-                        egui::RichText::new("Tools & MCP")
+                        egui::RichText::new(format!("{builtin} built-in tools"))
                             .strong()
-                            .size(14.0)
+                            .size(13.0)
                             .color(theme::TEXT),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         theme::pill(
                             ui,
-                            &format!("{builtin} tools · {servers} MCP"),
+                            &format!("{servers} MCP connected"),
                             theme::MUTED,
                             theme::PANEL,
                         );
@@ -10417,20 +10564,6 @@ fn setup_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response
         if *on { theme::BG } else { theme::MUTED },
     );
     response
-}
-
-/// A titled group in the right-hand preview panel.
-fn setup_preview_group(
-    ui: &mut egui::Ui,
-    label: &str,
-    blurb: &str,
-    add: impl FnOnce(&mut egui::Ui),
-) {
-    setup_eyebrow(ui, label);
-    ui.add_space(3.0);
-    ui.label(egui::RichText::new(blurb).color(theme::MUTED).size(11.5));
-    ui.add_space(6.0);
-    add(ui);
 }
 
 /// A monospace block of colored lines (fake terminal/source output).
@@ -13043,6 +13176,37 @@ mod tests {
         }];
         let _ = ctx.run(input, |ctx| draw(ctx));
         assert!(close.get(), "Escape must dismiss the dialog");
+    }
+
+    #[test]
+    fn pager_paints_three_steps() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run(input.clone(), |_| {});
+        for _ in 0..3 {
+            output = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add_space(760.0);
+                    setup_pager(ui, 0);
+                });
+            });
+        }
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            painted_text(&clipped.shape, &mut texts);
+        }
+        for expected in ["1  Code map", "2  Tools & MCP", "3  Memory"] {
+            assert!(
+                texts.iter().any(|text| text == expected),
+                "missing step pill `{expected}` in {texts:?}"
+            );
+        }
     }
 
     #[test]

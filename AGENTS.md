@@ -96,7 +96,8 @@ in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
 `RUSH_DEMO_LOGS` (the logs modal), `RUSH_DEMO_AGENT_SETUP` (the agent setup
-panel), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
+wizard; `RUSH_SETUP_STEP=0|1|2` picks a page), `RUSH_HIGH_CONTRAST`
+(high-contrast chrome),
 `RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a
 project ignore rule), `RUSH_DEMO_TYPING=type|scroll` (per-frame latency harness),
 `RUSH_DEMO_GOTO=<line>` (jump the caret), `RUSH_DEMO_SAMPLE` (open the bundled
@@ -499,13 +500,14 @@ redirects the config dir (the harness uses a temp one).
   `McpServerConfig::description`) in the system prompt as pointers to
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`; not every schema
   is injected.
-- **Agent setup onboarding**: a skippable **full-page, two-panel** view
-  (`agent_setup_page`, `UiPrefs::agent_setup_seen`): a left card with the intro,
-  numbered step cards + switches and the Done/Skip confirmation; a right card
-  with worked previews (symbol lookup, tool policies, archived context). It
-  replaces the main surface (top bar stays, side panels hide) and is re-openable
-  from Settings → General or the palette. `RUSH_DEMO_AGENT_SETUP` shows it for
-  shots.
+- **Agent setup onboarding**: a skippable **full-page wizard**
+  (`agent_setup_page`, `UiPrefs::agent_setup_seen`): one page per feature, each a
+  two-panel split with the **preview/examples on the left** and the explanation,
+  switch/actions and **Back · Skip · Next/Done** on the right; three clickable
+  step pills sit centered at the bottom. It replaces the main surface (top bar
+  stays, side panels hide) and is re-openable from Settings → General or the
+  palette. `RUSH_DEMO_AGENT_SETUP` shows it (with `RUSH_SETUP_STEP=0|1|2` for a
+  specific page).
 - **Windows MCP stdio commands**: `ide-mcp` resolves a bare command on `PATH`
   (`.exe` preferred, then `.cmd`/`.bat`) and runs batch shims through `cmd /C`,
   so `npx` works without an explicit extension.

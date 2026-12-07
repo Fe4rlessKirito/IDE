@@ -150,10 +150,16 @@ $env:RUSH_DEMO_TABS = '1'
 Capture-Rush -Arguments @() -Out 'shot-tabs.png'
 Remove-Item Env:RUSH_DEMO_TABS
 
-# First-run agent setup (code map, tools/MCP, conversation memory).
+# First-run agent setup wizard (three steps).
 $env:RUSH_DEMO_AGENT_SETUP = '1'
+$env:RUSH_SETUP_STEP = '0'
 Capture-Rush -Arguments @() -Out 'shot-agent-setup.png'
+$env:RUSH_SETUP_STEP = '1'
+Capture-Rush -Arguments @() -Out 'shot-agent-setup-2.png'
+$env:RUSH_SETUP_STEP = '2'
+Capture-Rush -Arguments @() -Out 'shot-agent-setup-3.png'
 Remove-Item Env:RUSH_DEMO_AGENT_SETUP
+Remove-Item Env:RUSH_SETUP_STEP
 
 Remove-Item Env:RUSH_CONFIG_DIR
 Write-Host "captured home, wide, editor, review, terminal, search, model, error, icons, dashboard, tabs and agent-setup shots"
