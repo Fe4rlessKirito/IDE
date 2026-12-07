@@ -7379,18 +7379,26 @@ impl RushApp {
                                             )
                                         })
                                         .unwrap_or_else(|| ("?".into(), theme::MUTED));
+                                    // FTS-backed when the SQLite store is present:
+                                    // resolve the matching ids, then keep that order.
+                                    let matched: Option<HashSet<SessionId>> = if query.is_empty() {
+                                        None
+                                    } else {
+                                        Some(
+                                            self.core
+                                                .search_sessions(project_id, &query)
+                                                .into_iter()
+                                                .collect(),
+                                        )
+                                    };
                                     let sessions: Vec<ide_core::Session> = self
                                         .core
                                         .sessions(project_id)
                                         .iter()
                                         .filter(|session| {
-                                            query.is_empty()
-                                                || session.title.to_lowercase().contains(&query)
-                                                || session.messages.iter().any(|message| {
-                                                    message_search_text(message)
-                                                        .to_lowercase()
-                                                        .contains(&query)
-                                                })
+                                            matched
+                                                .as_ref()
+                                                .map_or(true, |set| set.contains(&session.id))
                                         })
                                         .cloned()
                                         .collect();
@@ -10492,19 +10500,6 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
-/// All text blocks of a message, joined — for session search.
-fn message_search_text(message: &Message) -> String {
-    message
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// `file.rs  ·  line:col` for a reference location.
 fn reference_label(location: &ide_lsp::Location) -> String {
     let name = crate::lsp::uri_to_path(&location.uri)
@@ -12004,9 +11999,9 @@ mod tests {
     }
 
     #[test]
-    fn message_search_text_joins_text_blocks() {
+    fn message_text_content_joins_text_blocks() {
         let message = Message::user("hello world");
-        assert!(message_search_text(&message).contains("hello world"));
+        assert!(message.text_content().contains("hello world"));
     }
 
     #[test]

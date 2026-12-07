@@ -4,6 +4,14 @@
 
 ### Added
 
+- **SQLite session store (indexed, FTS5)** — sessions now live in
+  `<sessions_root>/sessions.db` (one row per session + an FTS5 message index; WAL).
+  Saving writes one row and indexes only **new** messages (no more rewriting the
+  whole session per turn), and `Core::search_sessions` does indexed full-text
+  search (title + message text) that Home uses instead of scanning every message.
+  A legacy `.jsonl`/`.json` store is migrated on first load. `rusqlite` (bundled)
+  is the one new native dep; the connection is wrapped in a `Mutex` because it's
+  `Send` but not `Sync`.
 - **v0.1.0 release published + updater verified on GitHub** — `v0.1.0` is live at
   `github.com/Fe4rlessKirito/IDE/releases/tag/v0.1.0`; `update.ps1 -Repo
   Fe4rlessKirito/IDE -Version 0.1.0` downloaded it, verified the SHA-256, and

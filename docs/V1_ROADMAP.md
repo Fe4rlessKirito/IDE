@@ -190,11 +190,12 @@ milestone is done only when those are met and tests cover them.
 ### v0.5 — Sessions, workspace, settings  **(M)**
 *Scale and configurability.*
 
-- **Session store:** ✅ **append-only log** (`sessions/<project>.jsonl`, replayed
-  on load, legacy `.json` migrated, auto-compacted); ✅ Home search over message
-  text; ✅ session export (Markdown/JSON); ✅ in-process cache (no per-frame IPC).
-  ✅ palette **file mode** (query also lists matching project files). Remaining:
-  a fully indexed (SQLite) store for very large histories.
+- **Session store:** ✅ **SQLite** (`sessions/sessions.db`: one row per session +
+  an FTS5 message index; WAL). `upsert` writes one row and indexes only new
+  messages; `Core::search_sessions` does indexed full-text search (title + message
+  text) and Home uses it. ✅ legacy `.jsonl`/`.json` **migrated** on first load;
+  the JSONL log remains as a fallback. ✅ session export (Markdown/JSON); ✅
+  in-process cache (no per-frame IPC). ✅ palette **file mode**.
 - **Workspace:** ✅ per-project settings (`<root>/.rush/settings.json` →
   `ProjectSettings`: default mode, input budget, extra roots); ✅ **multi-root**
   (extra roots render in the explorer; palette "Add folder to workspace"); ✅

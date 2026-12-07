@@ -44,8 +44,8 @@ shares with a long-lived daemon.
 - **Git** — branch, changed files, per-file diff, stage/unstage, commit; a
   side-by-side Review diff for agent edits.
 - **Terminal** — a real PTY shell rendered by a hand-written VT screen.
-- **Sessions** — an append-only log per project, with Home search over titles and
-  message text; export to Markdown/JSON.
+- **Sessions** — an indexed **SQLite** store with an FTS5 message index; Home
+  search over titles and message text; export to Markdown/JSON.
 - **Projects** — remembered with last-opened time; a folder tree that skips
   `.git`/`target`/`node_modules`; **multi-root** via `.rush/settings.json`; per-project
   default mode and input budget.
@@ -189,8 +189,6 @@ The release is an **unsigned** portable zip (`rush.exe`, `rushd.exe`, docs,
 Working toward 1.0 (tracked in [`docs/V1_ROADMAP.md`](docs/V1_ROADMAP.md); P0/P1
 triage in [`docs/TRIAGE.md`](docs/TRIAGE.md)):
 
-- A fully indexed (SQLite) session store for very large histories is future work
-  (the append-only log is fine at current scale).
 - Emoji glyphs fall back to the UI face (egui's emoji fonts are dropped to hold the
   idle-memory budget).
 - The Windows/GPU matrix and a human screen-reader pass are deferred; the gates and

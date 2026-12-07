@@ -481,12 +481,23 @@ redirects the config dir (the harness uses a temp one).
   Sessions are read from an in-process cache (`project_sessions`); `refresh_sessions`
   pulls the daemon's (or disk's) view after writes, so the per-frame UI never
   does IPC.
-- **Session store is an append-only log**: `crates/ide-app` writes one JSON
-  `Session` per line to `<sessions_root>/<project>.jsonl`; `load_sessions` replays
-  it (last write per id wins) and **migrates** a legacy `<project>.json` array on
-  first load. `append_session` compacts (rewrites one line per live session) once
-  the log outgrows `max(8·sessions, 64)·4` lines. Both daemon and GUI use this
+- **Session store is SQLite** (`crates/ide-app/src/session_db.rs`): a
+  `<sessions_root>/sessions.db` with `sessions(id, project_id, title, updated_ms,
+  message_count, data)` (one row per session, `data` = the full `Session` JSON for
+  loss-free load) and an **FTS5** table `messages_fts(session_id, text)`.
+  `upsert` writes one row and indexes only the **new** messages (append-only
+  growth); `search(project, query)` matches titles (LIKE) + message text (FTS
+  prefix terms), exposed as `Core::search_sessions` (Home uses it). WAL mode +
+  synchronous=NORMAL; the connection is wrapped in a `std::sync::Mutex` because
+  `rusqlite::Connection` is `Send` but not `Sync` (the daemon shares `Core`
+  across async tasks). A legacy `<project>.jsonl` log or `<project>.json` array is
+  **migrated on first load** (renamed `*.migrated`), and `Core::from_config_with_
+  root_jsonl` keeps the pure-JSONL path for tests. Both daemon and GUI use this
   Core.
+- **Legacy append-only log (fallback)**: one JSON `Session` per line in
+  `<project>.jsonl`; `load_sessions` replays it (last write per id wins) and
+  `append_session` compacts once it outgrows `max(8·sessions, 64)·4` lines. Used
+  only when the SQLite store can't be opened or via `..._jsonl`.
 - **Structured log viewer**: `ide-gui/src/logbuf.rs` tees `tracing` output (stdout
   preserved) into a bounded ring buffer (`LogBuffer`, 500 lines); the palette's
   "Show logs" opens `logs_window` listing it. `RUSH_DEMO_LOGS` seeds the modal.
