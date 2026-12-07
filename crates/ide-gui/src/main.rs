@@ -9,6 +9,7 @@ mod icons;
 mod logbuf;
 mod lsp;
 mod markdown;
+mod onboarding;
 mod theme;
 
 use app::RushApp;

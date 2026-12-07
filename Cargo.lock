@@ -1573,6 +1573,7 @@ dependencies = [
  "ide-server",
  "ide-terminal",
  "ide-vcs",
+ "image",
  "raw-window-handle",
  "reqwest",
  "rfd",

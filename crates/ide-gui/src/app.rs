@@ -22,6 +22,7 @@ use crate::highlight::{self, Language};
 use crate::icons;
 use crate::lsp::{language_id, path_key, LspManager, LspUpdate};
 use crate::markdown;
+use crate::onboarding::OnboardingArt;
 use crate::theme;
 
 use ide_terminal::Terminal;
@@ -585,6 +586,8 @@ pub struct RushApp {
     show_agent_setup: bool,
     /// Current page of the agent setup wizard (0..=2).
     agent_setup_step: usize,
+    /// Lazily loaded illustrations for the setup wizard.
+    onboarding_art: OnboardingArt,
     /// A dev view that lays every icon out at several sizes (`RUSH_DEMO_ICONS`).
     show_icons: bool,
     /// Expanded model picker state.
@@ -921,6 +924,7 @@ impl RushApp {
             show_help: false,
             show_agent_setup: false,
             agent_setup_step: 0,
+            onboarding_art: OnboardingArt::default(),
             show_icons: std::env::var_os("RUSH_DEMO_ICONS").is_some(),
             model_menu_open: false,
             model_query: String::new(),
@@ -7961,9 +7965,10 @@ impl RushApp {
         let panel_w = ((avail.x - gap - spacing) / 2.0).max(300.0);
 
         let mut nav = SetupNav::default();
+        let art = self.onboarding_art.texture(ui.ctx(), step);
         ui.horizontal_top(|ui| {
             // Left: what this feature looks like in practice.
-            setup_preview_panel(ui, step, panel_w - 48.0, panel_h - 48.0);
+            setup_preview_panel(ui, step, panel_w - 48.0, panel_h - 48.0, art.as_ref());
             ui.add_space(gap);
             // Right: the explanation and the confirmation control.
             nav = setup_confirm_panel(
@@ -10067,7 +10072,13 @@ fn setup_eyebrow(ui: &mut egui::Ui, text: &str) {
 }
 
 /// The left-hand panel: one concrete preview per wizard step.
-fn setup_preview_panel(ui: &mut egui::Ui, step: usize, width: f32, height: f32) {
+fn setup_preview_panel(
+    ui: &mut egui::Ui,
+    step: usize,
+    width: f32,
+    height: f32,
+    art: Option<&egui::TextureHandle>,
+) {
     egui::Frame::NONE
         .fill(theme::PANEL)
         .corner_radius(egui::CornerRadius::same(12))
@@ -10112,7 +10123,25 @@ fn setup_preview_panel(ui: &mut egui::Ui, step: usize, width: f32, height: f32) 
                                 ui.add_space(6.0);
                                 ui.label(egui::RichText::new(blurb).color(theme::MUTED).size(12.0));
                                 ui.add_space(18.0);
-                                setup_illustration(ui, step, ui.available_width());
+                                if let Some(texture) = art {
+                                    let width = ui.available_width();
+                                    let ratio =
+                                        texture.size()[1] as f32 / texture.size()[0] as f32;
+                                    let response = ui.add(
+                                        egui::Image::new(texture)
+                                            .fit_to_exact_size(egui::vec2(width, width * ratio))
+                                            .corner_radius(egui::CornerRadius::same(12)),
+                                    );
+                                    ui.painter().rect_stroke(
+                                        response.rect,
+                                        egui::CornerRadius::same(12),
+                                        egui::Stroke::new(1.0_f32, theme::BORDER),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                } else {
+                                    // Fallback when the embedded art cannot be decoded.
+                                    setup_illustration(ui, step, ui.available_width());
+                                }
                                 ui.add_space(10.0);
                                 ui.label(
                                     egui::RichText::new(caption)

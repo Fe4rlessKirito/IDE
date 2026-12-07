@@ -57,12 +57,14 @@
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool` instead of
   injecting every schema. Reconnect refreshes the list.
 - **Onboarding "Agent setup"** is a **three-page wizard**: each feature gets a
-  two-panel page with a **hand-drawn vector illustration** on the left and its
-  explanation, switch (or Tools manage/permissions actions) plus
-  **Back · Skip · Next/Done** on the right. Three clickable step pills sit
-  centered at the bottom; equal full-height panels line up with the top bar.
-  Re-openable from Settings → General and the palette; `RUSH_DEMO_AGENT_SETUP`
-  (+ `RUSH_SETUP_STEP`) captures it.
+  two-panel page with an **embedded illustration** on the left
+  (`crates/ide-gui/assets/onboarding/{code-map,tools,memory}.png`, decoded with
+  the `image` crate and cached as egui textures; hand-drawn vector diagrams
+  remain as a decode fallback) and its explanation, switch (or Tools
+  manage/permissions actions) plus **Back · Skip · Next/Done** on the right.
+  Three clickable step pills sit centered at the bottom; equal full-height
+  panels line up with the top bar. Re-openable from Settings → General and the
+  palette; `RUSH_DEMO_AGENT_SETUP` (+ `RUSH_SETUP_STEP`) captures it.
 
 ### Security / hardening
 

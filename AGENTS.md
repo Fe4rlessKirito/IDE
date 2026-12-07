@@ -506,12 +506,15 @@ redirects the config dir (the harness uses a temp one).
   is injected.
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen`): one page per feature, each a
-  two-panel split with a **hand-drawn vector illustration** on the left and the
-  explanation, switch/actions and **Back · Skip · Next/Done** on the right;
-  three clickable step pills sit centered at the bottom. It replaces the main
-  surface (top bar stays, side panels hide) and is re-openable from Settings →
-  General or the palette. `RUSH_DEMO_AGENT_SETUP` shows it (with
-  `RUSH_SETUP_STEP=0|1|2` for a specific page).
+  two-panel split with an **embedded illustration** on the left
+  (`crates/ide-gui/assets/onboarding/*.png`, decoded lazily in `onboarding.rs`
+  and cached as textures; the old hand-drawn vector diagrams remain as a
+  decode fallback) and the explanation, switch/actions and
+  **Back · Skip · Next/Done** on the right; three clickable step pills sit
+  centered at the bottom. It replaces the main surface (top bar stays, side
+  panels hide) and is re-openable from Settings → General or the palette.
+  `RUSH_DEMO_AGENT_SETUP` shows it (with `RUSH_SETUP_STEP=0|1|2` for a specific
+  page).
 - **Windows MCP stdio commands**: `ide-mcp` resolves a bare command on `PATH`
   (`.exe` preferred, then `.cmd`/`.bat`) and runs batch shims through `cmd /C`,
   so `npx` works without an explicit extension.
