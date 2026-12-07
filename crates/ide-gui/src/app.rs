@@ -10557,33 +10557,37 @@ fn setup_pager(ui: &mut egui::Ui, step: usize) -> Option<usize> {
     let start = ((ui.available_width() - total) * 0.5).max(0.0);
 
     let mut clicked = None;
-    ui.horizontal(|ui| {
-        ui.add_space(start);
-        for (index, width) in widths.iter().enumerate() {
-            if index > 0 {
-                ui.add_space(gap);
+    ui.scope(|ui| {
+        // Explicit gaps only; default item spacing would shift the row right.
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.horizontal(|ui| {
+            ui.add_space(start);
+            for (index, width) in widths.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(gap);
+                }
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(*width, 5.0), egui::Sense::click());
+                let hover = ui.ctx().animate_bool_with_time(
+                    response.id.with("hover"),
+                    response.hovered(),
+                    0.12,
+                );
+                let color = if index == step {
+                    theme::ACCENT
+                } else {
+                    lerp_color(theme::BORDER, theme::MUTED, hover)
+                };
+                ui.painter()
+                    .rect_filled(rect, egui::CornerRadius::same(3), color);
+                if response.clicked() {
+                    clicked = Some(index);
+                }
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
             }
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(*width, 5.0), egui::Sense::click());
-            let hover = ui.ctx().animate_bool_with_time(
-                response.id.with("hover"),
-                response.hovered(),
-                0.12,
-            );
-            let color = if index == step {
-                theme::ACCENT
-            } else {
-                lerp_color(theme::BORDER, theme::MUTED, hover)
-            };
-            ui.painter()
-                .rect_filled(rect, egui::CornerRadius::same(3), color);
-            if response.clicked() {
-                clicked = Some(index);
-            }
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-        }
+        });
     });
     clicked
 }
@@ -10642,14 +10646,17 @@ fn setup_tools_panel(
     open: &mut bool,
     permissions: &mut std::collections::BTreeMap<String, String>,
 ) {
-    let _ = egui::Frame::NONE
+    let mut switch_clicked = false;
+    let mut row_clicked = false;
+    let mut header_rect = None;
+    let response = egui::Frame::NONE
         .fill(theme::PANEL_ALT)
         .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(14, 12))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.horizontal_top(|ui| {
+                let header = ui.horizontal_top(|ui| {
                     setup_step_badge(ui, "03");
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
@@ -10671,13 +10678,15 @@ fn setup_tools_panel(
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                        setup_switch(ui, open, "Show tools and permissions");
+                        switch_clicked =
+                            setup_switch(ui, open, "Show tools and permissions").clicked();
                     });
                 });
+                header_rect = Some(header.response.rect);
                 if *open {
                     ui.add_space(10.0);
                     for tool in tools {
-                        setup_tool_row(ui, tool, permissions);
+                        row_clicked |= setup_tool_row(ui, tool, permissions);
                     }
                     ui.add_space(6.0);
                     ui.label(
@@ -10687,18 +10696,43 @@ fn setup_tools_panel(
                     );
                 }
             });
-        });
+        })
+        .response;
+
+    // Hover lifts the whole card like the other steps; clicking the header
+    // toggles it. Clicks on the switch or a tool's dropdown are left alone.
+    let card = response.interact(egui::Sense::click());
+    paint_row_hover(ui, &card);
+    if let Some(rect) = header_rect {
+        // Leave the switch's right-hand area to the switch itself.
+        let target = egui::Rect::from_min_max(
+            rect.min,
+            egui::pos2((rect.right() - 52.0).max(rect.left()), rect.bottom()),
+        );
+        let header = ui.interact(
+            target,
+            ui.id().with("agent-setup-tools-header"),
+            egui::Sense::click(),
+        );
+        if header.clicked() && !switch_clicked && !row_clicked {
+            *open = !*open;
+        }
+        if header.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
 }
 
 fn setup_tool_row(
     ui: &mut egui::Ui,
     tool: &ide_app::AgentTool,
     permissions: &mut std::collections::BTreeMap<String, String>,
-) {
+) -> bool {
     let current = permissions
         .get(&tool.name)
         .cloned()
         .unwrap_or_else(|| tool.level.clone());
+    let mut combo_clicked = false;
     let response = egui::Frame::NONE
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(6, 4))
@@ -10721,7 +10755,7 @@ fn setup_tool_row(
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::ComboBox::from_id_salt(("tool-permission", &tool.name))
+                    let inner = egui::ComboBox::from_id_salt(("tool-permission", &tool.name))
                         .selected_text(level_label(&current))
                         .width(84.0)
                         .show_ui(ui, |ui| {
@@ -10735,11 +10769,13 @@ fn setup_tool_row(
                                 }
                             }
                         });
+                    combo_clicked = inner.response.clicked();
                 });
             });
         })
         .response;
     paint_row_hover(ui, &response);
+    combo_clicked
 }
 
 fn level_label(level: &str) -> &'static str {
