@@ -5,8 +5,7 @@
 .DS_Store
 *.log
 /dist
-shot.png
-shot-*.png
-crop-*.png
+# Visual-check captures (scripts/look-shot.ps1, icon-shot.ps1, icon-zoom.ps1).
+testing-images/*.png
 # Agent scratch space: credentials, generated configs, live-test scripts.
 /agent-test

@@ -2,10 +2,12 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $repo = Split-Path -Parent $PSScriptRoot
+# Shots live in testing-images (gitignored), not the repo root.
+$shots = Join-Path $repo 'testing-images'
 
 function Crop-Zoom {
     param([string]$Src, [int]$X, [int]$Y, [int]$W, [int]$H, [int]$Scale, [string]$Out)
-    $img = [System.Drawing.Image]::FromFile((Join-Path $repo $Src))
+    $img = [System.Drawing.Image]::FromFile((Join-Path $shots $Src))
     $dst = New-Object System.Drawing.Bitmap ($W * $Scale), ($H * $Scale)
     $g = [System.Drawing.Graphics]::FromImage($dst)
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
@@ -14,7 +16,7 @@ function Crop-Zoom {
     $dstRect = New-Object System.Drawing.Rectangle 0, 0, ($W * $Scale), ($H * $Scale)
     $g.DrawImage($img, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)
     $g.Dispose()
-    $dst.Save((Join-Path $repo $Out), [System.Drawing.Imaging.ImageFormat]::Png)
+    $dst.Save((Join-Path $shots $Out), [System.Drawing.Imaging.ImageFormat]::Png)
     $dst.Dispose()
     $img.Dispose()
 }

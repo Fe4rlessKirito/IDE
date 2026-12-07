@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Tooling
+
+- **Visual-check captures moved to `testing-images/`** — `look-shot.ps1`,
+  `icon-shot.ps1` and `icon-zoom.ps1` now write/read there instead of the repo
+  root, and `.gitignore` covers `testing-images/*.png` (the README stays
+  committed). The stale root `shot*.png` / `crop-*.png` files were removed.
+
 ### Added
 
 - **Context folding + searchable archive** — the agent no longer drops old

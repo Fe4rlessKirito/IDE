@@ -5,6 +5,10 @@ $repo = Split-Path -Parent $PSScriptRoot
 $release = Join-Path $repo 'target\release\rush.exe'
 $exe = if (Test-Path $release) { $release } else { Join-Path $repo 'target\debug\rush.exe' }
 
+# Shots go in the repo's testing-images folder (gitignored), not the root.
+$shots = Join-Path $repo 'testing-images'
+New-Item -ItemType Directory -Force $shots | Out-Null
+
 $dir = Join-Path $env:TEMP 'rush-icons'
 Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $dir | Out-Null
@@ -60,9 +64,9 @@ for ($attempt = 0; $attempt -lt 4; $attempt++) {
     if ($lit) { break }
     Start-Sleep -Seconds 2
 }
-$bmp.Save((Join-Path $repo 'shot-icons.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save((Join-Path $shots 'shot-icons.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 Remove-Item Env:RUSH_CONFIG_DIR
 Remove-Item Env:RUSH_DEMO_ICONS
-Write-Host 'captured shot-icons.png'
+Write-Host 'captured testing-images/shot-icons.png'

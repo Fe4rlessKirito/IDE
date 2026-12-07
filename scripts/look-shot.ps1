@@ -11,6 +11,10 @@ Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory $dir | Out-Null
 $env:RUSH_CONFIG_DIR = $dir
 
+# Shots go in the repo's testing-images folder (gitignored), not the root.
+$shots = Join-Path $repo 'testing-images'
+New-Item -ItemType Directory -Force $shots | Out-Null
+
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
 using System;
@@ -78,7 +82,7 @@ function Capture-Rush {
         if ($lit) { break }
         Start-Sleep -Seconds 2
     }
-    $bmp.Save((Join-Path $repo $Out), [System.Drawing.Imaging.ImageFormat]::Png)
+    $bmp.Save((Join-Path $shots $Out), [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
     Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500

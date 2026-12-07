@@ -65,9 +65,10 @@ powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Bump patch   # bum
 CI: `.github/workflows/ci.yml` (windows-latest) runs **clippy** (`-D warnings`),
 builds all targets, runs `cargo test --workspace`, then the perf gate.
 
-Screenshots land at the repo root (`shot.png`, `shot-home.png`, `shot-wide.png`,
-`shot-tabs.png`, `shot-icons.png`, …) and are gitignored (`shot*.png`,
-`crop-*.png`). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
+Screenshots land in **`testing-images/`** at the repo root (`shot.png`,
+`shot-home.png`, `shot-wide.png`, `shot-tabs.png`, `shot-icons.png`,
+`crop-*.png`, …) and are gitignored (only `testing-images/README.md` is
+committed). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
 `RUSH_DEMO_TERM`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
 `RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
