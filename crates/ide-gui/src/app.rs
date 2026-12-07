@@ -10087,18 +10087,21 @@ fn setup_preview_panel(ui: &mut egui::Ui, step: usize, width: f32, height: f32) 
                                 ui.set_min_width(ui.available_width());
                                 setup_eyebrow(ui, "PREVIEW");
                                 ui.add_space(8.0);
-                                let (title, blurb) = match step {
+                                let (title, blurb, caption) = match step {
                                     0 => (
                                         "Find the function, not the file",
                                         "Ask for a name; read one definition.",
+                                        "One function instead of 1,204 lines — refreshed on every edit.",
                                     ),
                                     1 => (
                                         "Only the tools in play",
                                         "Schemas load on demand; side effects still ask.",
+                                        "Schemas arrive when needed; writes and MCP calls still ask first.",
                                     ),
                                     _ => (
                                         "Long chats stay workable",
                                         "Small live window; nothing is actually lost.",
+                                        "Old turns fold into an archive; nothing is deleted.",
                                     ),
                                 };
                                 ui.label(
@@ -10108,113 +10111,288 @@ fn setup_preview_panel(ui: &mut egui::Ui, step: usize, width: f32, height: f32) 
                                 );
                                 ui.add_space(6.0);
                                 ui.label(egui::RichText::new(blurb).color(theme::MUTED).size(12.0));
-                                ui.add_space(16.0);
-                                match step {
-                                    0 => {
-                                        setup_code(
-                                            ui,
-                                            &[
-                                                (theme::SYN_KEY, "search_symbols(\"insert\")"),
-                                                (
-                                                    theme::MUTED,
-                                                    "src/editor.rs:412  fn  EditorState::insert",
-                                                ),
-                                                (
-                                                    theme::MUTED,
-                                                    "src/buffer.rs:88   fn  TextBuffer::insert",
-                                                ),
-                                                (theme::TEXT, ""),
-                                                (
-                                                    theme::SYN_KEY,
-                                                    "read_symbol(\"src/editor.rs:412\")",
-                                                ),
-                                                (
-                                                    theme::SYN_STRING,
-                                                    "pub fn insert(&mut self, text: &str) {",
-                                                ),
-                                                (
-                                                    theme::SYN_COMMENT,
-                                                    "    // 38 lines, all of it current",
-                                                ),
-                                                (theme::SYN_STRING, "}"),
-                                            ],
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            egui::RichText::new("1,204 lines not read")
-                                                .color(theme::MUTED)
-                                                .size(11.0),
-                                        );
-                                    }
-                                    1 => {
-                                        egui::Frame::NONE
-                                            .fill(theme::BG)
-                                            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                                            .corner_radius(egui::CornerRadius::same(8))
-                                            .inner_margin(egui::Margin::same(14))
-                                            .show(ui, |ui| {
-                                                ui.set_min_width(ui.available_width());
-                                                ui.spacing_mut().item_spacing.y = 9.0;
-                                                for (tool, policy, color) in [
-                                                    ("read_file", "allowed", theme::TEXT),
-                                                    ("write_file", "asks", theme::WARN),
-                                                    ("search_archive", "allowed", theme::TEXT),
-                                                    ("github__create_pr", "asks", theme::WARN),
-                                                ] {
-                                                    ui.horizontal(|ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(tool)
-                                                                .monospace()
-                                                                .size(11.5)
-                                                                .color(theme::TEXT),
-                                                        );
-                                                        ui.with_layout(
-                                                            egui::Layout::right_to_left(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                theme::pill(
-                                                                    ui,
-                                                                    policy,
-                                                                    color,
-                                                                    theme::PANEL_ALT,
-                                                                );
-                                                            },
-                                                        );
-                                                    });
-                                                }
-                                            });
-                                    }
-                                    _ => {
-                                        setup_code(
-                                            ui,
-                                            &[
-                                                (
-                                                    theme::SYN_COMMENT,
-                                                    "archived  #1  \"refactor auth\"",
-                                                ),
-                                                (theme::SYN_COMMENT, "archived  #2  \"add tests\""),
-                                                (theme::MUTED, "kept      last 5 turns"),
-                                                (theme::TEXT, ""),
-                                                (theme::SYN_KEY, "search_archive(\"auth\")"),
-                                                (theme::SYN_KEY, "read_archive(#1)"),
-                                            ],
-                                        );
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "≈10% of the window live · 100% recoverable",
-                                            )
-                                            .color(theme::MUTED)
-                                            .size(11.0),
-                                        );
-                                    }
-                                }
+                                ui.add_space(18.0);
+                                setup_illustration(ui, step, ui.available_width());
+                                ui.add_space(10.0);
+                                ui.label(
+                                    egui::RichText::new(caption)
+                                        .color(theme::MUTED)
+                                        .size(11.0),
+                                );
                             });
                     },
                 );
             });
         });
+}
+
+/// A hand-drawn vector illustration for one wizard step (no image assets).
+fn setup_illustration(ui: &mut egui::Ui, step: usize, width: f32) {
+    let height = (width * 0.58).clamp(220.0, 330.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        egui::CornerRadius::same(12),
+        theme::BG,
+        egui::Stroke::new(1.0_f32, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let inner = rect.shrink(22.0);
+    match step {
+        0 => draw_code_map(painter, inner),
+        1 => draw_tool_hub(painter, inner),
+        _ => draw_memory(painter, inner),
+    }
+}
+
+fn paint_card(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    fill: egui::Color32,
+    stroke: egui::Color32,
+) {
+    painter.rect(
+        rect,
+        egui::CornerRadius::same(7),
+        fill,
+        egui::Stroke::new(1.0_f32, stroke),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn paint_link(painter: &egui::Painter, from: egui::Pos2, to: egui::Pos2) {
+    painter.line_segment(
+        [from, to],
+        egui::Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.35)),
+    );
+}
+
+/// Step 1: a map of code blocks with one symbol picked out under a magnifier.
+fn draw_code_map(painter: &egui::Painter, inner: egui::Rect) {
+    let w = inner.width();
+    let h = inner.height();
+    let at = |x: f32, y: f32| egui::pos2(inner.left() + w * x, inner.top() + h * y);
+    let node = |x: f32, y: f32, nw: f32, nh: f32| {
+        egui::Rect::from_center_size(at(x, y), egui::vec2(w * nw, h * nh))
+    };
+
+    let faint = [
+        (0.14, 0.24, 0.13, 0.16),
+        (0.34, 0.14, 0.11, 0.12),
+        (0.16, 0.66, 0.15, 0.16),
+        (0.40, 0.76, 0.10, 0.12),
+        (0.40, 0.42, 0.10, 0.12),
+    ];
+    let rects: Vec<egui::Rect> = faint
+        .iter()
+        .map(|(x, y, nw, nh)| node(*x, *y, *nw, *nh))
+        .collect();
+    for pair in [(0, 1), (0, 2), (0, 4), (2, 3), (4, 1), (4, 3)] {
+        paint_link(painter, rects[pair.0].center(), rects[pair.1].center());
+    }
+    for rect in &rects {
+        paint_card(painter, *rect, theme::PANEL_ALT, theme::BORDER);
+        paint_bars(painter, *rect, theme::MUTED.gamma_multiply(0.35));
+    }
+
+    // The picked symbol: accent node + a detail card showing its body.
+    let picked = node(0.52, 0.52, 0.13, 0.15);
+    paint_link(painter, rects[4].center(), picked.center());
+    paint_card(painter, picked, theme::PANEL_ALT, theme::ACCENT);
+    paint_bars(painter, picked, theme::ACCENT);
+
+    let detail = egui::Rect::from_min_size(at(0.63, 0.40), egui::vec2(w * 0.32, h * 0.44));
+    paint_card(
+        painter,
+        detail,
+        theme::PANEL_ALT,
+        theme::MUTED.gamma_multiply(0.5),
+    );
+    let mut y = detail.top() + 14.0;
+    for (index, frac) in [0.62_f32, 0.86, 0.44, 0.72].iter().enumerate() {
+        let width = (detail.width() - 24.0) * frac;
+        let color = if index == 1 {
+            theme::ACCENT
+        } else {
+            theme::MUTED.gamma_multiply(0.35)
+        };
+        painter.rect_filled(
+            egui::Rect::from_min_size(egui::pos2(detail.left() + 12.0, y), egui::vec2(width, 4.0)),
+            egui::CornerRadius::same(2),
+            color,
+        );
+        y += 13.0;
+    }
+
+    // Magnifier over the picked node.
+    let center = picked.center();
+    let radius = h * 0.17;
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.5_f32, theme::ACCENT));
+    painter.line_segment(
+        [
+            center + egui::vec2(radius * 0.7, radius * 0.7),
+            center + egui::vec2(radius * 1.25, radius * 1.25),
+        ],
+        egui::Stroke::new(2.0_f32, theme::ACCENT),
+    );
+}
+
+/// Step 2: a hub wired to modules, one guarded, some dimmed.
+fn draw_tool_hub(painter: &egui::Painter, inner: egui::Rect) {
+    let w = inner.width();
+    let h = inner.height();
+    let at = |x: f32, y: f32| egui::pos2(inner.left() + w * x, inner.top() + h * y);
+
+    let hub = egui::Rect::from_center_size(inner.center(), egui::vec2(w * 0.24, h * 0.30));
+    let modules = [
+        (-0.36, -0.28, false),
+        (0.36, -0.30, false),
+        (-0.40, 0.30, false),
+        (0.38, 0.32, true),
+        (0.02, -0.42, false),
+    ];
+    let chip = |x: f32, y: f32| {
+        egui::Rect::from_center_size(at(0.5 + x, 0.5 + y), egui::vec2(w * 0.16, h * 0.18))
+    };
+
+    for (index, (x, y, accent)) in modules.iter().enumerate() {
+        let rect = chip(*x, *y);
+        paint_link(painter, hub.center(), rect.center());
+        let fill = if *accent {
+            theme::ACCENT_DIM
+        } else {
+            theme::PANEL_ALT
+        };
+        let stroke = if *accent {
+            theme::ACCENT
+        } else {
+            theme::BORDER
+        };
+        paint_card(painter, rect, fill, stroke);
+        paint_bars(
+            painter,
+            rect,
+            if *accent {
+                theme::ACCENT
+            } else {
+                theme::MUTED.gamma_multiply(0.35)
+            },
+        );
+        if index == 1 {
+            // Guarded connection: a shield on the link.
+            let mid = (hub.center() + rect.center().to_vec2()) * 0.5;
+            let s = egui::vec2(w * 0.030, h * 0.075);
+            let points = vec![
+                mid + egui::vec2(-s.x, -s.y),
+                mid + egui::vec2(s.x, -s.y),
+                mid + egui::vec2(s.x, s.y * 0.35),
+                mid + egui::vec2(0.0, s.y),
+                mid + egui::vec2(-s.x, s.y * 0.35),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                theme::ACCENT,
+                egui::Stroke::new(1.0_f32, theme::BG),
+            ));
+        }
+    }
+
+    paint_card(painter, hub, theme::PANEL_ALT, theme::ACCENT);
+    for (index, frac) in [0.52_f32, 0.68, 0.38].iter().enumerate() {
+        let width = (hub.width() - 24.0) * frac;
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(hub.left() + 12.0, hub.top() + 16.0 + index as f32 * 13.0),
+                egui::vec2(width, 4.0),
+            ),
+            egui::CornerRadius::same(2),
+            theme::MUTED.gamma_multiply(0.45),
+        );
+    }
+}
+
+/// Step 3: a stack of turns folding down into an archive, one card pulled back.
+fn draw_memory(painter: &egui::Painter, inner: egui::Rect) {
+    let w = inner.width();
+    let h = inner.height();
+    let at = |x: f32, y: f32| egui::pos2(inner.left() + w * x, inner.top() + h * y);
+
+    // Live turns stacked on the left (each card stays visible).
+    for index in 0..3 {
+        let rect = egui::Rect::from_min_size(
+            at(0.05 + index as f32 * 0.035, 0.10 + index as f32 * 0.19),
+            egui::vec2(w * 0.24, h * 0.20),
+        );
+        paint_card(painter, rect, theme::PANEL_ALT, theme::BORDER);
+        paint_bars(painter, rect, theme::MUTED.gamma_multiply(0.35));
+    }
+    paint_link(painter, at(0.30, 0.30), at(0.42, 0.38));
+    paint_link(painter, at(0.30, 0.62), at(0.42, 0.56));
+
+    // Compressed bars in the middle.
+    for index in 0..4 {
+        let width = w * (0.17 - index as f32 * 0.014);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                at(0.42, 0.36 + index as f32 * 0.065),
+                egui::vec2(width, 4.0),
+            ),
+            egui::CornerRadius::same(2),
+            theme::MUTED.gamma_multiply(0.35),
+        );
+    }
+
+    // Archive drawer on the right.
+    let drawer = egui::Rect::from_min_size(at(0.60, 0.34), egui::vec2(w * 0.30, h * 0.46));
+    paint_card(painter, drawer, theme::PANEL_ALT, theme::BORDER);
+    for index in 0..2 {
+        painter.line_segment(
+            [
+                egui::pos2(
+                    drawer.left() + 12.0,
+                    drawer.top() + 18.0 + index as f32 * 18.0,
+                ),
+                egui::pos2(
+                    drawer.right() - 12.0,
+                    drawer.top() + 18.0 + index as f32 * 18.0,
+                ),
+            ],
+            egui::Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.5)),
+        );
+    }
+
+    // One turn pulled out above the drawer, with an upward retrieval arrow.
+    let pulled = egui::Rect::from_min_size(at(0.61, 0.04), egui::vec2(w * 0.26, h * 0.20));
+    paint_card(painter, pulled, theme::ACCENT_DIM, theme::ACCENT);
+    paint_bars(painter, pulled, theme::ACCENT);
+
+    let start = at(0.73, 0.33);
+    let tip = at(0.73, 0.275);
+    painter.line_segment([start, tip], egui::Stroke::new(1.5_f32, theme::ACCENT));
+    painter.line_segment(
+        [tip, tip + egui::vec2(-6.0, 7.0)],
+        egui::Stroke::new(1.5_f32, theme::ACCENT),
+    );
+    painter.line_segment(
+        [tip, tip + egui::vec2(6.0, 7.0)],
+        egui::Stroke::new(1.5_f32, theme::ACCENT),
+    );
+}
+
+/// Three short "text" bars inside a card, to suggest content without words.
+fn paint_bars(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32) {
+    for (index, frac) in [0.70_f32, 0.50, 0.62].iter().enumerate() {
+        let width = (rect.width() - 20.0) * frac;
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(rect.left() + 10.0, rect.top() + 10.0 + index as f32 * 8.0),
+                egui::vec2(width, 3.0),
+            ),
+            egui::CornerRadius::same(2),
+            color,
+        );
+    }
 }
 
 /// The right-hand panel: explanation, the confirmation control and navigation.
@@ -10252,7 +10430,8 @@ fn setup_confirm_panel(
                                 let (title, body) = match step {
                                     0 => (
                                         "Project code map",
-                                        "The agent searches Rust symbols by name and reads only \
+                                        "The agent searches symbols across your project — Rust, \
+                                         TypeScript/JavaScript, Python and Go — and reads only \
                                          the definition it picked. That keeps whole files out of \
                                          the context window and cuts the cost of finding code.",
                                     ),
@@ -10564,27 +10743,6 @@ fn setup_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response
         if *on { theme::BG } else { theme::MUTED },
     );
     response
-}
-
-/// A monospace block of colored lines (fake terminal/source output).
-fn setup_code(ui: &mut egui::Ui, lines: &[(egui::Color32, &str)]) {
-    egui::Frame::NONE
-        .fill(theme::BG)
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for (color, line) in lines {
-                ui.label(
-                    egui::RichText::new(if line.is_empty() { " " } else { line })
-                        .monospace()
-                        .size(11.0)
-                        .color(*color),
-                );
-            }
-        });
 }
 
 /// A centered, non-movable dialog: dimmed backdrop, title row, close button.
@@ -13205,6 +13363,34 @@ mod tests {
             assert!(
                 texts.iter().any(|text| text == expected),
                 "missing step pill `{expected}` in {texts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn onboarding_illustrations_paint_shapes() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        for step in 0..3 {
+            let mut output = ctx.run(input.clone(), |_| {});
+            for _ in 0..2 {
+                output = ctx.run(input.clone(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.add_space(20.0);
+                        setup_illustration(ui, step, 600.0);
+                    });
+                });
+            }
+            assert!(
+                output.shapes.len() > 12,
+                "illustration {step} painted only {} shapes",
+                output.shapes.len()
             );
         }
     }

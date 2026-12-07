@@ -116,11 +116,12 @@ or write outside the project.
 
 ## Symbol index
 
-`ide_agent::symbols::SymbolIndex` scans Rust files (comments/strings blanked,
-items located by brace matching) for `search_symbols` / `read_symbol`. It is
-per project, lazily built, skips `target`/`node_modules`/…, re-stats changed
-files at most every 2 s and refreshes a file right after an agent write.
-`read_symbol` always re-reads the file, so returned code is current.
+`ide_agent::symbols::SymbolIndex` scans **Rust, TypeScript/JavaScript, Python and
+Go** files (comments/strings blanked, brace-matched declarations, dedents for
+Python) for `search_symbols` / `read_symbol`. It is per project, lazily built,
+skips `target`/`node_modules`/…, re-stats changed files at most every 2 s and
+refreshes a file right after an agent write. `read_symbol` always re-reads the
+file, so returned code is current.
 
 ## Reviewable edits
 

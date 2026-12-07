@@ -1,4 +1,5 @@
-//! A lightweight, dependency-free symbol index for Rust sources.
+//! A lightweight, dependency-free symbol index for Rust, TypeScript/JavaScript,
+//! Python and Go sources.
 //!
 //! The agent gets two read-only tools over it: `search_symbols` (short list of
 //! matches) and `read_symbol` (the item's *current* source). Only metadata is
@@ -121,7 +122,7 @@ impl SymbolIndex {
                     }
                     subdirs.push(path);
                 } else if meta.is_file()
-                    && path.extension().and_then(|e| e.to_str()) == Some("rs")
+                    && lang_of_path(&path).is_some()
                     && meta.len() <= MAX_FILE_BYTES
                     && scanned < MAX_FILES
                 {
@@ -184,9 +185,9 @@ impl SymbolIndex {
             return;
         };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        if abs.extension().and_then(|e| e.to_str()) != Some("rs") {
+        let Some(lang) = lang_of_path(abs) else {
             return;
-        }
+        };
         let Ok(meta) = std::fs::metadata(abs) else {
             self.files.remove(&rel);
             return;
@@ -198,7 +199,7 @@ impl SymbolIndex {
         let Ok(text) = std::fs::read_to_string(abs) else {
             return;
         };
-        let symbols = scan_rust(&text, &rel);
+        let symbols = scan_source(&text, &rel, lang);
         self.files.insert(
             rel,
             FileEntry {
@@ -271,7 +272,10 @@ impl SymbolIndex {
             .join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
         let text =
             std::fs::read_to_string(&abs).map_err(|err| format!("cannot read {rel}: {err}"))?;
-        let symbols = scan_rust(&text, rel);
+        let lang = lang_of_path(&abs).ok_or_else(|| {
+            format!("{rel} is not an indexed language (Rust, TypeScript/JavaScript, Python, Go)")
+        })?;
+        let symbols = scan_source(&text, rel, lang);
         let symbol = symbols
             .iter()
             .find(|symbol| symbol.line == line)
@@ -313,8 +317,55 @@ fn split_id(id: &str) -> Result<(&str, usize), String> {
 }
 
 // ---------------------------------------------------------------------------
-// Rust scanner
+// Language dispatch
 // ---------------------------------------------------------------------------
+
+/// Languages the code map understands. All are scanned dependency-free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Rust,
+    TypeScript,
+    Python,
+    Go,
+}
+
+impl Lang {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::Rust => "rust",
+            Lang::TypeScript => "typescript",
+            Lang::Python => "python",
+            Lang::Go => "go",
+        }
+    }
+}
+
+/// The language for a path, from its extension.
+pub fn lang_of_path(path: &Path) -> Option<Lang> {
+    lang_of_ext(path.extension()?.to_str()?)
+}
+
+pub fn lang_of_ext(ext: &str) -> Option<Lang> {
+    match ext.to_ascii_lowercase().as_str() {
+        "rs" => Some(Lang::Rust),
+        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Lang::TypeScript),
+        "py" | "pyi" => Some(Lang::Python),
+        "go" => Some(Lang::Go),
+        _ => None,
+    }
+}
+
+/// Scan one file with the right language scanner.
+pub fn scan_source(text: &str, path: &str, lang: Lang) -> Vec<Symbol> {
+    match lang {
+        Lang::Rust => scan_rust(text, path),
+        Lang::TypeScript => scan_typescript(text, path),
+        Lang::Python => scan_python(text, path),
+        Lang::Go => scan_go(text, path),
+    }
+}
+
+// Rust scanner
 
 /// Blank out comments, strings, chars and raw strings (keeping newlines) so the
 /// token scan below cannot mistake their contents for declarations.
@@ -475,6 +526,7 @@ const ITEM_KEYWORDS: &[&str] = &[
     "fn", "struct", "enum", "trait", "impl", "const", "static", "type", "mod", "union",
 ];
 
+#[derive(Clone)]
 struct RawItem {
     kind: String,
     name: String,
@@ -800,6 +852,636 @@ fn tidy(signature: &str) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------
+// TypeScript / JavaScript scanner
+// ---------------------------------------------------------------------------
+
+/// JavaScript-family source: comments, strings (including template literals)
+/// blanked, keeping newlines.
+fn clean_js(text: &str) -> String {
+    clean_c_like(text, true)
+}
+
+/// Go source: comments, strings and raw backtick strings blanked.
+fn clean_go(text: &str) -> String {
+    clean_c_like(text, true)
+}
+
+/// Shared cleaner for C-like languages. `backticks` enables JS template / Go raw
+/// strings; single quotes are treated as full strings (not Rust chars).
+fn clean_c_like(text: &str, backticks: bool) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            let mut depth = 1usize;
+            i += 2;
+            while i < chars.len() && depth > 0 {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if chars[i] == '\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if c == '"' || c == '\'' || (backticks && c == '`') {
+            let quote = c;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == quote {
+                    i += 1;
+                    break;
+                }
+                if chars[i] == '\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// Scan TypeScript / JavaScript (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`).
+pub fn scan_typescript(text: &str, path: &str) -> Vec<Symbol> {
+    let code = clean_js(text);
+    let tokens = tokenize(&code);
+    let mut items: Vec<RawItem> = Vec::new();
+    let mut classes: Vec<RawItem> = Vec::new();
+
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let Token::Word(word) = &tokens[i].1 else {
+            i += 1;
+            continue;
+        };
+        if !matches!(
+            word.as_str(),
+            "function" | "class" | "interface" | "enum" | "type" | "const" | "let" | "var"
+        ) {
+            i += 1;
+            continue;
+        }
+        let Some(mut item) = parse_item(&tokens, i) else {
+            i += 1;
+            continue;
+        };
+        // `const handler = (..) => ..` is a function, not a constant.
+        if matches!(item.kind.as_str(), "const" | "let" | "var")
+            && (item.signature.contains("=>") || item.signature.contains("function"))
+        {
+            item.kind = "fn".to_string();
+        }
+        if item.kind == "function" {
+            item.kind = "fn".to_string();
+        }
+        let is_class = item.kind == "class";
+        if is_class {
+            classes.push(item.clone());
+        }
+        // Classes keep scanning so methods are discovered; other declarations
+        // are skipped whole.
+        i = if is_class {
+            i + 1
+        } else {
+            item.end_tok.max(i + 1)
+        };
+        items.push(item);
+    }
+
+    let mut symbols = finish_items(&items, path);
+    for class in &classes {
+        symbols.extend(ts_class_methods(&tokens, class, path));
+    }
+    symbols
+}
+
+fn ts_class_methods(tokens: &[(usize, Token)], class: &RawItem, path: &str) -> Vec<Symbol> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut j = class.start_tok;
+    while j <= class.end_tok && j < tokens.len() {
+        match tokens[j].1 {
+            Token::Punct('{') => {
+                depth += 1;
+                j += 1;
+                continue;
+            }
+            Token::Punct('}') => {
+                depth -= 1;
+                j += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if depth == 1 {
+            if let Token::Word(name) = &tokens[j].1 {
+                if ts_is_method_start(tokens, j) {
+                    if let Some(method) = ts_parse_method(tokens, j, &class.name) {
+                        j = method.end_tok + 1;
+                        out.push(Symbol {
+                            name: name.clone(),
+                            qualified: format!("{}::{name}", class.name),
+                            kind: "fn".to_string(),
+                            signature: method.signature,
+                            path: path.to_string(),
+                            line: method.line,
+                            end_line: method.end_line,
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
+        j += 1;
+    }
+    out
+}
+
+/// Is the word at `at` a method definition (`name(` / `name<T>(`)?
+fn ts_is_method_start(tokens: &[(usize, Token)], at: usize) -> bool {
+    let prev_ok = match at.checked_sub(1).and_then(|i| tokens.get(i)) {
+        Some((_, Token::Punct(c))) => matches!(c, '{' | '}' | ';' | '*' | ','),
+        Some((_, Token::Word(w))) => matches!(
+            w.as_str(),
+            "public"
+                | "private"
+                | "protected"
+                | "static"
+                | "async"
+                | "get"
+                | "set"
+                | "readonly"
+                | "override"
+                | "abstract"
+        ),
+        None => true,
+    };
+    if !prev_ok {
+        return false;
+    }
+    let mut next = at + 1;
+    if matches!(tokens.get(next), Some((_, Token::Punct('<')))) {
+        let Some(after) = skip_angle(tokens, next) else {
+            return false;
+        };
+        next = after;
+    }
+    matches!(tokens.get(next), Some((_, Token::Punct('('))))
+}
+
+fn ts_parse_method(tokens: &[(usize, Token)], at: usize, _class: &str) -> Option<RawItem> {
+    let mut cursor = at + 1;
+    if matches!(tokens.get(cursor), Some((_, Token::Punct('<')))) {
+        cursor = skip_angle(tokens, cursor)?;
+    }
+    if !matches!(tokens.get(cursor), Some((_, Token::Punct('(')))) {
+        return None;
+    }
+    let close = matching_delim(tokens, cursor, '(', ')')?;
+    let mut body = None;
+    let mut semi = None;
+    let mut k = close + 1;
+    while let Some((_, token)) = tokens.get(k) {
+        match token {
+            Token::Punct('{') => {
+                body = Some(k);
+                break;
+            }
+            Token::Punct(';') => {
+                semi = Some(k);
+                break;
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    let end = body
+        .and_then(|open| matching_delim(tokens, open, '{', '}'))
+        .or(semi)?;
+    let stop = body.or(semi).unwrap_or(end);
+    Some(RawItem {
+        kind: "fn".to_string(),
+        name: match &tokens[at].1 {
+            Token::Word(name) => name.clone(),
+            _ => return None,
+        },
+        signature: tokens_text(tokens, at, stop),
+        line: tokens[at].0,
+        end_line: tokens[end].0,
+        start_tok: at,
+        end_tok: end,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Python scanner
+// ---------------------------------------------------------------------------
+
+/// Scan Python (`.py`, `.pyi`). Bodies are found by dedent, not braces.
+pub fn scan_python(text: &str, path: &str) -> Vec<Symbol> {
+    let lines: Vec<&str> = text.lines().collect();
+    let code = python_code_lines(text);
+    let mut symbols = Vec::new();
+    let mut classes: Vec<(usize, String)> = Vec::new();
+    let mut in_triple: Option<&str> = None;
+
+    for (index, raw) in lines.iter().enumerate() {
+        let line = raw.trim_end();
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        // Track triple-quoted blocks so docstrings cannot look like code.
+        if in_triple.is_none() && (trimmed.starts_with("\"\"\"") || trimmed.starts_with("'''")) {
+            let marker = if trimmed.starts_with("\"\"\"") {
+                "\"\"\""
+            } else {
+                "'''"
+            };
+            // A one-line `"""doc"""` closes immediately.
+            if trimmed.matches(marker).count() == 1 {
+                in_triple = Some(marker);
+            }
+            continue;
+        }
+        if let Some(marker) = in_triple {
+            if trimmed.contains(marker) {
+                in_triple = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        while let Some((class_indent, _)) = classes.last() {
+            if indent <= *class_indent {
+                classes.pop();
+            } else {
+                break;
+            }
+        }
+
+        let Some(source) = code.get(index).map(|s| s.trim_start()) else {
+            continue;
+        };
+        let (kind, rest) = if let Some(rest) = source.strip_prefix("async def ") {
+            ("fn", rest)
+        } else if let Some(rest) = source.strip_prefix("def ") {
+            ("fn", rest)
+        } else if let Some(rest) = source.strip_prefix("class ") {
+            ("class", rest)
+        } else {
+            continue;
+        };
+        let Some(name) = rest
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .next()
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+
+        // The body ends at the first non-blank line at or below our indent.
+        let mut end = index;
+        for (next_index, next_raw) in lines.iter().enumerate().skip(index + 1) {
+            let next = next_raw.trim_end();
+            if next.trim().is_empty() {
+                continue;
+            }
+            let next_indent = next.len() - next.trim_start().len();
+            if next_indent <= indent {
+                break;
+            }
+            end = next_index;
+        }
+
+        let qualified = if kind == "fn" {
+            match classes.last() {
+                Some((_, class)) => format!("{class}::{name}"),
+                None => name.to_string(),
+            }
+        } else {
+            name.to_string()
+        };
+        let signature: String = tidy(trimmed).chars().take(200).collect();
+        symbols.push(Symbol {
+            name: name.to_string(),
+            qualified: qualified.clone(),
+            kind: kind.to_string(),
+            signature,
+            path: path.to_string(),
+            line: index + 1,
+            end_line: end + 1,
+        });
+        if kind == "class" {
+            classes.push((indent, name.to_string()));
+        }
+    }
+    symbols
+}
+
+/// Per-line Python source with comments removed (used only to detect `def` /
+/// `class` keywords; indentation is preserved).
+fn python_code_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| {
+            let mut out = String::new();
+            let mut quote: Option<char> = None;
+            let mut chars = line.chars();
+            while let Some(c) = chars.next() {
+                match quote {
+                    Some(q) => {
+                        out.push(c);
+                        if c == '\\' {
+                            if let Some(next) = chars.next() {
+                                out.push(next);
+                            }
+                        } else if c == q {
+                            quote = None;
+                        }
+                    }
+                    None => {
+                        if c == '#' {
+                            break;
+                        }
+                        if c == '"' || c == '\'' {
+                            quote = Some(c);
+                        }
+                        out.push(c);
+                    }
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Go scanner
+// ---------------------------------------------------------------------------
+
+/// Scan Go (`.go`): `func`, receiver methods, `type` structs/interfaces,
+/// `const`/`var`.
+pub fn scan_go(text: &str, path: &str) -> Vec<Symbol> {
+    let code = clean_go(text);
+    let tokens = tokenize(&code);
+    let mut items: Vec<RawItem> = Vec::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        let Token::Word(word) = &tokens[i].1 else {
+            i += 1;
+            continue;
+        };
+        match word.as_str() {
+            "func" => {
+                let mut cursor = i + 1;
+                if matches!(tokens.get(cursor), Some((_, Token::Punct('(')))) {
+                    let Some(close) = matching_delim(&tokens, cursor, '(', ')') else {
+                        i += 1;
+                        continue;
+                    };
+                    cursor = close + 1;
+                }
+                let Some((_, Token::Word(name))) = tokens.get(cursor) else {
+                    i += 1;
+                    continue;
+                };
+                let mut k = cursor + 1;
+                // Go generics use square brackets: `func Foo[T any](..)`.
+                if matches!(tokens.get(k), Some((_, Token::Punct('[')))) {
+                    k = matching_delim(&tokens, k, '[', ']')
+                        .map(|x| x + 1)
+                        .unwrap_or(k);
+                }
+                let mut body = None;
+                let mut semi = None;
+                while let Some((_, token)) = tokens.get(k) {
+                    match token {
+                        Token::Punct('{') => {
+                            body = Some(k);
+                            break;
+                        }
+                        Token::Punct(';') => {
+                            semi = Some(k);
+                            break;
+                        }
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                let end = body
+                    .and_then(|open| matching_delim(&tokens, open, '{', '}'))
+                    .or(semi)
+                    .unwrap_or(k);
+                let stop = body.or(semi).unwrap_or(end);
+                items.push(RawItem {
+                    kind: "fn".to_string(),
+                    name: name.clone(),
+                    signature: tokens_text(&tokens, i, stop),
+                    line: tokens[i].0,
+                    end_line: tokens[end].0,
+                    start_tok: i,
+                    end_tok: end,
+                });
+                i = end.max(i + 1);
+            }
+            "type" => {
+                if let Some(mut item) = parse_item(&tokens, i) {
+                    item.kind = if item.signature.contains("struct") {
+                        "struct".to_string()
+                    } else if item.signature.contains("interface") {
+                        "interface".to_string()
+                    } else {
+                        "type".to_string()
+                    };
+                    i = item.end_tok.max(i + 1);
+                    items.push(item);
+                } else {
+                    i += 1;
+                }
+            }
+            "const" | "var" => {
+                if let Some(item) = go_decl(&tokens, i) {
+                    i = item.end_tok.max(i + 1);
+                    items.push(item);
+                } else {
+                    i += 1;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+
+    // Receiver methods are qualified as `Type::method`.
+    items
+        .iter()
+        .map(|item| {
+            let qualified = if item.signature.starts_with("func(") {
+                match receiver_type(&item.signature) {
+                    Some(recv) => format!("{recv}::{}", item.name),
+                    None => item.name.clone(),
+                }
+            } else {
+                item.name.clone()
+            };
+            Symbol {
+                name: item.name.clone(),
+                qualified,
+                kind: item.kind.clone(),
+                signature: item.signature.clone(),
+                path: path.to_string(),
+                line: item.line,
+                end_line: item.end_line,
+            }
+        })
+        .collect()
+}
+
+/// A Go `const`/`var` declaration. Go has no semicolons, so stop at the next
+/// top-level declaration keyword on a later line instead of over-consuming.
+fn go_decl(tokens: &[(usize, Token)], at: usize) -> Option<RawItem> {
+    let kind = match &tokens.get(at)?.1 {
+        Token::Word(word) => word.clone(),
+        _ => return None,
+    };
+    let name = match tokens.get(at + 1)?.1.clone() {
+        Token::Word(name) => name,
+        _ => return None,
+    };
+    let start_line = tokens[at].0;
+    let mut depth = 0i32;
+    let mut end = at + 1;
+    let mut k = at + 2;
+    while let Some((line, token)) = tokens.get(k) {
+        if *line > start_line && depth == 0 {
+            if let Token::Word(word) = token {
+                if matches!(
+                    word.as_str(),
+                    "const" | "var" | "type" | "func" | "import" | "package"
+                ) {
+                    break;
+                }
+            }
+        }
+        match token {
+            Token::Punct('{') | Token::Punct('(') | Token::Punct('[') => depth += 1,
+            Token::Punct('}') | Token::Punct(')') | Token::Punct(']') => depth -= 1,
+            Token::Punct(';') if depth == 0 => {
+                end = k;
+                break;
+            }
+            _ => {}
+        }
+        end = k;
+        k += 1;
+    }
+    Some(RawItem {
+        kind,
+        name,
+        signature: tokens_text(tokens, at, end),
+        line: start_line,
+        end_line: tokens[end].0,
+        start_tok: at,
+        end_tok: end,
+    })
+}
+
+fn receiver_type(signature: &str) -> Option<String> {
+    let start = signature.find('(')?;
+    let end = signature[start..].find(')')? + start;
+    signature[start + 1..end]
+        .split_whitespace()
+        .next_back()
+        .map(|name| name.trim_start_matches('*').to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers for the language scanners
+// ---------------------------------------------------------------------------
+
+/// Join tokens in `[start, stop]` into a tidy one-line signature.
+fn tokens_text(tokens: &[(usize, Token)], start: usize, stop: usize) -> String {
+    let mut out = String::new();
+    let end = stop.min(tokens.len().saturating_sub(1));
+    for (_, token) in &tokens[start..=end] {
+        match token {
+            Token::Word(word) => {
+                if !out.is_empty() && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push_str(word);
+            }
+            Token::Punct(c) => out.push(*c),
+        }
+    }
+    tidy(&out).chars().take(200).collect()
+}
+
+fn matching_delim(
+    tokens: &[(usize, Token)],
+    open: usize,
+    open_char: char,
+    close_char: char,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut cursor = open;
+    while let Some((_, token)) = tokens.get(cursor) {
+        match token {
+            Token::Punct(c) if *c == open_char => depth += 1,
+            Token::Punct(c) if *c == close_char => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(cursor);
+                }
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    None
+}
+
+fn finish_items(items: &[RawItem], path: &str) -> Vec<Symbol> {
+    items
+        .iter()
+        .map(|item| Symbol {
+            name: item.name.clone(),
+            qualified: item.name.clone(),
+            kind: item.kind.clone(),
+            signature: item.signature.clone(),
+            path: path.to_string(),
+            line: item.line,
+            end_line: item.end_line,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -956,6 +1638,189 @@ type Alias = Counter;
         index.refresh_file(&path);
         let err = index.read(&id).unwrap_err();
         assert!(err.contains("search_symbols"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const TS_SOURCE: &str = r#"
+// function fake() {}
+import { thing } from "./thing";
+
+export interface Store {
+    name: string;
+    put(value: number): void;
+}
+
+export class Counter<T> {
+    private count = 0;
+
+    constructor(start: number) {
+        this.count = start;
+    }
+
+    async bump(by: number): Promise<number> {
+        this.count += by;
+        return this.count;
+    }
+
+    get value(): number {
+        return this.count;
+    }
+}
+
+export function helper(value: string): string {
+    return value.trim();
+}
+
+const arrow = (x: number, y: number) => x + y;
+
+type Pair = { left: number; right: number };
+enum Kind { A, B }
+"#;
+
+    #[test]
+    fn typescript_finds_classes_methods_functions_and_arrows() {
+        let symbols = scan_typescript(TS_SOURCE, "src/app.ts");
+        let find = |name: &str| symbols.iter().find(|s| s.name == name);
+        assert!(find("Store").is_some());
+        assert_eq!(find("Store").unwrap().kind, "interface");
+        let counter = find("Counter").unwrap();
+        assert_eq!(counter.kind, "class");
+        let bump = find("bump").unwrap();
+        assert_eq!(bump.qualified, "Counter::bump");
+        assert_eq!(bump.kind, "fn");
+        assert!(bump.signature.contains("bump"), "{}", bump.signature);
+        assert!(bump.end_line > bump.line);
+        assert_eq!(find("helper").unwrap().kind, "fn");
+        assert_eq!(find("arrow").unwrap().kind, "fn");
+        assert_eq!(find("Pair").unwrap().kind, "type");
+        assert_eq!(find("Kind").unwrap().kind, "enum");
+        assert!(
+            !symbols.iter().any(|s| s.name == "fake"),
+            "comments are ignored"
+        );
+    }
+
+    #[test]
+    fn javascript_files_use_the_same_scanner() {
+        assert_eq!(lang_of_path(Path::new("a.jsx")), Some(Lang::TypeScript));
+        assert_eq!(lang_of_path(Path::new("a.mts")), Some(Lang::TypeScript));
+        let symbols = scan_typescript("function go(a) { return a; }", "src/a.js");
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].name, "go");
+    }
+
+    const PY_SOURCE: &str = r#"
+import os
+
+"""A module docstring mentioning def fake():
+still inside the docstring
+"""
+
+class Repo:
+    """Docstring."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def find(self, name):
+        if name:
+            return name
+        return None
+
+def helper(value):
+    return value
+
+async def fetch(url):
+    return url
+"#;
+
+    #[test]
+    fn python_finds_classes_methods_and_dedents_bodies() {
+        let symbols = scan_python(PY_SOURCE, "repo.py");
+        let find = |name: &str| symbols.iter().find(|s| s.name == name);
+        assert_eq!(find("Repo").unwrap().kind, "class");
+        let find_fn = find("find").unwrap();
+        assert_eq!(find_fn.qualified, "Repo::find");
+        assert_eq!(find_fn.kind, "fn");
+        let text: Vec<&str> = PY_SOURCE.lines().collect();
+        assert!(text[find_fn.line - 1].trim_start().starts_with("def find"));
+        // `return None` is the last line of the method, before `def helper`.
+        assert!(text[find_fn.end_line - 1].trim() == "return None");
+        assert_eq!(find("helper").unwrap().qualified, "helper");
+        assert_eq!(find("fetch").unwrap().kind, "fn");
+        assert!(
+            !symbols.iter().any(|s| s.name == "fake"),
+            "docstrings are ignored"
+        );
+    }
+
+    const GO_SOURCE: &str = r#"
+package store
+
+import "fmt"
+
+// func fake() {}
+
+type Item struct {
+    Name string
+}
+
+type Reader interface {
+    Read() string
+}
+
+func New() *Item {
+    return &Item{}
+}
+
+func (s *Item) Put(name string) string {
+    s.Name = name
+    return fmt.Sprintf("%s", name)
+}
+
+const Limit = 10
+var Default = Item{}
+"#;
+
+    #[test]
+    fn go_finds_functions_methods_and_types() {
+        let symbols = scan_go(GO_SOURCE, "store.go");
+        let find = |name: &str| symbols.iter().find(|s| s.name == name);
+        assert_eq!(find("Item").unwrap().kind, "struct");
+        assert_eq!(find("Reader").unwrap().kind, "interface");
+        let new = find("New").unwrap();
+        assert_eq!(new.qualified, "New");
+        assert_eq!(new.kind, "fn");
+        let put = find("Put").unwrap();
+        assert_eq!(put.qualified, "Item::Put");
+        assert!(put.signature.starts_with("func"), "{}", put.signature);
+        assert_eq!(find("Limit").unwrap().kind, "const");
+        assert_eq!(find("Default").unwrap().kind, "var");
+        assert!(!symbols.iter().any(|s| s.name == "fake"));
+    }
+
+    #[test]
+    fn index_walks_every_supported_language() {
+        let root = std::env::temp_dir().join(format!("rush-symbols-multi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(root.join("web/app.ts"), TS_SOURCE).unwrap();
+        std::fs::write(root.join("pkg/repo.py"), PY_SOURCE).unwrap();
+        std::fs::write(root.join("pkg/store.go"), GO_SOURCE).unwrap();
+
+        let mut index = SymbolIndex::new(&root);
+        let ts = index.search("bump", Some("web"), None, 10);
+        assert_eq!(ts.len(), 1, "typescript method found");
+        let py = index.search("find", Some("pkg"), Some("fn"), 10);
+        assert_eq!(py.len(), 1, "python method found");
+        let go = index.search("Put", None, None, 10);
+        assert_eq!(go.len(), 1, "go method found");
+        let id = go[0].id();
+        let (symbol, code) = index.read(&id).unwrap();
+        assert_eq!(symbol.qualified, "Item::Put");
+        assert!(code.contains("s.Name = name"));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

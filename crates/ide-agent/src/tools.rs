@@ -653,17 +653,18 @@ impl Tool for SearchSymbolsTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema {
             name: "search_symbols".into(),
-            description: "Search the project's symbol index (Rust functions, structs, enums, \
-                          traits, constants, types and modules) and return a short list of matches \
-                          with their file and line. Cheaper than reading whole files: follow up \
-                          with read_symbol to fetch one definition's current code."
+            description: "Search the project's symbol index across Rust, TypeScript/JavaScript, \
+                          Python and Go (functions, methods, classes, structs, interfaces, \
+                          traits, constants, types and modules) and return a short list of \
+                          matches with their file and line. Cheaper than reading whole files: \
+                          follow up with read_symbol to fetch one definition's current code."
                 .into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "Name or part of a name (case-insensitive); multiple terms must all match." },
                     "path": { "type": "string", "description": "Optional path substring filter, e.g. `src/editor`." },
-                    "kind": { "type": "string", "description": "Optional kind filter: fn, struct, enum, trait, const, static, type, mod." },
+                    "kind": { "type": "string", "description": "Optional kind filter: fn, class, struct, interface, enum, trait, const, static, var, type, mod." },
                     "limit": { "type": "integer", "description": "Maximum matches (default 20, max 50)." }
                 },
                 "required": ["query"]
@@ -689,8 +690,8 @@ impl Tool for SearchSymbolsTool {
         let hits = index.search(&query, path, kind, limit);
         if hits.is_empty() {
             return Ok(format!(
-                "no symbols match `{query}` (Rust files only; use list_dir/read_file for other \
-                 languages)"
+                "no symbols match `{query}` (indexed: Rust, TypeScript/JavaScript, Python, Go; \
+                 use list_dir/read_file for other languages)"
             ));
         }
         let mut out = String::new();

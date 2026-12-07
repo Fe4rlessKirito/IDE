@@ -483,15 +483,19 @@ redirects the config dir (the harness uses a temp one).
   newest group and retries the step once. `FoldParams` carries the same policy
   to `rushd` in `agent_start`.
 - **Symbol index** (`ide-agent::symbols`): `search_symbols(query, path, kind,
-  limit)` and `read_symbol(path:line)` over a per-project Rust scanner (no
-  Tree-sitter dependency): it blanks comments/strings/raw strings/chars, then
-  records `fn`/`struct`/`enum`/`trait`/`impl`/`const`/`static`/`type`/`mod` with
-  line ranges and `Type::name` qualification inside `impl` blocks. The index is
-  built lazily on first search, skips `target`/`node_modules`/`.git`/…,
-  re-stats changed files at most every 2 s, and refreshes a file immediately
-  after `write_file`/`replace_in_file`. `read_symbol` always re-reads and
-  re-scans the file, so it can never serve stale code. Off via
-  `UiPrefs::symbol_index` (tools removed from the registry).
+  limit)` and `read_symbol(path:line)` over per-project, dependency-free
+  scanners for **Rust, TypeScript/JavaScript, Python and Go** — comments and
+  strings are blanked, then declarations are found with brace matching (dedents
+  for Python): Rust `fn`/`struct`/`enum`/`trait`/`impl`; TS/JS
+  `function`/`class`/`interface`/`type`/`enum`/arrow consts and class methods;
+  Python `def`/`async def`/`class`; Go `func`, receiver methods,
+  `type`/`struct`/`interface` and `const`/`var`. Line ranges and
+  `Type::name` qualification are recorded. The index is built lazily on first
+  search, skips `target`/`node_modules`/`.git`/…, re-stats changed files at most
+  every 2 s, and refreshes a file immediately after
+  `write_file`/`replace_in_file`. `read_symbol` always re-reads and re-scans the
+  file, so it can never serve stale code. Off via `UiPrefs::symbol_index` (tools
+  removed from the registry).
 - **Skill invocation**: the system prompt lists skills and `read_skill(name)`
   returns the full `SKILL.md` instructions for one (`ToolContext.skills`,
   filled by `Core::agent` from the `SkillSet`). The catalog is no longer
@@ -502,12 +506,12 @@ redirects the config dir (the harness uses a temp one).
   is injected.
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen`): one page per feature, each a
-  two-panel split with the **preview/examples on the left** and the explanation,
-  switch/actions and **Back · Skip · Next/Done** on the right; three clickable
-  step pills sit centered at the bottom. It replaces the main surface (top bar
-  stays, side panels hide) and is re-openable from Settings → General or the
-  palette. `RUSH_DEMO_AGENT_SETUP` shows it (with `RUSH_SETUP_STEP=0|1|2` for a
-  specific page).
+  two-panel split with a **hand-drawn vector illustration** on the left and the
+  explanation, switch/actions and **Back · Skip · Next/Done** on the right;
+  three clickable step pills sit centered at the bottom. It replaces the main
+  surface (top bar stays, side panels hide) and is re-openable from Settings →
+  General or the palette. `RUSH_DEMO_AGENT_SETUP` shows it (with
+  `RUSH_SETUP_STEP=0|1|2` for a specific page).
 - **Windows MCP stdio commands**: `ide-mcp` resolves a bare command on `PATH`
   (`.exe` preferred, then `.cmd`/`.bat`) and runs batch shims through `cmd /C`,
   so `npx` works without an explicit extension.

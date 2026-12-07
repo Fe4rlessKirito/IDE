@@ -286,8 +286,8 @@ pub struct UiPrefs {
     /// Interaction groups always kept verbatim.
     #[serde(default = "default_keep_groups")]
     pub keep_recent_groups: u32,
-    /// Keep a per-project Rust symbol index so the agent can search symbols
-    /// instead of reading whole files.
+    /// Keep a per-project symbol index (Rust, TypeScript/JavaScript, Python, Go)
+    /// so the agent can search symbols instead of reading whole files.
     #[serde(default = "default_true")]
     pub symbol_index: bool,
     /// The first-run "Agent setup" panel has been shown.

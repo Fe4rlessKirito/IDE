@@ -40,10 +40,12 @@
   details back with **`search_archive(query)`** / **`read_archive(id)`**. A
   provider context-length error folds to the floor and retries once.
   Settings → General exposes the toggle, trigger, target and kept-turn count.
-- **Rust symbol index** — **`search_symbols(query, path?, kind?, limit?)`**
+- **Multi-language symbol index** — **`search_symbols(query, path?, kind?, limit?)`**
   returns `path:line`, kind and qualified name; **`read_symbol(id)`** returns
   that definition's current source (always re-read from disk, never stale).
-  The index is per project root, lazily built, skips `target`/`node_modules`
+  Dependency-free scanners cover **Rust, TypeScript/JavaScript, Python and Go**
+  (functions, methods, classes, structs, interfaces, traits, constants, types);
+  the index is per project root, lazily built, skips `target`/`node_modules`
   and friends, refreshes changed files on a throttled mtime check and
   immediately after an agent **`write_file`** / **`replace_in_file`**. On by
   default (`UiPrefs::symbol_index`).
@@ -55,12 +57,12 @@
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool` instead of
   injecting every schema. Reconnect refreshes the list.
 - **Onboarding "Agent setup"** is a **three-page wizard**: each feature gets a
-  two-panel page with the **preview/examples on the left** and its explanation,
-  switch (or Tools manage/permissions actions) plus **Back · Skip · Next/Done**
-  on the right. Three clickable step pills sit centered at the bottom; equal
-  full-height panels line up with the top bar. Re-openable from Settings →
-  General and the palette; `RUSH_DEMO_AGENT_SETUP` (+ `RUSH_SETUP_STEP`) captures
-  it.
+  two-panel page with a **hand-drawn vector illustration** on the left and its
+  explanation, switch (or Tools manage/permissions actions) plus
+  **Back · Skip · Next/Done** on the right. Three clickable step pills sit
+  centered at the bottom; equal full-height panels line up with the top bar.
+  Re-openable from Settings → General and the palette; `RUSH_DEMO_AGENT_SETUP`
+  (+ `RUSH_SETUP_STEP`) captures it.
 
 ### Security / hardening
 
