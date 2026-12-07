@@ -1535,12 +1535,19 @@ impl RushApp {
             tracing::warn!(path = %exe.display(), "rushd not found next to the GUI");
             return None;
         }
-        match std::process::Command::new(&exe)
+        let mut command = std::process::Command::new(&exe);
+        command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
+            .stderr(std::process::Stdio::null());
+        // `rushd` is a background service: never pop a console window.
+        #[cfg(windows)]
         {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        match command.spawn() {
             Ok(_child) => tracing::info!(path = %exe.display(), "spawned rushd"),
             Err(err) => {
                 tracing::warn!(error = %err, "failed to spawn rushd");
@@ -1561,12 +1568,18 @@ impl RushApp {
         }
         self.daemon_client = None;
         #[cfg(windows)]
-        let _ = std::process::Command::new("taskkill")
-            .args(["/IM", "rushd.exe", "/F"])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        let _ = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let mut command = std::process::Command::new("taskkill");
+            command
+                .args(["/IM", "rushd.exe", "/F"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+        };
         std::thread::sleep(std::time::Duration::from_millis(400));
         self.daemon_client = self.connect_or_spawn_daemon();
         self.daemon = self.daemon_client.is_some();
@@ -10053,7 +10066,10 @@ fn toggle_switch(ui: &mut egui::Ui, on: bool) -> bool {
 }
 
 /// A centered, non-movable dialog: dimmed backdrop, title row, close button.
-/// Returns `true` when the user asked to dismiss it (X or clicking outside).
+/// Returns `true` when the user asked to dismiss it (X, Esc, or a dialog button
+/// wired to close). Clicking the backdrop does **not** dismiss it — that is how
+/// a drag of the window starts while a dialog is open (the backdrop covers the
+/// borderless title bar).
 fn modal(
     ctx: &egui::Context,
     id: &str,
@@ -10098,8 +10114,19 @@ fn modal_at(
             ui.add_space(8.0);
             add(ui);
         });
-    if response.is_top_modal && response.backdrop_response.clicked() {
-        close = true;
+    if response.is_top_modal {
+        // The dialog is modal for the app, not for the OS window: the backdrop
+        // covers the (borderless) title bar, so dragging it moves the window.
+        if response.backdrop_response.drag_started() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        // Opening a popup must not be undone by a stray click elsewhere; only
+        // the dialog's own controls (or Esc) dismiss it.
+        if !response.any_popup_open
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            close = true;
+        }
     }
     close
 }
@@ -12554,6 +12581,79 @@ mod tests {
             painted_text(&clipped.shape, &mut texts);
         }
         (texts, shape_count)
+    }
+
+    #[test]
+    fn modal_ignores_backdrop_clicks_and_closes_on_escape() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let close = std::cell::Cell::new(false);
+        let draw = |ctx: &egui::Context| {
+            let result = modal_at(ctx, "backdrop-test", "Dialog", 400.0, 0.0, |ui| {
+                ui.label("body");
+            });
+            if result {
+                close.set(true);
+            }
+        };
+        // Warm up so the modal area exists.
+        for _ in 0..3 {
+            let _ = ctx.run(input.clone(), |ctx| draw(ctx));
+        }
+
+        // A click far from the centred dialog (top-left of the window) must not
+        // dismiss it.
+        let pos = egui::pos2(20.0, 20.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        input.events = vec![egui::Event::PointerMoved(pos), button(pos, true)];
+        let _ = ctx.run(input.clone(), |ctx| draw(ctx));
+        input.events = vec![button(pos, false)];
+        let _ = ctx.run(input.clone(), |ctx| draw(ctx));
+        assert!(!close.get(), "a backdrop click must not dismiss a dialog");
+
+        // Dragging the backdrop (which covers the borderless title bar) starts a
+        // window drag instead.
+        input.events = vec![egui::Event::PointerMoved(pos), button(pos, true)];
+        let _ = ctx.run(input.clone(), |ctx| draw(ctx));
+        input.events = vec![egui::Event::PointerMoved(pos + egui::vec2(40.0, 30.0))];
+        let output = ctx.run(input.clone(), |ctx| draw(ctx));
+        let dragging = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|viewport| {
+                viewport
+                    .commands
+                    .iter()
+                    .any(|command| matches!(command, egui::ViewportCommand::StartDrag))
+            })
+            .unwrap_or(false);
+        assert!(dragging, "dragging the backdrop must start a window drag");
+        input.events = vec![button(pos + egui::vec2(40.0, 30.0), false)];
+        let _ = ctx.run(input.clone(), |ctx| draw(ctx));
+        assert!(
+            !close.get(),
+            "dragging the backdrop must not dismiss a dialog"
+        );
+
+        // Escape still dismisses it (keyboard users are not trapped).
+        input.events = vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }];
+        let _ = ctx.run(input, |ctx| draw(ctx));
+        assert!(close.get(), "Escape must dismiss the dialog");
     }
 
     #[test]

@@ -30,6 +30,10 @@ remainder is polish on the 1.x line.
   **1.5 units** (thinner than the Lucide 2.0 default) — see `icons.rs`.
 - **Errors** appear as a dismissible **error pill bottom-left**. Success/info stay
   silent (no toasts).
+- **Dialogs are sticky**: clicking the dimmed backdrop does **not** dismiss a
+  dialog (only its X/buttons, or Esc). Dragging the backdrop moves the OS window
+  — the scrim covers the borderless title bar, so this is how the window is
+  dragged while a dialog is open.
 - **Anything circled/boxed in yellow in a user screenshot is a problem → delete
   it.**
 - Boxes/windows are **readable, not movable**. Dropdowns get a mild scrim;
@@ -303,7 +307,10 @@ redirects the config dir (the harness uses a temp one).
   persistence (`project_sessions`/`new_session`/`persist_messages` route to it,
   else fall back to the in-process `Core`). `connect_or_spawn_daemon` starts
   `rushd` (the binary next to the GUI) when the pipe is not already served, so
-  it works on its own; the daemon is left running. It probes with a **one-shot**
+  it works on its own; the daemon is left running. It is a console-subsystem
+  binary, so the GUI spawns it with **`CREATE_NO_WINDOW`** (as it does
+  `taskkill` on restart) — `rushd.exe` is a background service and must never
+  pop a terminal window. It probes with a **one-shot**
   `CoreClient::connect_once` first, so a missing daemon doesn't pay the ~1 s
   connect retry before spawning (`main` also records `BOOT`; the first `update`
   writes the first-frame time to `<config>/startup_ms.txt` for

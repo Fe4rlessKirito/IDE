@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Dialogs no longer vanish on a stray click** — `modal_at` ignores backdrop
+  clicks (only the X, a dialog button, or Esc dismisses), so a click anywhere
+  else in the app leaves the dialog open.
+- **Drag the window with a dialog open** — dragging the dimmed backdrop starts a
+  window drag (`ViewportCommand::StartDrag`); the backdrop covers the
+  borderless title bar, so this keeps the window movable while a modal is up.
+- **No more daemon console window** — `rushd.exe` is a console-subsystem binary;
+  the GUI now spawns it (and the `taskkill` used by daemon restarts) with
+  `CREATE_NO_WINDOW`, so it runs quietly in the background instead of showing a
+  terminal window.
+
 ### Tooling
 
 - **CI green again on Rust 1.100 + pinned toolchain** — `rust-toolchain.toml`
