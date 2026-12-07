@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Provider model listing over the pipe (thin client)** — the daemon gains a
+  `models` method (handled by `Daemon::dispatch_async`; `rushd` now holds the
+  daemon behind a `tokio::sync::Mutex` so handlers can await). The GUI's model
+  fetch prefers the daemon and falls back to the in-process provider client. An
+  end-to-end pipe test drives `models` through a real named pipe.
 - **Universal keyboard focus ring** — a single foreground pass
   (`paint_focus_ring` at the end of `update`) draws an accent ring around whatever
   control has keyboard focus, so even custom-painted controls (tabs, file/session

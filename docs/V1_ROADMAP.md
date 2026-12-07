@@ -192,12 +192,13 @@ milestone is done only when those are met and tests cover them.
 
 - **Finish daemon parity:** MCP connect and provider probe/list over the pipe (the
   last in-process Core calls), live reload on config change; the GUI holds no
-  provider clients for turns. *Partly landed: the transport now accepts **async
-  handlers** (`Server::serve`/`serve_one` take `FnMut(Request) -> Future`), the
-  prerequisite for async daemon methods. Provider probe/model listing stays
-  **in-process by design** — the in-process `Core` is always fresh and listing
-  runs concurrently (on the GUI's runtime) without blocking the single pipe that
-  turns poll; config edits still reach the daemon via `set_config`.*
+  provider clients for turns. ✅ **model listing over the pipe** (`models` method via
+  `Daemon::dispatch_async`; the daemon uses a `tokio::sync::Mutex`; the GUI prefers
+  it and falls back in-process). ✅ transport supports **async handlers** (the
+  prerequisite for async daemon methods). Provider probe/credential reads stay
+  **in-process by design** — the in-process `Core` is always fresh and listing runs
+  concurrently (on the GUI's runtime) without blocking the pipe that turns poll;
+  config edits still reach the daemon via `set_config`.
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
   ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
   "Show logs"). Remaining: opt-in log sharing.

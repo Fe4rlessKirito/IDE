@@ -32,6 +32,7 @@ pub mod method {
     pub const PROVIDERS: &str = "providers";
     pub const SKILLS: &str = "skills";
     pub const TOOL_COUNT: &str = "tool_count";
+    pub const MODELS: &str = "models";
     pub const PROJECTS: &str = "projects";
     pub const OPEN_PROJECT: &str = "open_project";
     pub const SESSIONS: &str = "sessions";
@@ -59,6 +60,11 @@ struct SetConfigParams {
 #[derive(Debug, serde::Deserialize)]
 struct ProjectParams {
     project_id: ProjectId,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ProviderParams {
+    provider: String,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -224,6 +230,27 @@ impl Daemon {
             method::AGENT_APPROVE => self.agent_approve(request),
             method::AGENT_STOP => self.agent_stop(request),
             _ => dispatch(&mut self.core, request),
+        }
+    }
+
+    /// Like [`Daemon::dispatch`], but supports methods that need to await (e.g.
+    /// listing provider models over the network). This is what the server calls.
+    pub async fn dispatch_async(&mut self, request: Request) -> Response {
+        match request.method.as_str() {
+            method::MODELS => self.models(request).await,
+            _ => self.dispatch(request),
+        }
+    }
+
+    /// List a provider's models via its highest-priority account.
+    async fn models(&mut self, request: Request) -> Response {
+        let params: ProviderParams = match parse(request.params) {
+            Ok(params) => params,
+            Err(err) => return Response::error(request.id, err),
+        };
+        match self.core.list_models(&params.provider).await {
+            Ok(models) => Response::ok(request.id, json!(models)),
+            Err(err) => Response::error(request.id, err),
         }
     }
 
@@ -402,6 +429,12 @@ mod client {
             self.get(method::TOOL_COUNT, Value::Null).await
         }
 
+        /// List a provider's models (proxied through the daemon's own accounts).
+        pub async fn list_models(&mut self, provider: &str) -> Result<Vec<String>, String> {
+            self.get(method::MODELS, serde_json::json!({ "provider": provider }))
+                .await
+        }
+
         pub async fn projects(&mut self) -> Result<Vec<Project>, String> {
             self.get(method::PROJECTS, Value::Null).await
         }
@@ -548,6 +581,29 @@ mod tests {
         assert!(bad.error.unwrap().contains("unknown method"));
     }
 
+    #[tokio::test]
+    async fn models_method_reports_errors_without_network() {
+        let mut daemon = Daemon::new(core());
+        // Unknown provider is a clean error.
+        let response = daemon
+            .dispatch_async(Request {
+                id: 1,
+                method: method::MODELS.into(),
+                params: serde_json::json!({ "provider": "ghost" }),
+            })
+            .await;
+        assert!(response.error.is_some(), "unknown provider must error");
+        // Bad params are a clean error, not a panic.
+        let response = daemon
+            .dispatch_async(Request {
+                id: 2,
+                method: method::MODELS.into(),
+                params: serde_json::json!({}),
+            })
+            .await;
+        assert!(response.error.is_some(), "missing provider must error");
+    }
+
     #[test]
     fn projects_round_trip_through_dispatch() {
         let mut core = core();
@@ -688,12 +744,12 @@ mod pipe_tests {
         let ((), ()) = tokio::join!(
             async move {
                 let core = Core::from_config_with_root(Config::default(), sessions_root);
-                let mut daemon = Daemon::new(core);
+                let daemon = std::sync::Arc::new(tokio::sync::Mutex::new(Daemon::new(core)));
                 let mut server = Server::accept(&server_name).await.expect("accept");
                 server
-                    .serve(|request| {
-                        let response = daemon.dispatch(request);
-                        async move { response }
+                    .serve(move |request| {
+                        let daemon = daemon.clone();
+                        async move { daemon.lock().await.dispatch_async(request).await }
                     })
                     .await
                     .expect("serve");
@@ -714,6 +770,9 @@ mod pipe_tests {
                 assert!(client.agent_stop().await.is_ok());
                 // Answering an approval when nothing is pending is a no-op.
                 assert!(client.agent_approve(true).await.is_ok());
+                // The async `models` method is reachable over the pipe too: an
+                // unknown provider is a clean error, not a disconnect.
+                assert!(client.list_models("ghost").await.is_err());
             },
         );
     }

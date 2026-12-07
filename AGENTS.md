@@ -232,6 +232,10 @@ redirects the config dir (the harness uses a temp one).
   `save_messages`, `set_config` (errors become `Response::error`). `set_config`
   replaces the daemon's config via `Core::apply_config` (rebuild providers +
   skills) and persists it, so a client's config edits reach the daemon.
+  `Daemon::dispatch_async` also handles `models` (list a provider's models, which
+  awaits the network); the `rushd` bin holds the daemon behind a
+  **`tokio::sync::Mutex`** so its handler can await. The GUI's model listing
+  prefers this over the pipe and falls back to the in-process provider client.
   `Daemon` owns a `Core` plus
   a `turns::TurnManager` and adds the turn protocol: `agent_start` (spawns
   `Core::agent(..).run` on the runtime with the requested mode, tags the turn with

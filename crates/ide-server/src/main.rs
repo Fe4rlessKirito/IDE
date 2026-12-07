@@ -36,7 +36,9 @@ async fn main() {
         "rushd core booted"
     );
 
-    let daemon = std::sync::Arc::new(std::sync::Mutex::new(ide_server::proto::Daemon::new(core)));
+    let daemon = std::sync::Arc::new(tokio::sync::Mutex::new(ide_server::proto::Daemon::new(
+        core,
+    )));
     #[cfg(windows)]
     serve(daemon).await;
 }
@@ -44,7 +46,7 @@ async fn main() {
 /// Accept clients and serve the protocol until the process is stopped. Each
 /// client runs on its own task; requests serialize on the daemon mutex.
 #[cfg(windows)]
-async fn serve(daemon: std::sync::Arc<std::sync::Mutex<ide_server::proto::Daemon>>) {
+async fn serve(daemon: std::sync::Arc<tokio::sync::Mutex<ide_server::proto::Daemon>>) {
     use ide_server::transport::windows::Server;
 
     loop {
@@ -56,14 +58,11 @@ async fn serve(daemon: std::sync::Arc<std::sync::Mutex<ide_server::proto::Daemon
                     let mut server = server;
                     let result = server
                         .serve(move |request| {
-                            let response = match daemon.lock() {
-                                Ok(mut daemon) => daemon.dispatch(request),
-                                Err(_) => ide_server::transport::Response::error(
-                                    request.id,
-                                    "daemon state is poisoned",
-                                ),
-                            };
-                            async move { response }
+                            let daemon = daemon.clone();
+                            async move {
+                                let mut daemon = daemon.lock().await;
+                                daemon.dispatch_async(request).await
+                            }
                         })
                         .await;
                     if let Err(err) = result {

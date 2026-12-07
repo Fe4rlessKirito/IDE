@@ -4385,27 +4385,50 @@ impl RushApp {
     /// the Integrations manager because the provider has no API key yet.
     fn fetch_models(&mut self) -> bool {
         let id = self.provider_id.clone();
-        let Some(client) = self.core.provider_client(&id) else {
+        if self.core.provider_client(&id).is_none() {
             self.report_error("unknown provider");
             return false;
-        };
-        let Some(credentials) = self.core.probe_credentials(&id) else {
+        }
+        if self.core.probe_credentials(&id).is_none() {
             // No key for this provider yet. There are no accounts — take the
             // user to the Integrations manager to connect it.
             self.open_integrations_for(&id);
             return true;
-        };
-
-        let tx = self.models_tx.clone();
+        }
         self.status = format!("fetching models for {id}…");
+        self.spawn_models_fetch(&id);
+        false
+    }
+
+    /// Fetch a provider's model list, preferring the daemon (thin client) and
+    /// falling back to the in-process provider client.
+    fn spawn_models_fetch(&mut self, id: &str) {
+        let tx = self.models_tx.clone();
+        let id = id.to_string();
+        let via_daemon = self.daemon;
+        let client = self.core.provider_client(&id);
+        let credentials = self.core.probe_credentials(&id);
         self.rt.spawn(async move {
-            let result = client
-                .list_models(&credentials)
-                .await
-                .map_err(|err| err.to_string());
+            if via_daemon {
+                if let Ok(mut daemon) =
+                    ide_server::proto::CoreClient::connect(ide_server::transport::DEFAULT_PIPE)
+                        .await
+                {
+                    if let Ok(models) = daemon.list_models(&id).await {
+                        let _ = tx.send((id, Ok(models)));
+                        return;
+                    }
+                }
+            }
+            let result = match (client, credentials) {
+                (Some(client), Some(credentials)) => client
+                    .list_models(&credentials)
+                    .await
+                    .map_err(|err| err.to_string()),
+                _ => Err("no provider client available".to_string()),
+            };
             let _ = tx.send((id, result));
         });
-        false
     }
 
     /// Check GitHub for a newer release (in-app update check). The repository is
@@ -4472,22 +4495,14 @@ impl RushApp {
         if self.models_fetching.contains(id) || self.models_cache.contains_key(id) {
             return;
         }
-        let Some(client) = self.core.provider_client(id) else {
+        let Some(_client) = self.core.provider_client(id) else {
             return;
         };
-        let Some(credentials) = self.core.probe_credentials(id) else {
+        let Some(_credentials) = self.core.probe_credentials(id) else {
             return;
         };
         self.models_fetching.insert(id.to_string());
-        let tx = self.models_tx.clone();
-        let id = id.to_string();
-        self.rt.spawn(async move {
-            let result = client
-                .list_models(&credentials)
-                .await
-                .map_err(|err| err.to_string());
-            let _ = tx.send((id, result));
-        });
+        self.spawn_models_fetch(id);
     }
 
     /// Fetch models for every connected provider so Manage models can list them.
