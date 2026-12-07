@@ -1252,6 +1252,11 @@ impl RushApp {
             if std::env::var_os("RUSH_DEMO_MULTIROOT").is_some() {
                 app.project_settings.extra_roots.push(root.join("scripts"));
             }
+            // Project ignore rule (explorer/palette/search skip the name).
+            if std::env::var_os("RUSH_DEMO_IGNORE").is_some() {
+                let name = std::env::var("RUSH_IGNORE").unwrap_or_else(|_| "crates".into());
+                app.project_settings.ignore.push(name);
+            }
         }
         // Open the command palette with a query (file mode).
         if std::env::var_os("RUSH_DEMO_PALETTE").is_some() {
@@ -3863,6 +3868,47 @@ impl RushApp {
         }
     }
 
+    /// Add the active file's name (or its folder's name) to the project's
+    /// `ignore` list, so the explorer, palette file search and find-in-files skip
+    /// it. Persists to `<root>/.rush/settings.json`.
+    fn ignore_active(&mut self, folder: bool) {
+        if self.active_project.is_none() {
+            self.report_error("open a project first");
+            return;
+        }
+        let Some(path) = self
+            .active_file
+            .and_then(|index| self.files.get(index))
+            .map(|file| file.path.clone())
+        else {
+            self.report_error("no active file");
+            return;
+        };
+        let name = if folder {
+            path.parent().and_then(|parent| parent.file_name())
+        } else {
+            path.file_name()
+        }
+        .map(|name| name.to_string_lossy().into_owned());
+        let Some(name) = name else {
+            self.report_error("cannot ignore this path");
+            return;
+        };
+        if !self
+            .project_settings
+            .ignore
+            .iter()
+            .any(|rule| rule.eq_ignore_ascii_case(&name))
+        {
+            self.project_settings.ignore.push(name.clone());
+        }
+        let root = self.active_project_path();
+        match self.project_settings.save(&root) {
+            Ok(()) => self.status = format!("ignoring \"{name}\""),
+            Err(err) => self.report_error(format!("could not save project settings: {err}")),
+        }
+    }
+
     fn collect_changes(&mut self) {
         let changes = self.change_ledger.snapshot();
         if changes.is_empty() {
@@ -4705,7 +4751,13 @@ impl RushApp {
             return;
         }
         let root = self.active_project_path();
-        self.search_results = collect_hits(&root, &query, self.search_case, 400);
+        self.search_results = collect_hits(
+            &root,
+            &query,
+            self.search_case,
+            400,
+            &self.project_settings.ignore,
+        );
         self.status = format!("{} hit(s) across the project", self.search_results.len());
     }
 
@@ -4781,6 +4833,8 @@ impl RushApp {
             "Export config",
             "Import config",
             "Add folder to workspace",
+            "Ignore the active file",
+            "Ignore the active file's folder",
             "Revert agent changes",
             "Open settings",
             "Show logs",
@@ -4855,6 +4909,8 @@ impl RushApp {
             "Export config" => self.export_config(),
             "Import config" => self.import_config(),
             "Add folder to workspace" => self.add_workspace_folder(),
+            "Ignore the active file" => self.ignore_active(false),
+            "Ignore the active file's folder" => self.ignore_active(true),
             "Revert agent changes" => self.revert_agent_changes(),
             "Open settings" => self.show_settings = true,
             "Show logs" => self.logs_open = true,
@@ -4879,7 +4935,7 @@ impl RushApp {
         // File mode: a non-empty query also lists matching files in the project.
         if !query.trim().is_empty() {
             let root = self.active_project_path();
-            for path in find_files(&root, &query, 40) {
+            for path in find_files(&root, &query, 40, &self.project_settings.ignore) {
                 let label = path
                     .strip_prefix(&root)
                     .unwrap_or(&path)
@@ -6077,6 +6133,7 @@ impl RushApp {
         let Ok(read) = std::fs::read_dir(dir) else {
             return;
         };
+        let ignore = self.project_settings.ignore.clone();
         let mut dirs: Vec<(String, PathBuf)> = Vec::new();
         let mut files: Vec<(String, PathBuf)> = Vec::new();
         for entry in read.flatten() {
@@ -6085,12 +6142,11 @@ impl RushApp {
                 continue;
             };
             if kind.is_dir() {
-                let lower = name.to_lowercase();
-                if IGNORED_DIRS.iter().any(|ignored| lower == *ignored) {
+                if is_ignored(&name, &ignore) {
                     continue;
                 }
                 dirs.push((name, entry.path()));
-            } else if kind.is_file() && !name.starts_with('.') {
+            } else if kind.is_file() && !name.starts_with('.') && !is_ignored(&name, &ignore) {
                 files.push((name, entry.path()));
             }
         }
@@ -9850,7 +9906,7 @@ fn paint_focus_ring(ctx: &egui::Context) {
 
 /// File names under `root` that contain `query` (case-insensitive), capped at
 /// `limit`. Skips ignored/hidden directories; bounded so it stays snappy.
-fn find_files(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
+fn find_files(root: &Path, query: &str, limit: usize, extra_ignore: &[String]) -> Vec<PathBuf> {
     let needle = query.to_lowercase();
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -9872,12 +9928,14 @@ fn find_files(root: &Path, query: &str, limit: usize) -> Vec<PathBuf> {
                 continue;
             };
             if kind.is_dir() {
-                let lower = name.to_lowercase();
-                if IGNORED_DIRS.iter().any(|ignored| lower == *ignored) {
+                if is_ignored(&name, extra_ignore) {
                     continue;
                 }
                 stack.push(entry.path());
-            } else if kind.is_file() && name.to_lowercase().contains(&needle) {
+            } else if kind.is_file()
+                && !is_ignored(&name, extra_ignore)
+                && name.to_lowercase().contains(&needle)
+            {
                 out.push(entry.path());
                 if out.len() >= limit {
                     break;
@@ -11315,6 +11373,26 @@ const IGNORED_DIRS: &[&str] = &[
     "venv",
 ];
 
+/// Whether a file/directory name is ignored: the built-in list, or the project's
+/// extra `ignore` rules. Matching is case-insensitive; a rule starting with `*`
+/// is a suffix match (e.g. `*.log`, `*~`), otherwise it is an exact name.
+fn is_ignored(name: &str, extra: &[String]) -> bool {
+    let lower = name.to_lowercase();
+    if IGNORED_DIRS.iter().any(|ignored| lower == *ignored) {
+        return true;
+    }
+    extra.iter().any(|rule| {
+        let rule = rule.trim().to_lowercase();
+        if rule.is_empty() {
+            false
+        } else if let Some(suffix) = rule.strip_prefix('*') {
+            lower.ends_with(suffix)
+        } else {
+            lower == rule
+        }
+    })
+}
+
 /// Cheap filter so find-in-files does not try to read binaries.
 fn is_text_file(path: &Path) -> bool {
     let extension = path
@@ -11359,7 +11437,13 @@ fn is_text_file(path: &Path) -> bool {
 }
 
 /// Walk `root` and collect lines that contain `query`.
-fn collect_hits(root: &Path, query: &str, case_sensitive: bool, max: usize) -> Vec<SearchHit> {
+fn collect_hits(
+    root: &Path,
+    query: &str,
+    case_sensitive: bool,
+    max: usize,
+    extra_ignore: &[String],
+) -> Vec<SearchHit> {
     let needle = if case_sensitive {
         query.to_string()
     } else {
@@ -11379,12 +11463,15 @@ fn collect_hits(root: &Path, query: &str, case_sensitive: bool, max: usize) -> V
                 continue;
             };
             if file_type.is_dir() {
-                let name = entry.file_name().to_string_lossy().to_lowercase();
-                if IGNORED_DIRS.iter().any(|ignored| name == *ignored) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if is_ignored(&name, extra_ignore) {
                     continue;
                 }
                 stack.push(path);
             } else if file_type.is_file() && is_text_file(&path) {
+                if is_ignored(&entry.file_name().to_string_lossy(), extra_ignore) {
+                    continue;
+                }
                 scanned += 1;
                 if scanned > 5_000 {
                     break 'outer;
@@ -11569,12 +11656,57 @@ mod tests {
         std::fs::write(root.join("src/lib.rs"), "").unwrap();
         std::fs::write(root.join("target/main.rs"), "").unwrap();
 
-        let hits = find_files(&root, "main", 10);
+        let hits = find_files(&root, "main", 10, &[]);
         assert_eq!(hits.len(), 1, "target/ is ignored");
         assert!(hits[0].to_string_lossy().ends_with("main.rs"));
 
-        let hits = find_files(&root, ".rs", 10);
+        let hits = find_files(&root, ".rs", 10, &[]);
         assert_eq!(hits.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn is_ignored_matches_builtin_extras_and_suffixes() {
+        // Built-in list (case-insensitive).
+        assert!(is_ignored("target", &[]));
+        assert!(is_ignored("Target", &[]));
+        // Exact extra rule.
+        assert!(is_ignored("vendor", &["vendor".into()]));
+        assert!(!is_ignored("src", &["vendor".into()]));
+        // `*`-prefix rule is a suffix match.
+        assert!(is_ignored("debug.log", &["*.log".into()]));
+        assert!(is_ignored("swap~", &["*~".into()]));
+        assert!(!is_ignored("main.rs", &["*.log".into()]));
+        // Blank rules are inert.
+        assert!(!is_ignored("src", &["  ".into()]));
+    }
+
+    #[test]
+    fn find_files_honors_extra_ignore() {
+        let root = std::env::temp_dir().join(format!(
+            "rush-ignore-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("vendor")).unwrap();
+        std::fs::write(root.join("src/app.rs"), "").unwrap();
+        std::fs::write(root.join("vendor/app.rs"), "").unwrap();
+        std::fs::write(root.join("notes.log"), "").unwrap();
+
+        let hits = find_files(&root, ".rs", 10, &["vendor".into()]);
+        assert_eq!(hits.len(), 1, "vendor/ is project-ignored");
+        assert!(hits[0].to_string_lossy().contains("src"));
+
+        let hits = find_files(&root, ".", 10, &["*.log".into()]);
+        assert!(
+            hits.iter()
+                .all(|path| !path.to_string_lossy().ends_with(".log")),
+            "*.log rule hides the log file"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -11731,14 +11863,14 @@ mod tests {
         std::fs::write(root.join("src/a.rs"), "alpha\nBeta\nbeta\n").unwrap();
         std::fs::write(root.join("target/skip.rs"), "beta\n").unwrap();
 
-        let hits = collect_hits(&root, "beta", false, 100);
+        let hits = collect_hits(&root, "beta", false, 100, &[]);
         assert_eq!(hits.len(), 2, "case-insensitive match in src only");
         assert_eq!(hits[0].line, 2);
         assert!(hits
             .iter()
             .all(|hit| !hit.path.to_string_lossy().contains("target")));
 
-        let exact = collect_hits(&root, "Beta", true, 100);
+        let exact = collect_hits(&root, "Beta", true, 100, &[]);
         assert_eq!(exact.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);

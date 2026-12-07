@@ -443,6 +443,10 @@ pub struct ProjectSettings {
     /// Extra workspace roots shown alongside the project folder (multi-root).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_roots: Vec<PathBuf>,
+    /// Extra names (files or folders) hidden from the explorer, palette file
+    /// search and find-in-files, on top of the built-in ignore list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignore: Vec<String>,
 }
 
 impl ProjectSettings {
@@ -520,11 +524,16 @@ mod tests {
             default_mode: Some("plan".into()),
             input_budget_tokens: Some(32_000),
             extra_roots: vec![PathBuf::from("C:/other")],
+            ignore: vec!["vendor".into(), "*.log".into()],
         };
         settings.save(&dir).unwrap();
         assert!(dir.join(".rush").join("settings.json").exists());
         let loaded = ProjectSettings::load(&dir).unwrap();
         assert_eq!(loaded, settings);
+        assert_eq!(
+            loaded.ignore,
+            vec!["vendor".to_string(), "*.log".to_string()]
+        );
         assert_eq!(loaded.effective_input_budget(48_000), 32_000);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Project ignore rules** — `ProjectSettings::ignore` (in
+  `<root>/.rush/settings.json`) hides names from the explorer, the palette's file
+  search and find-in-files, on top of the built-in list. Exact names match
+  case-insensitively; a `*`-prefixed rule is a suffix match (`*.log`, `*~`). The
+  palette's **Ignore the active file** / **Ignore the active file's folder**
+  append a rule and persist it.
 - **Restore open files on launch** — `UiPrefs::open_files` / `active_file` record
   the editor's open files (and the active one) whenever that set changes; on the
   next launch Rush reopens them (existing text files, capped at 20) and re-focuses

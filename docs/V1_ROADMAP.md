@@ -179,8 +179,10 @@ milestone is done only when those are met and tests cover them.
   `ProjectSettings`: default mode, input budget, extra roots); ✅ **multi-root**
   (extra roots render in the explorer; palette "Add folder to workspace"); ✅
   **restore open files** on launch (`UiPrefs::open_files`/`active_file`; the
-  active file is re-focused). Remaining: ignore rules, recent-projects ordering,
-  per-file scroll restoration.
+  active file is re-focused); ✅ **ignore rules** (`ProjectSettings::ignore` hides
+  names from the explorer, palette file search and find-in-files; `*.suffix`
+  supported; palette "Ignore the active file/folder"). Remaining:
+  recent-projects ordering, per-file scroll restoration.
 - **Settings & keys:** ✅ searchable settings (a nav search over a label/keyword
   index); ✅ keybinding editor for six actions in Settings → Controls
   (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via

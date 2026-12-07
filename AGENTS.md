@@ -85,7 +85,8 @@ in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
 `RUSH_DEMO_LOGS` (the logs modal), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
-`RUSH_TEXT_SCALE=<n>` (UI zoom). The custom multi-cursor editor is the
+`RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a
+project ignore rule). The custom multi-cursor editor is the
 default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
@@ -127,6 +128,9 @@ redirects the config dir (the harness uses a temp one).
   `ChevronDown`/`ChevronRight`), dirs list before files and both are sorted;
   clicking a file opens it in the centre and `reveal_path` expands its ancestors.
   `IGNORED_DIRS` are skipped; the active file row is highlighted.
+  **Ignore rules**: `ProjectSettings::ignore` (from `<root>/.rush/settings.json`)
+  hides names too — `is_ignored` (exact, case-insensitive, or `*suffix`); the
+  palette's "Ignore the active file" / "…file's folder" append and persist a rule.
   **Multi-root**: `ProjectSettings::extra_roots` (from `<root>/.rush/settings.json`)
   are rendered first, each with a folder-name header, then the project root; the
   palette's "Add folder to workspace" appends one.
