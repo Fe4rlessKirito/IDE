@@ -259,6 +259,9 @@ pub struct UiPrefs {
     /// The file that was active at the last quit.
     #[serde(default)]
     pub active_file: Option<PathBuf>,
+    /// Per-file vertical scroll offset (keyed by file path key), restored on open.
+    #[serde(default)]
+    pub file_scroll: std::collections::HashMap<String, f32>,
 }
 
 fn default_input_budget() -> u32 {
@@ -283,6 +286,7 @@ impl Default for UiPrefs {
             text_scale: default_text_scale(),
             open_files: Vec::new(),
             active_file: None,
+            file_scroll: std::collections::HashMap::new(),
         }
     }
 }
@@ -508,10 +512,12 @@ mod tests {
         edited.text_scale = 1.25;
         edited.open_files = vec![PathBuf::from("C:/proj/a.rs")];
         edited.active_file = Some(PathBuf::from("C:/proj/a.rs"));
+        edited.file_scroll.insert("C:/proj/a.rs".into(), 42.5);
         let json = serde_json::to_string(&edited).unwrap();
         let back: UiPrefs = serde_json::from_str(&json).unwrap();
         assert!(back.high_contrast);
         assert_eq!(back.text_scale, 1.25);
+        assert_eq!(back.file_scroll.get("C:/proj/a.rs"), Some(&42.5));
         assert_eq!(back.open_files, edited.open_files);
         assert_eq!(back.active_file, edited.active_file);
     }

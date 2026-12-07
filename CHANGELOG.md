@@ -4,6 +4,11 @@
 
 ### Added
 
+- **Recent-projects ordering + per-file scroll restore** — Home's Projects rail
+  now orders by most-recently-opened (`sort_recent`). Each open file's editor
+  scroll offset is remembered (`UiPrefs::file_scroll`, keyed by path) and restored
+  when the file is next opened; the offset is flushed on file close and on
+  quit/close.
 - **Project ignore rules** — `ProjectSettings::ignore` (in
   `<root>/.rush/settings.json`) hides names from the explorer, the palette's file
   search and find-in-files, on top of the built-in list. Exact names match

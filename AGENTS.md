@@ -6,7 +6,7 @@ Working notes for any agent (human or model) editing **Rush IDE**. This file is 
 them. If a change alters a decision below, edit the relevant section in the same
 commit.
 
-Last updated: 2026-12-06.
+Last updated: 2026-12-07.
 
 ---
 
@@ -142,6 +142,10 @@ redirects the config dir (the harness uses a temp one).
   open files whenever that set changes (`persist_open_files` in `open_file` /
   `do_close_file`); `restore_open_files` reopens them at launch (existing text
   files, capped at 20) and re-focuses the active one. Skipped under `RUSH_DEMO*`.
+  Each file's editor scroll is remembered too (`UiPrefs::file_scroll`, keyed by
+  `path_key`): `flush_scroll` runs on file close and on quit/close, and the saved
+  offset seeds the `EditorState` on first open. Home's Projects rail is ordered by
+  `last_opened_ms` (`sort_recent`).
 - **Extras panel** = right-hand side panel with **browser-style tabs**
   (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
   `+` **opens a blank tab**; that blank tab's canvas *is* the options page —
@@ -576,6 +580,11 @@ redirects the config dir (the harness uses a temp one).
   non-zero exit code — pipe to a file and `Select-String` instead of trusting
   `$LASTEXITCODE`. `git push` also prints to stderr → spurious exit 1.
 - Kill the running `rush` exe before rebuilding (file lock).
+- **Stale release binaries**: `cargo build --release -p ide-gui` has repeatedly
+  linked a stale `ide-core` release rlib (config changes silently absent from the
+  running app). When a `ide-core` change must reach `rush.exe`, force it: delete
+  `target/release/deps/*ide_core*` (and `*ide_app*`) before the build, then
+  confirm the log prints `Compiling ide-core`.
 - Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom

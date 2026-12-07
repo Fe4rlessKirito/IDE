@@ -727,6 +727,10 @@ pub struct RushApp {
     update_checking: bool,
     /// Set while restoring previously-open files, to avoid saving on each one.
     restoring_open_files: bool,
+    /// The active editor's current vertical scroll offset and its key, captured
+    /// each frame so it can be persisted for restore.
+    active_scroll_key: Option<String>,
+    active_scroll_y: f32,
 
     edit_base_url: String,
     edit_default_model: String,
@@ -977,6 +981,8 @@ impl RushApp {
             update_rx,
             update_checking: false,
             restoring_open_files: false,
+            active_scroll_key: None,
+            active_scroll_y: 0.0,
 
             edit_base_url: String::new(),
             edit_default_model: String::new(),
@@ -1860,6 +1866,7 @@ impl RushApp {
             }
             self.pending_quit = false;
             self.allow_quit = true;
+            self.flush_scroll();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if discard {
             for file in &self.files {
@@ -1869,6 +1876,7 @@ impl RushApp {
             }
             self.pending_quit = false;
             self.allow_quit = true;
+            self.flush_scroll();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else if cancel || closed {
             self.pending_quit = false;
@@ -2933,6 +2941,27 @@ impl RushApp {
         }
     }
 
+    /// Record the active editor's scroll offset so it can be restored next time.
+    fn flush_scroll(&mut self) {
+        let Some(key) = self.active_scroll_key.clone() else {
+            return;
+        };
+        let y = self.active_scroll_y;
+        let changed = {
+            let map = &mut self.core.config_mut().ui.file_scroll;
+            match map.get(&key) {
+                Some(existing) if (existing - y).abs() < 0.5 => false,
+                _ => {
+                    map.insert(key, y);
+                    true
+                }
+            }
+        };
+        if changed {
+            self.save_config();
+        }
+    }
+
     /// Reopen the files that were open at the last quit (existing text files
     /// only, capped), restoring the active one. Called once at startup.
     fn restore_open_files(&mut self) {
@@ -3001,6 +3030,8 @@ impl RushApp {
         if index >= self.files.len() {
             return;
         }
+        // Remember where the active editor was before the file set changes.
+        self.flush_scroll();
         if let Some(file) = self.files.get(index) {
             if let Some(lsp) = &self.lsp {
                 lsp.close(&file.path);
@@ -5624,6 +5655,7 @@ impl RushApp {
 
         // Diagnostic lines, for the minimap markers.
         let active_key = path_key(&self.files[index].path);
+
         let mut error_lines: HashSet<usize> = HashSet::new();
         let mut warn_lines: HashSet<usize> = HashSet::new();
         if let Some(entry) = self.diagnostics.get(&active_key) {
@@ -5642,7 +5674,17 @@ impl RushApp {
         }
 
         if self.custom_editor {
-            let mut state = self.editor_states.remove(&active_key).unwrap_or_default();
+            let mut state = match self.editor_states.remove(&active_key) {
+                Some(state) => state,
+                None => {
+                    // First render of this file: seed the saved scroll offset.
+                    let mut state = crate::editor::EditorState::default();
+                    if let Some(y) = self.core.config().ui.file_scroll.get(&active_key) {
+                        state.set_scroll_y(*y);
+                    }
+                    state
+                }
+            };
             let len = self.files[index].buffer.len_chars();
             if let Some(caret) = goto_caret {
                 state.reset(caret.min(len));
@@ -5715,6 +5757,8 @@ impl RushApp {
             }
 
             self.editor_states.insert(active_key.clone(), state);
+            self.active_scroll_key = Some(active_key.clone());
+            self.active_scroll_y = scroll_y;
             self.cursor = cursor;
             if changed {
                 self.files[index].dirty = true;
@@ -5839,6 +5883,8 @@ impl RushApp {
             });
         }
         self.editor_content_height = content_height;
+        self.active_scroll_key = Some(active_key.clone());
+        self.active_scroll_y = scroll_offset;
         if let Some(frac) = minimap_click {
             self.pending_scroll_frac = Some(frac);
             ui.ctx().request_repaint();
@@ -7135,7 +7181,8 @@ impl RushApp {
                                 });
                                 ui.add_space(6.0);
 
-                                let projects = self.core.config().projects.clone();
+                                let mut projects = self.core.config().projects.clone();
+                                sort_recent(&mut projects);
                                 let mut chosen = None;
                                 for project in projects {
                                     let selected = self.active_project == Some(project.id);
@@ -8902,9 +8949,14 @@ impl eframe::App for RushApp {
 
         // Guard against losing unsaved edits when the window is closed (the
         // custom title bar, the palette's Quit, or the OS).
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_quit && self.any_dirty() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending_quit = true;
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if !self.allow_quit && self.any_dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending_quit = true;
+            } else if !self.allow_quit {
+                // No unsaved work: record the scroll position before we exit.
+                self.flush_scroll();
+            }
         }
 
         // Mirror dirty buffers to the crash-safe backup dir.
@@ -11393,6 +11445,11 @@ fn is_ignored(name: &str, extra: &[String]) -> bool {
     })
 }
 
+/// Order projects most-recently-opened first (Home's Projects rail).
+fn sort_recent(projects: &mut [ide_core::project::Project]) {
+    projects.sort_by(|a, b| b.last_opened_ms.cmp(&a.last_opened_ms));
+}
+
 /// Cheap filter so find-in-files does not try to read binaries.
 fn is_text_file(path: &Path) -> bool {
     let extension = path
@@ -11708,6 +11765,21 @@ mod tests {
             "*.log rule hides the log file"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sort_recent_orders_by_last_opened() {
+        use ide_core::project::Project;
+        let mut a = Project::new("a", "C:/a");
+        let mut b = Project::new("b", "C:/b");
+        let mut c = Project::new("c", "C:/c");
+        a.last_opened_ms = 100;
+        b.last_opened_ms = 300;
+        c.last_opened_ms = 200;
+        let mut list = vec![a, b, c];
+        sort_recent(&mut list);
+        let names: Vec<&str> = list.iter().map(|project| project.name.as_str()).collect();
+        assert_eq!(names, vec!["b", "c", "a"]);
     }
 
     #[test]

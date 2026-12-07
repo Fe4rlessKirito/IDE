@@ -181,8 +181,9 @@ milestone is done only when those are met and tests cover them.
   **restore open files** on launch (`UiPrefs::open_files`/`active_file`; the
   active file is re-focused); ✅ **ignore rules** (`ProjectSettings::ignore` hides
   names from the explorer, palette file search and find-in-files; `*.suffix`
-  supported; palette "Ignore the active file/folder"). Remaining:
-  recent-projects ordering, per-file scroll restoration.
+  supported; palette "Ignore the active file/folder"); ✅ **recent-projects
+  ordering** (Home's rail by last-opened) and **per-file scroll restore**
+  (`UiPrefs::file_scroll`, flushed on close/quit). **Workspace complete.**
 - **Settings & keys:** ✅ searchable settings (a nav search over a label/keyword
   index); ✅ keybinding editor for six actions in Settings → Controls
   (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via
