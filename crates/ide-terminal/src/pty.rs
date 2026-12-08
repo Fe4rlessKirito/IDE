@@ -27,22 +27,10 @@ pub fn default_shell() -> (String, Vec<String>) {
     }
     #[cfg(windows)]
     {
-        // PowerShell is present on every supported Windows and gives a usable
-        // prompt; `cmd.exe` is the fallback if it is somehow missing.
-        if std::process::Command::new("powershell.exe")
-            .arg("-NoProfile")
-            .arg("-Command")
-            .arg("exit")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-        {
-            return ("powershell.exe".into(), vec!["-NoLogo".into()]);
-        }
-        let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
-        (comspec, Vec::new())
+        // PowerShell ships with every supported Windows. Probing it by running
+        // a child process here used to block the UI for ~1 s on the first
+        // terminal open; just launch it and let the PTY report a spawn error.
+        ("powershell.exe".into(), vec!["-NoLogo".into()])
     }
     #[cfg(not(windows))]
     {
@@ -80,16 +68,22 @@ impl Terminal {
             .map_err(|err| TerminalError::Pty(err.to_string()))?;
 
         let (program, args) = default_shell();
-        let mut command = CommandBuilder::new(program);
-        for arg in args {
-            command.arg(arg);
+        let command_for = |program: &str, args: &[String]| {
+            let mut command = CommandBuilder::new(program);
+            for arg in args {
+                command.arg(arg);
+            }
+            command.cwd(cwd);
+            command
+        };
+        let mut spawned = pair.slave.spawn_command(command_for(&program, &args));
+        // If PowerShell is somehow unavailable, fall back to cmd.exe without
+        // blocking the UI on a probe first.
+        if spawned.is_err() && program.eq_ignore_ascii_case("powershell.exe") {
+            let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+            spawned = pair.slave.spawn_command(command_for(&comspec, &[]));
         }
-        command.cwd(cwd);
-
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .map_err(|err| TerminalError::Pty(err.to_string()))?;
+        let child = spawned.map_err(|err| TerminalError::Pty(err.to_string()))?;
         drop(pair.slave);
 
         let mut reader = pair

@@ -446,6 +446,11 @@ const SETTINGS_INDEX: &[(&str, &str, SettingsSection)] = &[
         SettingsSection::General,
     ),
     (
+        "Use my GitHub login",
+        "github gh git credentials permission diff browser",
+        SettingsSection::General,
+    ),
+    (
         "Default autonomy mode",
         "plan ask auto permissions approval mode",
         SettingsSection::General,
@@ -825,16 +830,31 @@ pub struct RushApp {
     git_selected: Option<String>,
     git_diff: Option<(String, String)>,
     git_message: String,
+    /// The `origin` URL, refreshed with git status.
+    git_remote: Option<String>,
+    /// GitHub login reported by `gh api user` (only with consent).
+    github_login: Option<String>,
+    github_check_rx: Option<Receiver<Option<String>>>,
+    github_checked: bool,
 
     /// Pre-edit contents collected by the agent for this turn.
     change_ledger: ChangeLedger,
     /// Reviewable changes from the last turn (empty once reviewed/kept).
     review: Vec<ReviewFile>,
     show_review: bool,
+    /// Ledger length last turned into review rows (avoids re-reading files).
+    review_ledger_seen: usize,
     /// Render review hunks side by side instead of unified.
     review_side_by_side: bool,
 
     terminal: Option<Terminal>,
+    /// Request keyboard focus for the terminal on the next frame (when opened).
+    terminal_focus: bool,
+    /// The terminal's focusable id, so the global accent ring can skip it.
+    terminal_input_id: Option<egui::Id>,
+    /// The Browser tab's last URL (opened in the default browser).
+    browser_url: String,
+    browser_history: Vec<String>,
     /// Whether the right-hand "extras" panel (tools) is expanded.
     show_extras: bool,
     terminal_scroll: usize,
@@ -1139,13 +1159,22 @@ impl RushApp {
             git_selected: None,
             git_diff: None,
             git_message: String::new(),
+            git_remote: None,
+            github_login: None,
+            github_check_rx: None,
+            github_checked: false,
 
             change_ledger: ChangeLedger::new(),
             review: Vec::new(),
             show_review: false,
+            review_ledger_seen: 0,
             review_side_by_side: false,
 
             terminal: None,
+            terminal_focus: false,
+            terminal_input_id: None,
+            browser_url: String::new(),
+            browser_history: Vec::new(),
             show_extras: true,
             terminal_scroll: 0,
             plan: Vec::new(),
@@ -1568,9 +1597,17 @@ impl RushApp {
         if std::env::var_os("RUSH_DEMO_TERM").is_some() {
             app.open_tool_tab(SidebarTab::Terminal);
             app.ensure_terminal();
+            app.terminal_focus = true;
             if let Some(terminal) = app.terminal.as_mut() {
                 terminal.input(b"Get-ChildItem | Select-Object -First 8\r");
             }
+        }
+        if std::env::var_os("RUSH_DEMO_BROWSER").is_some() {
+            app.open_tool_tab(SidebarTab::Browser);
+            app.browser_url = "localhost:5173".into();
+        }
+        if std::env::var_os("RUSH_DEMO_DIFF").is_some() {
+            app.open_tool_tab(SidebarTab::Review);
         }
         if std::env::var_os("RUSH_DEMO_ERROR").is_some() {
             app.toast = Some(Toast {
@@ -3808,6 +3845,8 @@ impl RushApp {
         self.approval_rx = None;
         self.pending_approval = None;
         self.change_ledger.clear();
+        self.review.clear();
+        self.review_ledger_seen = 0;
 
         let agent = agent.with_cancel(self.cancel.clone());
         let agent = agent.with_max_tokens(self.effort.max_tokens());
@@ -3884,6 +3923,8 @@ impl RushApp {
         self.pending_approval = None;
         self.daemon_approval_tx = None;
         self.change_ledger.clear();
+        self.review.clear();
+        self.review_ledger_seen = 0;
 
         self.chat.push(Message {
             role: Role::User,
@@ -3912,6 +3953,8 @@ impl RushApp {
         self.pending_approval = None;
         self.daemon_approval_tx = None;
         self.change_ledger.clear();
+        self.review.clear();
+        self.review_ledger_seen = 0;
         self.streaming.clear();
         self.reasoning.clear();
         self.activity.clear();
@@ -4359,9 +4402,80 @@ impl RushApp {
                     self.report_error(format!("git: {err}"));
                 }
             }
+            self.git_remote = ide_vcs::remote_url(&root).ok().flatten();
         } else {
             self.git = None;
+            self.git_remote = None;
         }
+    }
+
+    fn github_consent(&self) -> bool {
+        self.core.config().ui.github_consent
+    }
+
+    /// Record the user's permission to use their `gh` login / git credentials.
+    fn set_github_consent(&mut self, allowed: bool) {
+        let ui = &mut self.core.config_mut().ui;
+        ui.github_consent = allowed;
+        ui.github_consent_denied = !allowed;
+        self.github_login = None;
+        self.github_checked = false;
+        self.github_check_rx = None;
+        self.save_config();
+    }
+
+    /// Ask `gh` who is signed in, off the UI thread. Only runs with consent.
+    fn ensure_github_login(&mut self) {
+        if !self.github_consent()
+            || self.github_checked
+            || self.github_check_rx.is_some()
+            || self.git_remote.as_deref().and_then(github_base).is_none()
+        {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let login = background_command("gh")
+                .args(["api", "user", "--jq", ".login"])
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+                .filter(|login| !login.is_empty());
+            let _ = tx.send(login);
+        });
+        self.github_check_rx = Some(rx);
+    }
+
+    fn poll_github_login(&mut self) {
+        let result = match &self.github_check_rx {
+            Some(rx) => match rx.try_recv() {
+                Ok(value) => Some(value),
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(None),
+            },
+            None => return,
+        };
+        self.github_check_rx = None;
+        self.github_checked = true;
+        self.github_login = result.flatten();
+    }
+
+    /// Open a GitHub URL. With consent, let `gh` open the repo using the user's
+    /// existing login; otherwise use the plain browser.
+    fn open_github(&self, url: &str) {
+        if self.github_consent() {
+            if let Some(repo) = url.strip_prefix("https://github.com/") {
+                let spawned = background_command("gh")
+                    .args(["repo", "view", repo, "--web"])
+                    .current_dir(self.active_project_path())
+                    .spawn();
+                if spawned.is_ok() {
+                    return;
+                }
+            }
+        }
+        open_url(url);
     }
 
     fn select_git_file(&mut self, path: &str) {
@@ -4640,10 +4754,12 @@ impl RushApp {
         }
     }
 
-    fn collect_changes(&mut self) {
+    /// Build reviewable hunks from the agent's change ledger. Used both when a
+    /// turn ends and live by the Diff tab (so pre-approval changes show up).
+    fn review_from_ledger(&self) -> Vec<ReviewFile> {
         let changes = self.change_ledger.snapshot();
         if changes.is_empty() {
-            return;
+            return Vec::new();
         }
         let root = self.active_project_path();
         let mut review = Vec::new();
@@ -4673,6 +4789,11 @@ impl RushApp {
                 hunks,
             });
         }
+        review
+    }
+
+    fn collect_changes(&mut self) {
+        let review = self.review_from_ledger();
         if review.is_empty() {
             return;
         }
@@ -4770,14 +4891,130 @@ impl RushApp {
     }
 
     /// The review content, shared by the modal and the Review tab.
-    fn review_body(&mut self, ui: &mut egui::Ui) {
-        if self.review.is_empty() {
-            ui.add_space(8.0);
+    /// A permission row for using the signed-in `gh` CLI. Shown in Diff (and the
+    /// Browser tab) before any credential-backed GitHub action.
+    fn github_access_row(&mut self, ui: &mut egui::Ui) {
+        if self.git_remote.as_deref().and_then(github_base).is_none() {
+            return;
+        }
+        if self.github_consent() {
+            let (text, color) = if let Some(login) = &self.github_login {
+                (
+                    format!("Using your GitHub CLI login · @{login}"),
+                    theme::SYN_STRING,
+                )
+            } else if self.github_checked {
+                (
+                    "GitHub CLI unavailable or not signed in — run `gh auth login`".to_string(),
+                    theme::MUTED,
+                )
+            } else {
+                ("Checking your GitHub CLI login…".to_string(), theme::MUTED)
+            };
+            ui.horizontal(|ui| {
+                icons::icon(ui, icons::Icon::Dot, 10.0, color);
+                ui.label(egui::RichText::new(text).color(theme::MUTED).size(10.5));
+            });
+            return;
+        }
+        if self.core.config().ui.github_consent_denied {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("GitHub access is off")
+                        .color(theme::MUTED)
+                        .size(10.5),
+                );
+                if theme::ghost_button(ui, "Allow").clicked() {
+                    self.set_github_consent(true);
+                }
+            });
+            return;
+        }
+        theme::card(theme::PANEL_ALT).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
-                egui::RichText::new("No changes to review yet.")
-                    .color(theme::MUTED)
+                egui::RichText::new("Use your GitHub login?")
+                    .strong()
                     .size(12.0),
             );
+            ui.label(
+                egui::RichText::new(
+                    "Rush can use the `gh` CLI and git credentials you are already \
+                     signed in with for this repository. Your login is only used \
+                     after you allow it.",
+                )
+                .color(theme::MUTED)
+                .size(10.5),
+            );
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if theme::primary_button(ui, "Allow").clicked() {
+                    self.set_github_consent(true);
+                }
+                if theme::ghost_button(ui, "Not now").clicked() {
+                    self.set_github_consent(false);
+                }
+            });
+        });
+        ui.add_space(4.0);
+    }
+
+    fn review_body(&mut self, ui: &mut egui::Ui) {
+        // Show the agent's changes live, before the turn (and its review modal)
+        // finishes. The ledger only grows within a turn, so this is cheap.
+        if self.change_ledger.len() != self.review_ledger_seen {
+            self.review_ledger_seen = self.change_ledger.len();
+            let mut built = self.review_from_ledger();
+            // Keep per-hunk decisions when the same file is rebuilt.
+            for file in &mut built {
+                if let Some(old) = self
+                    .review
+                    .iter()
+                    .find(|old| old.path == file.path && old.before == file.before)
+                {
+                    if old.accepted.len() == file.accepted.len() {
+                        file.accepted = old.accepted.clone();
+                    }
+                }
+            }
+            if !built.is_empty() {
+                self.review = built;
+            }
+        }
+        let github = self.git_remote.as_deref().and_then(github_base);
+        let repo = github
+            .as_deref()
+            .map(|url| url.trim_start_matches("https://github.com/").to_string());
+        let branch = self.git.as_ref().and_then(|git| git.branch.clone());
+
+        self.github_access_row(ui);
+
+        if self.review.is_empty() {
+            ui.horizontal(|ui| {
+                theme::section_label(ui, "Diff");
+                if let Some(branch) = &branch {
+                    theme::pill(ui, branch, theme::ACCENT, theme::ACCENT_DIM);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icons::icon_button(ui, icons::Icon::Refresh, 26.0, theme::MUTED)
+                        .on_hover_text("Refresh git status")
+                        .clicked()
+                    {
+                        self.refresh_git();
+                    }
+                    if let Some(url) = &github {
+                        if theme::ghost_button(ui, "GitHub").clicked() {
+                            self.open_github(url);
+                        }
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            let message = match repo {
+                Some(repo) => format!("No changes to review yet · {repo}"),
+                None => "No changes to review yet.".to_string(),
+            };
+            ui.label(egui::RichText::new(message).color(theme::MUTED).size(12.0));
             return;
         }
         let mut keep_all = false;
@@ -4802,11 +5039,19 @@ impl RushApp {
                     .size(12.0),
             );
             ui.label(
-                egui::RichText::new(format!("−{removed}"))
+                egui::RichText::new(format!("-{removed}"))
                     .color(theme::DANGER)
                     .size(12.0),
             );
+            if let Some(branch) = &branch {
+                theme::pill(ui, branch, theme::ACCENT, theme::ACCENT_DIM);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(url) = &github {
+                    if theme::ghost_button(ui, "GitHub").clicked() {
+                        self.open_github(url);
+                    }
+                }
                 if ui.button("Keep all").clicked() {
                     keep_all = true;
                 }
@@ -4823,6 +5068,9 @@ impl RushApp {
                 }
             });
         });
+        if let Some(repo) = &repo {
+            ui.label(egui::RichText::new(repo).color(theme::MUTED).size(10.5));
+        }
         ui.separator();
 
         egui::ScrollArea::vertical()
@@ -5020,6 +5268,7 @@ impl RushApp {
     fn toggle_terminal(&mut self) {
         self.open_tool_tab(SidebarTab::Terminal);
         self.ensure_terminal();
+        self.terminal_focus = true;
         self.terminal_scroll = 0;
     }
 
@@ -5027,9 +5276,15 @@ impl RushApp {
         let mut scroll = self.terminal_scroll;
         // Wheel scrolls back through the screen buffer.
         let wheel = ui.input(|i| i.raw_scroll_delta.y);
+        let input_id = ui.id().with("terminal-input");
+        self.terminal_input_id = Some(input_id);
         let Some(term) = self.terminal.as_mut() else {
             return;
         };
+        // Shell output arrives on a reader thread; poll it at ~20 fps so the
+        // prompt and command output appear without needing mouse movement.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(50));
         if term.drain() {
             ui.ctx().request_repaint();
         }
@@ -5060,7 +5315,10 @@ impl RushApp {
         scroll = scroll.min(scrollback);
         let start = scrollback - scroll;
 
-        let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click());
+        let (rect, _) = ui.allocate_exact_size(available, egui::Sense::hover());
+        let response = ui
+            .interact(rect, input_id, egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::Text);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, theme::BG);
 
@@ -5119,15 +5377,21 @@ impl RushApp {
             );
         }
 
-        // Keyboard input when focused.
-        let input_id = ui.id().with("terminal-input");
-        if response.clicked() {
-            ui.memory_mut(|memory| memory.request_focus(input_id));
+        // Keyboard input when focused. Using the response's own id makes egui's
+        // focus bookkeeping stable across frames.
+        if response.clicked() || response.double_clicked() {
+            response.request_focus();
         }
-        if response.double_clicked() {
-            ui.memory_mut(|memory| memory.request_focus(input_id));
+        let focused = response.has_focus();
+        if !focused {
+            painter.text(
+                egui::pos2(rect.right() - 8.0, rect.top() + 6.0),
+                egui::Align2::RIGHT_TOP,
+                "click to type",
+                egui::FontId::proportional(10.0),
+                theme::MUTED.gamma_multiply(0.8),
+            );
         }
-        let focused = ui.memory(|memory| memory.has_focus(input_id));
         if focused {
             let events = ui.input(|i| i.events.clone());
             let mut bytes = Vec::new();
@@ -6197,7 +6461,7 @@ impl RushApp {
                     if option_row(ui, icons::Icon::Terminal, "Terminal", "CTRL ALT T") {
                         chosen = Some(SidebarTab::Terminal);
                     }
-                    if option_row(ui, icons::Icon::Folder, "Explorer", "") {
+                    if option_row(ui, icons::Icon::Folder, "Explorer", "CTRL ALT E") {
                         open_file = true;
                     }
                 },
@@ -6208,6 +6472,7 @@ impl RushApp {
             self.set_active_tool_tab(kind);
             if kind == SidebarTab::Terminal {
                 self.ensure_terminal();
+                self.terminal_focus = true;
             }
         }
         if open_file {
@@ -6636,21 +6901,101 @@ impl RushApp {
             }
         });
         ui.separator();
+        if self.terminal_focus {
+            let id = ui.id().with("terminal-input");
+            ui.memory_mut(|memory| memory.request_focus(id));
+            self.terminal_focus = false;
+        }
         self.render_terminal(ui);
     }
 
-    /// The Browser tools tab (placeholder until an embedded browser lands).
+    /// The Browser tools tab: a URL bar that opens pages in the system browser,
+    /// with quick links for local dev servers.
     fn browser_content(&mut self, ui: &mut egui::Ui) {
+        let mut to_open: Option<String> = None;
+        let github = self.git_remote.as_deref().and_then(github_base);
+
         ui.horizontal(|ui| {
             icons::icon(ui, icons::Icon::Globe, icons::GLYPH, theme::MUTED);
             theme::section_label(ui, "Browser");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(url) = &github {
+                    if theme::ghost_button(ui, "GitHub").clicked() {
+                        self.open_github(url);
+                    }
+                }
+            });
         });
+        self.github_access_row(ui);
         ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.browser_url)
+                    .hint_text("localhost:5173 or a URL")
+                    .desired_width(ui.available_width() - 56.0),
+            );
+            let entered = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if entered || theme::primary_button(ui, "Go").clicked() {
+                to_open = Some(self.browser_url.clone());
+            }
+        });
         ui.label(
-            egui::RichText::new("The embedded browser is not wired up yet.")
+            egui::RichText::new("Pages open in your default browser.")
                 .color(theme::MUTED)
-                .size(12.0),
+                .size(10.5),
         );
+
+        ui.add_space(10.0);
+        theme::section_label(ui, "Local servers");
+        ui.add_space(4.0);
+        for (label, url) in [
+            ("localhost:3000", "http://localhost:3000"),
+            ("localhost:5173", "http://localhost:5173"),
+            ("localhost:8080", "http://localhost:8080"),
+            ("localhost:8000", "http://localhost:8000"),
+        ] {
+            if theme::ghost_button(ui, label).clicked() {
+                to_open = Some(url.to_string());
+            }
+        }
+
+        if !self.browser_history.is_empty() {
+            ui.add_space(10.0);
+            theme::section_label(ui, "Recent");
+            ui.add_space(4.0);
+            let mut revisit = None;
+            for url in &self.browser_history {
+                let response = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(shorten(url, 44))
+                            .color(theme::MUTED)
+                            .size(11.0),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if response.clicked() {
+                    revisit = Some(url.clone());
+                }
+                response.on_hover_text(url);
+            }
+            if let Some(url) = revisit {
+                to_open = Some(url);
+            }
+        }
+
+        if let Some(raw) = to_open {
+            let url = normalize_url(&raw);
+            if url.is_empty() {
+                self.report_error("enter a URL first");
+            } else {
+                open_url(&url);
+                self.browser_url = url.clone();
+                self.browser_history.retain(|seen| seen != &url);
+                self.browser_history.insert(0, url);
+                self.browser_history.truncate(8);
+            }
+        }
     }
 
     /// The Problems tools tab: diagnostics reported by the language server.
@@ -9305,6 +9650,11 @@ impl RushApp {
             self.mode = AgentMode::from_key(&prefs.default_mode);
             self.show_extras = prefs.show_side_panel;
             self.reduce_motion = prefs.reduce_motion;
+            if prefs.github_consent != snapshot.github_consent {
+                self.github_login = None;
+                self.github_checked = false;
+                self.github_check_rx = None;
+            }
             // Re-apply the theme when accessibility preferences change.
             if prefs.high_contrast != snapshot.high_contrast
                 || prefs.text_scale != snapshot.text_scale
@@ -9364,6 +9714,12 @@ impl RushApp {
             "Show the side panel on startup",
             "The tools panel beside the chat.",
             &mut prefs.show_side_panel,
+        );
+        self.settings_toggle_row(
+            ui,
+            "Use my GitHub login",
+            "Lets Diff and Browser use the gh CLI and git credentials you are signed in with.",
+            &mut prefs.github_consent,
         );
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -9656,9 +10012,10 @@ impl RushApp {
             ("Ctrl+S", "Save the active file"),
             ("Ctrl+W", "Close the active file"),
             ("Ctrl+`", "Toggle the terminal"),
-            ("Ctrl+Alt+R", "Review the last changes"),
+            ("Ctrl+Alt+R", "Open the diff tab"),
             ("Ctrl+Alt+B", "Toggle the browser tab"),
             ("Ctrl+Alt+T", "Toggle the terminal tab"),
+            ("Ctrl+Alt+E", "Toggle the explorer tab"),
             ("Ctrl+Alt+H", "Hover at the cursor"),
             ("F12", "Go to definition"),
             ("Ctrl+F12", "Go to type definition"),
@@ -10048,6 +10405,8 @@ impl eframe::App for RushApp {
         self.poll_model_metadata();
         self.poll_update();
         self.poll_folder_picker();
+        self.poll_github_login();
+        self.ensure_github_login();
         self.poll_lsp();
         // Keep polling while model lists load (the manager updates live).
         if !self.models_fetching.is_empty() {
@@ -10198,17 +10557,17 @@ impl eframe::App for RushApp {
         }
         // Quick actions that mirror the welcome buttons and the tools panel.
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::R)) {
-            if self.review.is_empty() {
-                self.report_error("no changes to review");
-            } else {
-                self.show_review = true;
-            }
+            self.open_tool_tab(SidebarTab::Review);
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::B)) {
             self.open_tool_tab(SidebarTab::Browser);
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::T)) {
             self.toggle_terminal();
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::E)) {
+            self.focus_explorer();
+            self.show_home = false;
         }
         // Shift+Tab cycles autonomy mode (as in Claude Code / Cursor).
         if ctx.input(|i| i.key_pressed(egui::Key::Tab) && i.modifiers.shift) {
@@ -10276,7 +10635,11 @@ impl eframe::App for RushApp {
 
         // One foreground pass gives every focused control (including custom-
         // painted ones) a visible focus ring for keyboard navigation.
-        paint_focus_ring(ctx, self.composer_input_id);
+        let skip: Vec<egui::Id> = [self.composer_input_id, self.terminal_input_id]
+            .into_iter()
+            .flatten()
+            .collect();
+        paint_focus_ring(ctx, &skip);
 
         // Poll the shell while the terminal tab is visible; egui otherwise
         // sleeps between input events and would never drain the PTY.
@@ -12195,11 +12558,11 @@ fn is_newer_version(candidate: &str, current: &str) -> bool {
 /// is. Many of the app's controls are custom-painted (chat/tool tabs, file and
 /// session rows, composer labels) and give no visual focus hint of their own, so
 /// one foreground pass covers every surface for a keyboard-only walkthrough.
-fn paint_focus_ring(ctx: &egui::Context, skip: Option<egui::Id>) {
+fn paint_focus_ring(ctx: &egui::Context, skip: &[egui::Id]) {
     let Some(id) = ctx.memory(|memory| memory.focused()) else {
         return;
     };
-    if skip == Some(id) {
+    if skip.contains(&id) {
         return;
     }
     let Some(response) = ctx.read_response(id) else {
@@ -13351,6 +13714,79 @@ fn settings_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
         },
     );
     response.clicked()
+}
+
+/// Normalize a git remote to its GitHub web URL, if it points at GitHub.
+fn github_base(remote: &str) -> Option<String> {
+    let trimmed = remote.trim();
+    let path = trimmed
+        .strip_prefix("git@github.com:")
+        .or_else(|| trimmed.strip_prefix("ssh://git@github.com/"))
+        .or_else(|| trimmed.strip_prefix("https://github.com/"))
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+        .or_else(|| trimmed.strip_prefix("git://github.com/"))?;
+    let path = path
+        .trim_end_matches('/')
+        .trim_end_matches(".git")
+        .trim_end_matches('/');
+    if path.is_empty() {
+        None
+    } else {
+        Some(format!("https://github.com/{path}"))
+    }
+}
+
+/// Spawn a console tool without showing a console window on Windows.
+fn background_command(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// Open a URL in the user's default browser.
+fn open_url(url: &str) {
+    let result = {
+        #[cfg(windows)]
+        {
+            // `explorer.exe` is a GUI process, so no console flashes.
+            std::process::Command::new("explorer").arg(url).spawn()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(url).spawn()
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open").arg(url).spawn()
+        }
+    };
+    if let Err(err) = result {
+        tracing::warn!(target: "rush", "could not open {url}: {err}");
+    }
+}
+
+/// Add a scheme to a bare host so `localhost:5173` works from the URL bar.
+fn normalize_url(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if raw.contains("://") {
+        raw.to_string()
+    } else if raw.starts_with("localhost")
+        || raw.starts_with("127.")
+        || raw.starts_with("0.0.0.0")
+        || raw.starts_with('[')
+    {
+        format!("http://{raw}")
+    } else {
+        format!("https://{raw}")
+    }
 }
 
 /// Compact path for the terminal header (keep the last two components).
@@ -14752,7 +15188,7 @@ mod tests {
                     if request {
                         response.request_focus();
                     }
-                    paint_focus_ring(ctx, None);
+                    paint_focus_ring(ctx, &[]);
                 });
             });
             out.shapes.len()
@@ -14763,5 +15199,30 @@ mod tests {
             focused > unfocused,
             "focused control must add a focus ring ({focused} vs {unfocused})"
         );
+    }
+
+    #[test]
+    fn github_remotes_normalize_to_web_urls() {
+        assert_eq!(
+            github_base("https://github.com/acme/demo.git").as_deref(),
+            Some("https://github.com/acme/demo")
+        );
+        assert_eq!(
+            github_base("git@github.com:acme/demo.git").as_deref(),
+            Some("https://github.com/acme/demo")
+        );
+        assert_eq!(
+            github_base("ssh://git@github.com/acme/demo").as_deref(),
+            Some("https://github.com/acme/demo")
+        );
+        assert_eq!(github_base("https://gitlab.com/acme/demo"), None);
+    }
+
+    #[test]
+    fn browser_urls_get_a_scheme() {
+        assert_eq!(normalize_url("localhost:5173"), "http://localhost:5173");
+        assert_eq!(normalize_url("example.com"), "https://example.com");
+        assert_eq!(normalize_url("http://a.test/x"), "http://a.test/x");
+        assert_eq!(normalize_url("  "), "");
     }
 }

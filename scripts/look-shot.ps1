@@ -32,6 +32,8 @@ $shotSpecs = @(
     @{ Out = 'shot-explorer.png'; Env = @{ RUSH_DEMO_FILES = '1' }; Args = @() },
     @{ Out = 'shot-review.png'; Env = @{ RUSH_DEMO_REVIEW = '1' }; Args = @() },
     @{ Out = 'shot-terminal.png'; Env = @{ RUSH_DEMO_TERM = '1' }; Args = @() },
+    @{ Out = 'shot-diff.png'; Env = @{ RUSH_DEMO_DIFF = '1' }; Args = @() },
+    @{ Out = 'shot-browser.png'; Env = @{ RUSH_DEMO_BROWSER = '1' }; Args = @() },
     @{ Out = 'shot-search.png'; Env = @{ RUSH_DEMO_SEARCH = '1' }; Args = @() },
     @{ Out = 'shot-model.png'; Env = @{ RUSH_DEMO_MODEL = '1' }; Args = @() },
     @{ Out = 'shot-integrations.png'; Env = @{ RUSH_DEMO_INTEGRATIONS = '1' }; Args = @() },
@@ -59,6 +61,7 @@ $groups = @{
     onboarding = @('shot-agent-setup*.png')
     pills      = @('shot-error.png', 'shot-success.png')
     editor     = @('shot.png', 'shot-explorer.png', 'shot-review.png', 'shot-terminal.png', 'shot-search.png')
+    panels     = @('shot-diff.png', 'shot-browser.png', 'shot-terminal.png', 'shot-explorer.png')
     home       = @('shot-home.png', 'shot-dashboard.png', 'shot-wide.png')
     tabs       = @('shot-tabs.png', 'shot-icons.png')
 }

@@ -42,6 +42,14 @@ impl ChangeLedger {
         self.changes.lock().unwrap().clone()
     }
 
+    pub fn len(&self) -> usize {
+        self.changes.lock().unwrap().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Forget everything (call at the start of a turn).
     pub fn clear(&self) {
         self.changes.lock().unwrap().clear();

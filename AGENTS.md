@@ -80,7 +80,7 @@ Screenshots land in **`testing-images/`** at the repo root (`shot.png`,
 `shot-home.png`, `shot-wide.png`, `shot-tabs.png`, `shot-icons.png`,
 `crop-*.png`, …) and are gitignored (only `testing-images/README.md` is
 committed). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
-`RUSH_DEMO_TERM`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
+`RUSH_DEMO_TERM`, `RUSH_DEMO_DIFF`, `RUSH_DEMO_BROWSER`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
 `RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
 `RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open;
@@ -188,7 +188,22 @@ CI's perf gate is the authoritative check.
   **Diff · Browser · Terminal · Explorer**. Choosing one turns the blank tab into
   that tool; **Explorer** shows the file tree and brings the editor forward in
   the centre. Problems and Outline are still reachable from the palette. A chat
-  no longer starts on Explorer.
+  no longer starts on Explorer. **Ctrl+Alt+R / B / T / E** open Diff, Browser,
+  Terminal and Explorer.
+- **Diff tab** shows the agent's changes live from the `ChangeLedger` (rebuilt as
+  the ledger grows, before the turn's review modal), plus the git branch, remote
+  and a GitHub button. The first GitHub action asks once for permission
+  (`UiPrefs::github_consent` / `github_consent_denied`, also a Settings → General
+  toggle). With consent it uses the signed-in `gh` CLI (`gh api user` for
+  identity, `gh repo view --web` to open the repo); without consent the GitHub
+  button just opens the public web page. Local git status/diff is unchanged.
+- **Browser tab** is a URL bar with local dev-server shortcuts
+  (3000/5173/8080/8000), a GitHub link and a Recent list; pages open in the
+  default browser (no embedded webview).
+- **Terminal tab** spawns PowerShell through a PTY without probing it first (the
+  old `powershell -Command exit` probe blocked the UI), polls output at ~20 fps,
+  and focuses its own widget on click (auto-focus when opened), so typing works
+  and output appears without mouse movement. **Ctrl+Alt+T** / Ctrl+` toggle it.
 - **Panels are rounded, flat cards** on the app background: top bar (`PANEL`),
   extras panel (`PANEL`), composer (`PANEL_ALT`). All hairline separators are
   gone (`.show_separator_line(false)` on the panels; no divider by home; no

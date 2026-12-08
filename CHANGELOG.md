@@ -41,6 +41,22 @@
 
 ### Added
 
+- **Diff shows agent changes live + GitHub** - the Diff tab now rebuilds from the
+  change ledger as the agent edits (before the turn's review modal), shows the
+  current branch/remote and a **GitHub** button. The first GitHub action asks
+  permission once; when allowed, Rush uses the signed-in **`gh`** CLI
+  (`gh api user` for identity, `gh repo view --web`) and the repo's git remote.
+  There is also a **Settings → General → Use my GitHub login** switch. Without
+  permission the button just opens the public web page.
+- **Browser tab works** - a URL bar (with scheme auto-detection), local dev-server
+  shortcuts (`localhost:3000/5173/8080/8000`), a GitHub link and a Recent list.
+  Pages open in the default browser.
+- **Terminal fixes** - launching no longer freezes the UI (removed the blocking
+  `powershell -Command exit` probe), output polls at ~20 fps so prompts appear
+  without moving the mouse, and the terminal area now owns keyboard focus on
+  click (auto-focus when opened) so typing works and shows a `click to type` hint.
+- **Ctrl+Alt+E opens Explorer** (joining Diff/Browser/Terminal), and the blank
+  tab shows the shortcut.
 - **Per-file-type icons** - the explorer (and review list) picks a hand-drawn
   24x24 glyph by extension: JSON, YAML, Python, HTML, CSS, JS, TS, Rust,
   Markdown, shell, config, C/C++, SQL, XML, lock, log, text, CSV, Go, Ruby and

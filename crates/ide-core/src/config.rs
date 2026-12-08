@@ -313,6 +313,13 @@ pub struct UiPrefs {
     /// Wizard page to resume on (0 = code map, 1 = memory, 2 = tools).
     #[serde(default)]
     pub agent_setup_step: u32,
+    /// Consent to use the signed-in GitHub CLI (`gh`) and git credentials.
+    #[serde(default)]
+    pub github_consent: bool,
+    /// The user chose "Not now"; the Diff tab offers an Allow button instead of
+    /// prompting again automatically.
+    #[serde(default)]
+    pub github_consent_denied: bool,
 }
 
 /// Fold when the request reaches 92% of the usable input budget.
@@ -452,6 +459,8 @@ impl Default for UiPrefs {
             symbol_index: true,
             agent_setup_seen: false,
             agent_setup_step: 0,
+            github_consent: false,
+            github_consent_denied: false,
         }
     }
 }

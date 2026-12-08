@@ -142,6 +142,17 @@ pub fn commit(root: &Path, message: &str) -> Result<String> {
     run(root, &["commit", "-m", message])
 }
 
+/// The `origin` remote URL, if the repo has one.
+pub fn remote_url(root: &Path) -> Result<Option<String>> {
+    match run(root, &["remote", "get-url", "origin"]) {
+        Ok(text) => {
+            let text = text.trim().to_string();
+            Ok((!text.is_empty()).then_some(text))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GitCommit {
     pub short_hash: String,
@@ -230,5 +241,32 @@ mod tests {
 
         let status = status(&root).unwrap();
         assert!(status.branch.is_some());
+    }
+
+    #[test]
+    fn reads_the_origin_remote() {
+        let root = init_repo("remote");
+        assert_eq!(remote_url(&root).unwrap(), None);
+
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(output.status.success());
+        };
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/demo.git",
+        ]);
+        assert_eq!(
+            remote_url(&root).unwrap().as_deref(),
+            Some("https://github.com/acme/demo.git")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
