@@ -11,8 +11,8 @@ use ide_agent::{
 };
 use ide_app::Core;
 use ide_core::config::{
-    AccountConfig, Config, LspServerConfig, McpServerConfig, McpTransportKind, ProviderConfig,
-    ProviderKind, RotationStrategy, UiPrefs,
+    normalize_model, AccountConfig, Config, LspServerConfig, McpServerConfig, McpTransportKind,
+    ModelMeta, ProviderConfig, ProviderKind, RotationStrategy, UiPrefs,
 };
 use ide_core::diff::{apply, diff_hunks, render_hunk, render_hunk_side_by_side, DiffLine, Hunk};
 use ide_core::ids::{ProjectId, SessionId};
@@ -733,6 +733,11 @@ pub struct RushApp {
     models_fetching: HashSet<String>,
     models_tx: Sender<(String, Result<Vec<String>, String>)>,
     models_rx: Receiver<(String, Result<Vec<String>, String>)>,
+    /// Fetched model metadata (context, modalities, capabilities).
+    meta_tx: Sender<Result<Vec<(String, ModelMeta)>, String>>,
+    meta_rx: Receiver<Result<Vec<(String, ModelMeta)>, String>>,
+    meta_fetching: bool,
+    meta_fetched: bool,
     /// Result of an in-flight update check: the latest release tag, or an error.
     update_tx: Sender<Result<String, String>>,
     update_rx: Receiver<Result<String, String>>,
@@ -836,6 +841,8 @@ impl RushApp {
         let (probe_tx, probe_rx) = std::sync::mpsc::channel::<(String, String)>();
         let (models_tx, models_rx) =
             std::sync::mpsc::channel::<(String, Result<Vec<String>, String>)>();
+        let (meta_tx, meta_rx) =
+            std::sync::mpsc::channel::<Result<Vec<(String, ModelMeta)>, String>>();
         let (update_tx, update_rx) = std::sync::mpsc::channel::<Result<String, String>>();
 
         let recent_models: Vec<(String, String)> = core
@@ -1020,6 +1027,10 @@ impl RushApp {
             models_fetching: HashSet::new(),
             models_tx,
             models_rx,
+            meta_tx,
+            meta_rx,
+            meta_fetching: false,
+            meta_fetched: false,
             update_tx,
             update_rx,
             update_checking: false,
@@ -4862,8 +4873,44 @@ impl RushApp {
         self.spawn_models_fetch(id);
     }
 
+    /// Fetch metadata (context window, modalities, capabilities) for models.
+    /// OpenRouter publishes it publicly; the result is cached in
+    /// `Config::model_meta` and matched to other providers by model name.
+    fn fetch_model_metadata(&mut self) {
+        if self.meta_fetching || self.meta_fetched {
+            return;
+        }
+        self.meta_fetching = true;
+        let tx = self.meta_tx.clone();
+        self.rt.spawn(async move {
+            let result = fetch_openrouter_metadata().await;
+            let _ = tx.send(result);
+        });
+    }
+
+    fn poll_model_metadata(&mut self) {
+        while let Ok(result) = self.meta_rx.try_recv() {
+            self.meta_fetching = false;
+            self.meta_fetched = true;
+            match result {
+                Ok(entries) => {
+                    {
+                        let config = self.core.config_mut();
+                        for (key, meta) in entries {
+                            config.model_meta.insert(key, meta);
+                        }
+                    }
+                    self.save_config();
+                    tracing::info!("model metadata updated");
+                }
+                Err(err) => tracing::warn!(error = %err, "model metadata fetch failed"),
+            }
+        }
+    }
+
     /// Fetch models for every connected provider so Manage models can list them.
     fn fetch_all_models(&mut self) {
+        self.fetch_model_metadata();
         for provider in self.core.provider_ids() {
             self.fetch_models_for(&provider);
         }
@@ -8103,7 +8150,7 @@ impl RushApp {
         if !self.show_integrations {
             return;
         }
-        let width = 560.0_f32.min(ctx.screen_rect().width() - 48.0);
+        let width = 660.0_f32.min(ctx.screen_rect().width() - 48.0);
 
         // Sub-view: connect one provider.
         if let Some(id) = self.connect_provider.clone() {
@@ -8243,7 +8290,8 @@ impl RushApp {
 
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(430.0)
+                .min_scrolled_height(430.0)
+                .max_height(560.0)
                 .show(ui, |ui| {
                     let connected: Vec<&ProviderConfig> = providers
                         .iter()
@@ -8371,7 +8419,7 @@ impl RushApp {
         if !self.show_model_manager {
             return;
         }
-        let width = 640.0_f32.min(ctx.screen_rect().width() - 48.0);
+        let width = 780.0_f32.min(ctx.screen_rect().width() - 48.0);
         let mut open_integrations = false;
         let mut collapse_toggle: Option<String> = None;
         let mut toggles: Vec<(String, String, bool)> = Vec::new();
@@ -8396,6 +8444,34 @@ impl RushApp {
         for (_, entries) in &mut groups {
             entries.sort_by(|a, b| a.1.cmp(&b.1));
         }
+
+        // Per-model metadata: fetched (exact / normalized) layered over family
+        // estimates. Built before the modal so the list can show context,
+        // modalities and capabilities.
+        let meta_map: HashMap<String, ModelMeta> = {
+            let config = self.core.config();
+            let mut map = HashMap::new();
+            for (_, entries) in &groups {
+                for (provider, model) in entries {
+                    let mut meta = estimated_model_meta(model);
+                    let exact_key = format!("{provider}/{model}");
+                    if let Some(exact) = config.model_meta.get(&exact_key) {
+                        meta.merge(exact);
+                    } else if let Some(normalized) = config
+                        .model_meta
+                        .get(&format!("model/{}", normalize_model(model)))
+                    {
+                        // Cross-provider data: modalities/capabilities only; the
+                        // aggregator's context window may not apply here.
+                        let mut normalized = normalized.clone();
+                        normalized.context_tokens = None;
+                        meta.merge(&normalized);
+                    }
+                    map.insert(exact_key, meta);
+                }
+            }
+            map
+        };
 
         let closed = modal(ctx, "model-manager", "Manage models", width, |ui| {
             ui.horizontal(|ui| {
@@ -8426,7 +8502,8 @@ impl RushApp {
             let q = self.manage_query.to_lowercase();
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
-                .max_height(470.0)
+                .min_scrolled_height(430.0)
+                .max_height(600.0)
                 .show(ui, |ui| {
                     for (vendor, entries) in &groups {
                         let visible: Vec<&(String, String)> = entries
@@ -8455,20 +8532,73 @@ impl RushApp {
                         if !collapsed {
                             for (provider, model) in visible {
                                 let hidden = self.core.config().model_hidden(provider, model);
+                                let meta = meta_map.get(&format!("{provider}/{model}"));
+                                let detail = meta
+                                    .map(|meta| {
+                                        let mut lines = Vec::new();
+                                        if let Some(tokens) = meta.context_tokens {
+                                            lines.push(format!(
+                                                "context: {}",
+                                                format_tokens(tokens)
+                                            ));
+                                        }
+                                        if let Some(tokens) = meta.max_output_tokens {
+                                            lines.push(format!(
+                                                "max output: {}",
+                                                format_tokens(tokens)
+                                            ));
+                                        }
+                                        if !meta.input.is_empty() {
+                                            lines.push(format!("input: {}", meta.input.join(", ")));
+                                        }
+                                        if !meta.output.is_empty() {
+                                            lines.push(format!(
+                                                "output: {}",
+                                                meta.output.join(", ")
+                                            ));
+                                        }
+                                        lines.push(format!(
+                                            "tools: {}",
+                                            if meta.tools { "yes" } else { "no" }
+                                        ));
+                                        lines.push(format!(
+                                            "reasoning: {}",
+                                            if meta.reasoning { "yes" } else { "no" }
+                                        ));
+                                        lines.join("\n")
+                                    })
+                                    .unwrap_or_default();
                                 ui.horizontal(|ui| {
                                     ui.add_space(26.0);
-                                    ui.label(
-                                        egui::RichText::new(short_model(model))
-                                            .size(12.5)
-                                            .color(theme::TEXT),
-                                    );
-                                    if mixed {
-                                        ui.label(
-                                            egui::RichText::new(pretty_provider(provider))
-                                                .size(9.5)
-                                                .color(theme::MUTED),
-                                        );
-                                    }
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            let name = ui.label(
+                                                egui::RichText::new(short_model(model))
+                                                    .size(12.5)
+                                                    .color(theme::TEXT),
+                                            );
+                                            if !detail.is_empty() {
+                                                name.on_hover_text(&detail);
+                                            }
+                                            if mixed {
+                                                ui.label(
+                                                    egui::RichText::new(pretty_provider(provider))
+                                                        .size(9.5)
+                                                        .color(theme::MUTED),
+                                                );
+                                            }
+                                        });
+                                        if let Some(meta) = meta {
+                                            let summary = meta_summary(meta);
+                                            if !summary.is_empty() {
+                                                ui.label(
+                                                    egui::RichText::new(summary)
+                                                        .size(9.5)
+                                                        .color(theme::MUTED),
+                                                );
+                                            }
+                                        }
+                                    });
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -9341,6 +9471,7 @@ impl eframe::App for RushApp {
         self.poll_approval();
         self.poll_probe();
         self.poll_models();
+        self.poll_model_metadata();
         self.poll_update();
         self.poll_folder_picker();
         self.poll_lsp();
@@ -9988,14 +10119,24 @@ fn model_group_header(ui: &mut egui::Ui, name: &str, count: usize, collapsed: bo
 /// A small iOS-style on/off switch. Returns `true` when clicked.
 fn toggle_switch(ui: &mut egui::Ui, on: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 18.0), egui::Sense::click());
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("on"), on, 0.16);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
     let painter = ui.painter();
-    let track = if on { theme::ACCENT } else { theme::BORDER };
+    let track = lerp_color(theme::BORDER, theme::ACCENT, t);
     painter.rect_filled(rect, egui::CornerRadius::same(9), track);
-    let knob_x = if on {
-        rect.right() - 9.0
-    } else {
-        rect.left() + 9.0
-    };
+    if hover > 0.0 {
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::same(9),
+            egui::Stroke::new(1.0_f32, theme::MUTED.gamma_multiply(0.4 * hover)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let knob_x = egui::lerp((rect.left() + 9.0)..=(rect.right() - 9.0), t);
     painter.circle_filled(
         egui::pos2(knob_x, rect.center().y),
         6.5,
@@ -10852,6 +10993,9 @@ fn modal_at(
     add: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let mut close = false;
+    // Modals are deliberately roomy: scale the requested width up a little,
+    // capped to the screen.
+    let width = (width * 1.12).min(ctx.screen_rect().width() - 32.0);
     let area = egui::Modal::default_area(egui::Id::new(id))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, drop));
     let response = egui::Modal::new(egui::Id::new(id))
@@ -11245,6 +11389,159 @@ async fn fetch_latest_tag(repo: &str) -> Result<String, String> {
         .and_then(|tag| tag.as_str())
         .map(str::to_owned)
         .ok_or_else(|| "release has no tag_name".to_string())
+}
+
+/// OpenRouter's public catalogue has context windows, modalities and supported
+/// parameters for hundreds of models. It needs no key and is used as a general
+/// metadata source; entries are also keyed by normalized model name so direct
+/// providers (Anthropic, OpenAI, …) can match.
+async fn fetch_openrouter_metadata() -> Result<Vec<(String, ModelMeta)>, String> {
+    let response = reqwest::Client::new()
+        .get("https://openrouter.ai/api/v1/models")
+        .header(
+            reqwest::header::USER_AGENT,
+            concat!("rush-ide/", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+        .await
+        .map_err(|err| err.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("OpenRouter returned HTTP {}", response.status()));
+    }
+    let value: serde_json::Value = response.json().await.map_err(|err| err.to_string())?;
+    Ok(parse_openrouter_models(&value))
+}
+
+fn parse_openrouter_models(value: &serde_json::Value) -> Vec<(String, ModelMeta)> {
+    let strings = |node: Option<&serde_json::Value>| -> Vec<String> {
+        node.and_then(serde_json::Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    let Some(items) = value.get("data").and_then(serde_json::Value::as_array) else {
+        return out;
+    };
+    for item in items {
+        let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let context = item
+            .get("context_length")
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| {
+                item.pointer("/top_provider/context_length")
+                    .and_then(serde_json::Value::as_u64)
+            })
+            .map(|tokens| tokens as u32);
+        let max_output = item
+            .pointer("/top_provider/max_completion_tokens")
+            .and_then(serde_json::Value::as_u64)
+            .or_else(|| {
+                item.get("max_completion_tokens")
+                    .and_then(serde_json::Value::as_u64)
+            })
+            .map(|tokens| tokens as u32);
+        let input = strings(item.pointer("/architecture/input_modalities"));
+        let output = strings(item.pointer("/architecture/output_modalities"));
+        let params: Vec<&str> = item
+            .get("supported_parameters")
+            .and_then(serde_json::Value::as_array)
+            .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default();
+        let meta = ModelMeta {
+            context_tokens: context,
+            max_output_tokens: max_output,
+            input,
+            output,
+            tools: params.contains(&"tools"),
+            reasoning: params.contains(&"reasoning") || params.contains(&"include_reasoning"),
+        };
+        out.push((format!("openrouter/{id}"), meta.clone()));
+        out.push((format!("model/{}", normalize_model(id)), meta));
+    }
+    out
+}
+
+/// Best-effort capabilities for a model when no catalogue entry matches.
+fn estimated_model_meta(model: &str) -> ModelMeta {
+    let lower = model.to_ascii_lowercase();
+    let o_series = lower.starts_with("o1")
+        || lower.starts_with("o3")
+        || lower.starts_with("o4")
+        || lower.starts_with("o5");
+    let mut meta = ModelMeta {
+        context_tokens: ide_core::config::estimated_context(model),
+        ..Default::default()
+    };
+    if lower.contains("dall-e")
+        || lower.contains("gpt-image")
+        || lower.contains("flux")
+        || lower.contains("stable-diffusion")
+    {
+        meta.input = vec!["text".into()];
+        meta.output = vec!["image".into()];
+    } else if lower.contains("claude") {
+        meta.input = vec!["text".into(), "image".into()];
+        meta.output = vec!["text".into()];
+        meta.tools = true;
+        meta.reasoning = true;
+    } else if lower.contains("gemini") {
+        meta.input = vec![
+            "text".into(),
+            "image".into(),
+            "audio".into(),
+            "video".into(),
+        ];
+        meta.output = vec!["text".into()];
+        meta.tools = true;
+        meta.reasoning = true;
+    } else if lower.contains("gpt") || o_series {
+        meta.input = vec!["text".into(), "image".into()];
+        meta.output = vec!["text".into()];
+        meta.tools = true;
+        meta.reasoning = o_series;
+    } else if lower.contains("grok")
+        || lower.contains("llama")
+        || lower.contains("qwen")
+        || lower.contains("mistral")
+        || lower.contains("gemma")
+    {
+        meta.input = vec!["text".into()];
+        meta.output = vec!["text".into()];
+        meta.tools = true;
+    } else {
+        meta.input = vec!["text".into()];
+        meta.output = vec!["text".into()];
+    }
+    meta
+}
+
+/// Compact metadata line for the Manage-models list.
+fn meta_summary(meta: &ModelMeta) -> String {
+    let mut parts = Vec::new();
+    if let Some(tokens) = meta.context_tokens {
+        parts.push(format_tokens(tokens));
+    }
+    if !meta.input.is_empty() {
+        parts.push(format!("in {}", meta.input.join("+")));
+    }
+    if !meta.output.is_empty() && meta.output != vec!["text".to_string()] {
+        parts.push(format!("out {}", meta.output.join("+")));
+    }
+    if meta.tools {
+        parts.push("tools".into());
+    }
+    if meta.reasoning {
+        parts.push("reasoning".into());
+    }
+    parts.join(" · ")
 }
 
 /// Split a version or tag (`v1.2.3`) into numeric components.
@@ -13453,6 +13750,33 @@ mod tests {
         }];
         let _ = ctx.run(input, |ctx| draw(ctx));
         assert!(close.get(), "Escape must dismiss the dialog");
+    }
+
+    #[test]
+    fn parses_openrouter_model_metadata() {
+        let json = serde_json::json!({
+            "data": [{
+                "id": "anthropic/claude-sonnet-4.5",
+                "context_length": 200000,
+                "top_provider": { "max_completion_tokens": 64000 },
+                "architecture": {
+                    "input_modalities": ["text", "image"],
+                    "output_modalities": ["text"]
+                },
+                "supported_parameters": ["tools", "reasoning"]
+            }]
+        });
+        let entries = parse_openrouter_models(&json);
+        let (_, meta) = entries
+            .iter()
+            .find(|(key, _)| key.starts_with("openrouter/"))
+            .expect("entry");
+        assert_eq!(meta.context_tokens, Some(200_000));
+        assert_eq!(meta.max_output_tokens, Some(64_000));
+        assert_eq!(meta.input, vec!["text", "image"]);
+        assert_eq!(meta.output, vec!["text"]);
+        assert!(meta.tools && meta.reasoning);
+        assert!(entries.iter().any(|(key, _)| key == "model/claudesonnet45"));
     }
 
     #[test]

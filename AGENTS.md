@@ -224,6 +224,18 @@ redirects the config dir (the harness uses a temp one).
   `provider/model` key in `Config::hidden_models`; hidden models never appear in
   the normal selector. It proactively fetches model lists for all connected
   providers.
+- **Model metadata**: opening Manage models (or connecting) also fetches the
+  public **OpenRouter catalogue** (`/api/v1/models`, no key needed) for context
+  windows, input/output modalities, `tools`/`reasoning` support and max output.
+  Entries are cached in `Config::model_meta` under `openrouter/<id>` and
+  `model/<normalized>`; direct providers match by normalized model name for
+  modalities/capabilities, while a model's **context window** only comes from an
+  exact `provider/model` entry (an aggregator's limit may not apply to the direct
+  API). Without data, family estimates apply (Claude 200k, Gemini 1M, Grok
+  131k, most open models 128k). Each Manage-models row shows
+  `context · in … · out … · tools · reasoning`; hovering adds max output and the
+  full modality list. Modal dialogs are 12% wider (capped to the screen), the
+  two list dialogs have a minimum height, and visibility switches animate.
 - **Task plans**: the agent maintains a plan with the `todo_write` tool (full
   list each call; statuses pending / in_progress / completed; optional
   `active_form`). `ide-agent::plan` owns the types and parsing; the GUI shows a

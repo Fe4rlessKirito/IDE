@@ -36,6 +36,16 @@
 
 ### Added
 
+- **Model metadata** - opening Manage models (or connecting a provider) fetches
+  OpenRouter's public catalogue for context windows, input/output modalities,
+  `tools`/`reasoning` support and max output, cached in `Config::model_meta`.
+  Direct providers match by normalized model name for modalities/capabilities,
+  while context windows use exact `provider/model` data or family estimates
+  (Claude 200k, Gemini 1M, Grok 131k, most others 128k). Manage-models rows show
+  `context · in … · out … · tools · reasoning` with a detailed tooltip.
+- **Larger dialogs + animated switches** - modal widths are scaled 12% (capped
+  to the screen) and the integrations/model lists have a minimum height; model
+  visibility toggles animate the track and knob.
 - **Key-only integrations + vendor-grouped models** - the Integrations list is
   back to the simple searchable catalog (Connected / Popular / Services).
   Connecting a known service asks only for the **API key** (masked input, stored

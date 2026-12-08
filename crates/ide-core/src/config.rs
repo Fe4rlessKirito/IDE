@@ -242,6 +242,10 @@ pub struct Config {
     /// Per-model context-window overrides, keyed `provider/model`.
     #[serde(default)]
     pub model_context: std::collections::HashMap<String, u32>,
+    /// Fetched/estimated model metadata, keyed `provider/model` and
+    /// `model/<normalized name>` (see [`normalize_model`]).
+    #[serde(default)]
+    pub model_meta: std::collections::BTreeMap<String, ModelMeta>,
 }
 
 /// Persisted, user-facing app preferences (the Settings → General/Appearance
@@ -328,6 +332,86 @@ fn default_keep_groups() -> u32 {
 
 /// Context window assumed when neither the provider nor a model override sets one.
 pub const DEFAULT_CONTEXT_TOKENS: u32 = 128_000;
+
+/// Capabilities and limits for one model, either fetched from a provider
+/// catalog (OpenRouter) or estimated from the model family.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
+    /// e.g. `text`, `image`, `audio`, `video`.
+    #[serde(default)]
+    pub input: Vec<String>,
+    /// e.g. `text`, `image`, `audio`, `embeddings`.
+    #[serde(default)]
+    pub output: Vec<String>,
+    #[serde(default)]
+    pub tools: bool,
+    #[serde(default)]
+    pub reasoning: bool,
+}
+
+impl ModelMeta {
+    /// Merge another entry's known fields over this one (used to layer exact
+    /// fetched data over family estimates).
+    pub fn merge(&mut self, other: &ModelMeta) {
+        if other.context_tokens.is_some() {
+            self.context_tokens = other.context_tokens;
+        }
+        if other.max_output_tokens.is_some() {
+            self.max_output_tokens = other.max_output_tokens;
+        }
+        if !other.input.is_empty() {
+            self.input = other.input.clone();
+        }
+        if !other.output.is_empty() {
+            self.output = other.output.clone();
+        }
+        self.tools |= other.tools;
+        self.reasoning |= other.reasoning;
+    }
+}
+
+/// Normalize a model id for cross-provider matching: drop the vendor prefix,
+/// lowercase, keep alphanumerics only (`claude-sonnet-4.5` → `claudesonnet45`).
+pub fn normalize_model(model: &str) -> String {
+    let short = model.rsplit('/').next().unwrap_or(model);
+    short
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Context window estimate from the model family, used when no provider
+/// catalog data exists. Deliberately conservative for unknowns.
+pub fn estimated_context(model: &str) -> Option<u32> {
+    let lower = model.to_ascii_lowercase();
+    if lower.contains("claude") {
+        Some(200_000)
+    } else if lower.contains("gemini") {
+        Some(1_000_000)
+    } else if lower.contains("grok") {
+        Some(131_072)
+    } else if lower.contains("deepseek")
+        || lower.contains("llama")
+        || lower.contains("qwen")
+        || lower.contains("mixtral")
+        || lower.contains("mistral")
+        || lower.contains("gemma")
+        || lower.contains("gpt")
+        || lower.starts_with("o1")
+        || lower.starts_with("o3")
+        || lower.starts_with("o4")
+        || lower.starts_with("o5")
+    {
+        Some(128_000)
+    } else {
+        None
+    }
+}
 
 /// Tokens reserved for the model's reply before deriving the input budget.
 const REPLY_RESERVE_TOKENS: u64 = 4_096;
@@ -459,6 +543,7 @@ impl Config {
             ui: UiPrefs::default(),
             lsp_servers: default_lsp_servers(),
             model_context: std::collections::HashMap::new(),
+            model_meta: std::collections::BTreeMap::new(),
         }
     }
 
@@ -483,6 +568,21 @@ impl Config {
                 if *tokens > 0 {
                     return *tokens;
                 }
+            }
+            // Fetched metadata for this exact provider/model.
+            if let Some(tokens) = self
+                .model_meta
+                .get(&format!("{provider_id}/{model}"))
+                .and_then(|meta| meta.context_tokens)
+            {
+                if tokens > 0 {
+                    return tokens;
+                }
+            }
+            // Cross-provider metadata is used for capabilities, not windows:
+            // an aggregator's limit may not apply to the direct provider.
+            if let Some(tokens) = estimated_context(model) {
+                return tokens;
             }
         }
         if let Some(tokens) = self.provider(provider_id).and_then(|p| p.context_tokens) {
@@ -668,6 +768,51 @@ mod tests {
         assert!(auto > 20_000 && auto < 32_000, "auto = {auto}");
         assert_eq!(config.usable_input_tokens("anthropic", "x", 100_000), auto);
         assert_eq!(config.usable_input_tokens("anthropic", "x", 8_000), 8_000);
+    }
+
+    #[test]
+    fn model_meta_resolves_context_and_capabilities() {
+        assert_eq!(
+            normalize_model("anthropic/claude-sonnet-4.5"),
+            "claudesonnet45"
+        );
+        assert_eq!(estimated_context("claude-sonnet-4-5"), Some(200_000));
+        assert_eq!(estimated_context("gemini-2.5-pro"), Some(1_000_000));
+
+        let mut config = Config::default();
+        // Cross-provider metadata contributes capabilities, not the window.
+        config.model_meta.insert(
+            "model/claudesonnet45".into(),
+            ModelMeta {
+                context_tokens: Some(300_000),
+                input: vec!["text".into(), "image".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            config.context_tokens("openrouter", "claude-sonnet-4-5"),
+            200_000
+        );
+        // Exact provider/model metadata does supply the window.
+        config.model_meta.insert(
+            "openrouter/claude-sonnet-4-5".into(),
+            ModelMeta {
+                context_tokens: Some(300_000),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            config.context_tokens("openrouter", "claude-sonnet-4-5"),
+            300_000
+        );
+        // An explicit per-model override still wins.
+        config
+            .model_context
+            .insert("openrouter/claude-sonnet-4-5".into(), 100_000);
+        assert_eq!(
+            config.context_tokens("openrouter", "claude-sonnet-4-5"),
+            100_000
+        );
     }
 
     #[test]

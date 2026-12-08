@@ -29,7 +29,10 @@ composer's model picker → **+**) to open **Integrations**, choose a service
 stored locally in Rush's `config.json` and sent only to that provider; existing
 configurations that use an environment variable (`api_key_env`) keep working.
 After connecting, Rush fetches the provider's models and opens **Manage models**,
-where you can toggle which ones appear in the picker.
+where you can toggle which ones appear in the picker. Each row also shows the
+model's context window, input/output modalities and capabilities (tools,
+reasoning), fetched from OpenRouter's public catalogue where available and
+estimated otherwise.
 
 Then pick a model in the composer (the model name, bottom-left) and choose an
 effort level (Low/Medium/High) if you like.
