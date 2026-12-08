@@ -93,8 +93,18 @@ impl MemoryPanel {
         self.scanned = Some(Instant::now());
     }
 
+    /// The `index.md` path for the current scope (the vault's entry point).
+    pub fn index_path(&self, project_dir: &Path, app_dir: &Path) -> PathBuf {
+        match self.scope {
+            Scope::Project => project_dir.join(memory::INDEX_FILE),
+            Scope::App => app_dir.join(memory::INDEX_FILE),
+        }
+    }
+
     /// Draw the tab. Returns a note path when the user clicks one.
     pub fn ui(&mut self, ui: &mut egui::Ui, project_dir: &Path, app_dir: &Path) -> Option<PathBuf> {
+        let index = self.index_path(project_dir, app_dir);
+        let mut open_index = false;
         ui.horizontal(|ui| {
             ui.label(
                 egui::RichText::new("Memory")
@@ -136,9 +146,19 @@ impl MemoryPanel {
                 {
                     self.graph = !self.graph;
                 }
+                if index.is_file()
+                    && theme::ghost_button(ui, "Index")
+                        .on_hover_text("Open the memory index (the entry point)")
+                        .clicked()
+                {
+                    open_index = true;
+                }
             });
         });
         ui.add_space(4.0);
+        if open_index {
+            return Some(index);
+        }
 
         let dir = match self.scope {
             Scope::Project => project_dir.to_path_buf(),
@@ -504,6 +524,22 @@ mod tests {
             painted(&clipped.shape, &mut texts);
         }
         texts
+    }
+
+    #[test]
+    fn index_path_follows_the_scope() {
+        let project = Path::new("C:/proj");
+        let app = Path::new("C:/config/vault");
+        let panel = MemoryPanel::default();
+        assert_eq!(
+            panel.index_path(project, app),
+            project.join(memory::INDEX_FILE)
+        );
+        let panel = MemoryPanel {
+            scope: Scope::App,
+            ..Default::default()
+        };
+        assert_eq!(panel.index_path(project, app), app.join(memory::INDEX_FILE));
     }
 
     #[test]
