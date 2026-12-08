@@ -213,20 +213,18 @@ redirects the config dir (the harness uses a temp one).
   copy. "Manage models" opens Settings to add a key when a provider has none
   rather than showing an error.
 - **Integrations & model visibility**: the model picker's `+` and Settings'
-  **Manage integrations** button open the **Integrations** manager — a
-  **two-pane modal**: a searchable catalog on the left (one row per service with
-  a status dot and a one-line description, grouped **Connected** / **Popular** /
-  **Services**, plus an **All / Connected (N)** filter) and, on the right, the
-  selected provider's detail form (API-key env var, base URL, default model,
-  rotation, category + **Connected** pills). Connecting adds a
-  `ProviderConfig` with `base_url`, `default_model` and an `api_key_env`
-  account, then loads its models — the key itself stays in the environment.
-  Connected providers can be retested, re-saved, **removed** (two-click
-  confirm), or sent to **Manage models**. The sliders button opens
-  **Manage models**: every provider's models in collapsible groups, each with an
-  on/off switch that persists a `provider/model` key in
-  `Config::hidden_models`; hidden models never appear in the normal selector.
-  Manage models proactively fetches model lists for all connected providers.
+  **Manage integrations** button open the **Integrations** list — a searchable
+  modal of services grouped **Connected / Popular / Services**, with the API-key
+  env var as the only field. Connecting one adds a `ProviderConfig` with the
+  catalog `base_url`/`default_model` and an `api_key_env` account (the key stays
+  in the environment), then **fetches all of its models and opens Manage
+  models**. Manage models groups the models **by model vendor** (e.g. Anthropic,
+  OpenAI, xAI, Google — an OpenRouter model like `anthropic/claude…` lands under
+  Anthropic, with a small provider tag when several integrations supply the same
+  vendor), collapsible, each with an on/off switch that persists a
+  `provider/model` key in `Config::hidden_models`; hidden models never appear in
+  the normal selector. It proactively fetches model lists for all connected
+  providers.
 - **Task plans**: the agent maintains a plan with the `todo_write` tool (full
   list each call; statuses pending / in_progress / completed; optional
   `active_form`). `ide-agent::plan` owns the types and parsing; the GUI shows a

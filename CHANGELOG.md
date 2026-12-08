@@ -36,13 +36,15 @@
 
 ### Added
 
-- **Integrations manager rebuilt** - the catalog is now a two-pane modal: a
-  searchable list with status dots and one-line service descriptions, grouped
-  Connected / Popular / Services and filterable by All / Connected (N), plus a
-  detail pane with the API-key env var, base URL, default model, rotation,
-  category/Connected pills, and Test connection. Connected providers can be
-  re-saved, removed (two-click confirm), or opened in Manage models, and
-  connecting now honours the edited endpoint/model/rotation.
+- **Key-only integrations + vendor-grouped models** - the Integrations list is
+  back to the simple searchable catalog (Connected / Popular / Services).
+  Connecting a known service asks only for the API-key env var (no base URL,
+  model or rotation fields); Rush then fetches that provider's models and opens
+  **Manage models**, which groups every connected provider's models **by model
+  vendor** (Anthropic, OpenAI, xAI, Google, …) with a per-model visibility
+  toggle. Models served through an aggregator (`anthropic/claude…` on
+  OpenRouter) land in the vendor group, with a small provider tag when several
+  integrations supply it.
 - **Context folding + searchable archive** — the agent no longer drops old
   turns. Before each request it groups the transcript by user turn; above
   **92%** of the input budget (configurable) older groups are replaced by a

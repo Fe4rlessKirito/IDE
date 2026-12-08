@@ -138,6 +138,11 @@ $env:RUSH_DEMO_CONNECT = '1'
 Capture-Rush -Arguments @() -Out 'shot-integrations-connect.png'
 Remove-Item Env:RUSH_DEMO_CONNECT
 
+# Manage models: vendor groups with per-model visibility toggles.
+$env:RUSH_DEMO_MODELS = '1'
+Capture-Rush -Arguments @() -Out 'shot-manage.png'
+Remove-Item Env:RUSH_DEMO_MODELS
+
 # Error pill in the bottom-left corner.
 $env:RUSH_DEMO_ERROR = '1'
 Capture-Rush -Arguments @() -Out 'shot-error.png'

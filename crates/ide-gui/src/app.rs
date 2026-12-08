@@ -671,10 +671,6 @@ pub struct RushApp {
     /// Integration id currently selected in the manager's detail pane.
     connect_provider: Option<String>,
     connect_env: String,
-    /// Show only connected providers in the manager list.
-    integration_connected_only: bool,
-    /// Second-click confirmation for removing a provider.
-    integration_remove_armed: bool,
     /// Manage-models modal (show/hide models in the selector).
     show_model_manager: bool,
     manage_query: String,
@@ -761,9 +757,6 @@ pub struct RushApp {
     typing_pos: Option<usize>,
     typing_toggle: bool,
 
-    edit_base_url: String,
-    edit_default_model: String,
-    edit_rotation: RotationStrategy,
     new_mcp_name: String,
     new_mcp_command: String,
     new_mcp_args: String,
@@ -983,8 +976,6 @@ impl RushApp {
             integrations_query: String::new(),
             connect_provider: None,
             connect_env: String::new(),
-            integration_connected_only: false,
-            integration_remove_armed: false,
             show_model_manager: false,
             manage_query: String::new(),
             manage_collapsed: HashSet::new(),
@@ -1042,9 +1033,6 @@ impl RushApp {
             typing_pos: None,
             typing_toggle: false,
 
-            edit_base_url: String::new(),
-            edit_default_model: String::new(),
-            edit_rotation: RotationStrategy::default(),
             new_mcp_name: String::new(),
             new_mcp_command: String::new(),
             new_mcp_args: String::new(),
@@ -1086,7 +1074,6 @@ impl RushApp {
             app.show_home = true;
         }
 
-        app.load_provider_edit();
         app.ensure_lsp();
         tracing::info!(ms = t0.elapsed().as_millis() as u64, "startup: lsp");
 
@@ -4882,14 +4869,6 @@ impl RushApp {
         }
     }
 
-    fn load_provider_edit(&mut self) {
-        if let Some(provider) = self.core.provider_config(&self.settings_provider) {
-            self.edit_base_url = provider.base_url.clone().unwrap_or_default();
-            self.edit_default_model = provider.default_model.clone().unwrap_or_default();
-            self.edit_rotation = provider.rotation;
-        }
-    }
-
     fn add_mcp_server_from_fields(&mut self) {
         let name = self.new_mcp_name.trim().to_string();
         if name.is_empty() {
@@ -6971,7 +6950,6 @@ impl RushApp {
         self.recent_models.truncate(8);
         if changed {
             self.models.clear();
-            self.load_provider_edit();
             self.fetch_models();
         }
         self.status = format!("model: {}", short_model(&self.model));
@@ -8102,547 +8080,228 @@ impl RushApp {
     fn open_integrations_for(&mut self, id: &str) {
         self.show_integrations = true;
         self.integrations_query.clear();
-        self.integration_connected_only = false;
-        if !id.is_empty()
-            && (find_integration(id).is_some() || self.core.provider_config(id).is_some())
-        {
-            self.select_integration(id);
+        self.settings_provider = id.to_string();
+        if let Some(integration) = find_integration(id) {
+            self.connect_env = self
+                .core
+                .provider_config(id)
+                .and_then(|provider| {
+                    provider
+                        .accounts
+                        .first()
+                        .and_then(|account| account.api_key_env.clone())
+                })
+                .unwrap_or_else(|| integration.env.to_string());
+            self.connect_provider = Some(id.to_string());
         } else {
             self.connect_provider = None;
         }
     }
 
-    /// A two-pane integrations manager: searchable catalog on the left, the
-    /// selected provider's connection details and actions on the right.
+    /// The Integrations manager: connect providers (API-key env vars).
     fn integrations_modal(&mut self, ctx: &egui::Context) {
         if !self.show_integrations {
             return;
         }
-        let width = 880.0_f32.min(ctx.screen_rect().width() - 48.0);
-        let providers = self.core.config().providers.clone();
-        let connected: HashSet<String> = providers
-            .iter()
-            .filter(|provider| !provider.accounts.is_empty())
-            .map(|provider| provider.id.clone())
-            .collect();
-        let model_counts: HashMap<String, usize> = providers
-            .iter()
-            .map(|provider| {
-                (
-                    provider.id.clone(),
-                    self.provider_models(&provider.id).len(),
-                )
-            })
-            .collect();
+        let width = 560.0_f32.min(ctx.screen_rect().width() - 48.0);
 
-        // Pick a sensible selection when none is set.
-        let valid = |id: &str| {
-            find_integration(id).is_some() || providers.iter().any(|provider| provider.id == id)
-        };
-        let selection = self
-            .connect_provider
-            .clone()
-            .filter(|id| valid(id))
-            .or_else(|| {
-                providers
-                    .iter()
-                    .find(|provider| !provider.accounts.is_empty())
-                    .map(|provider| provider.id.clone())
-                    .or_else(|| INTEGRATIONS.first().map(|i| i.id.to_string()))
+        // Sub-view: connect one provider.
+        if let Some(id) = self.connect_provider.clone() {
+            let integration = find_integration(&id);
+            let name = integration
+                .map(|i| i.name.to_string())
+                .unwrap_or_else(|| pretty_provider(&id));
+            let hint = integration.map(|i| i.env.to_string()).unwrap_or_default();
+            let connected = self
+                .core
+                .provider_config(&id)
+                .map(|provider| !provider.accounts.is_empty())
+                .unwrap_or(false);
+            let mut back = false;
+            let mut connect = false;
+            let mut test = false;
+            let mut manage = false;
+            let title = format!("Connect {name}");
+            let closed = modal(ctx, "integrations-connect", &title, width, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Connect {name} to use its models in the agent."))
+                        .color(theme::MUTED)
+                        .size(11.5),
+                );
+                ui.add_space(12.0);
+                ui.label(
+                    egui::RichText::new("API key environment variable")
+                        .strong()
+                        .size(12.5),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.connect_env)
+                        .hint_text(&hint)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Only the variable name is stored. Set the actual key in your \
+                         environment, then relaunch.",
+                    )
+                    .color(theme::MUTED)
+                    .size(10.5),
+                );
+                ui.add_space(12.0);
+                if connected {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Test connection").clicked() {
+                            test = true;
+                        }
+                        if let Some((probe_provider, result)) = &self.probe_status {
+                            if probe_provider == &id {
+                                ui.label(
+                                    egui::RichText::new(result).color(theme::MUTED).size(11.5),
+                                );
+                            }
+                        }
+                    });
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Back").clicked() {
+                        back = true;
+                    }
+                    if connected && ui.button("Manage models").clicked() {
+                        manage = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if connected { "Save" } else { "Connect" };
+                        if ui.button(label).clicked() {
+                            connect = true;
+                        }
+                    });
+                });
             });
-        if selection.as_deref() != self.connect_provider.as_deref() {
-            if let Some(id) = selection.clone() {
-                self.select_integration(&id);
-            } else {
+            if manage {
+                self.show_integrations = false;
+                self.show_model_manager = true;
+                self.fetch_all_models();
+            } else if connect {
+                self.connect_integration(&id, self.connect_env.clone());
+                self.show_integrations = false;
+                self.show_model_manager = true;
+                self.fetch_all_models();
+            } else if test {
+                self.settings_provider = id.clone();
+                self.start_probe();
+            } else if back {
                 self.connect_provider = None;
+            } else if closed {
+                self.connect_provider = None;
+                self.show_integrations = false;
             }
-        }
-        let selected = self.connect_provider.clone();
-
-        let mut pick: Option<String> = None;
-        let mut test = false;
-        let mut save = false;
-        let mut remove = false;
-        let mut manage_models = false;
-
-        let closed = modal(ctx, "integrations", "Integrations", width, |ui| {
-            ui.label(
-                egui::RichText::new(
-                    "Connect model providers. API keys stay in your environment — only the \
-                     variable name is stored.",
-                )
-                .color(theme::MUTED)
-                .size(11.5),
-            );
-            ui.add_space(10.0);
-
-            ui.horizontal_top(|ui| {
-                // -----------------------------------------------------------
-                // Left: search + catalog.
-                // -----------------------------------------------------------
-                ui.allocate_ui_with_layout(
-                    egui::vec2(300.0, 472.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            icons::icon(ui, icons::Icon::Search, 14.0, theme::MUTED);
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.integrations_query)
-                                    .frame(false)
-                                    .hint_text("Search services")
-                                    .desired_width(f32::INFINITY),
-                            );
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            if integration_chip(
-                                ui,
-                                "All",
-                                !self.integration_connected_only,
-                            ) {
-                                self.integration_connected_only = false;
-                            }
-                            if integration_chip(
-                                ui,
-                                &format!("Connected ({})", connected.len()),
-                                self.integration_connected_only,
-                            ) {
-                                self.integration_connected_only = true;
-                            }
-                        });
-                        ui.add_space(6.0);
-
-                        let q = self.integrations_query.to_lowercase();
-                        let hit = |name: &str, id: &str| {
-                            q.is_empty()
-                                || name.to_lowercase().contains(&q)
-                                || id.to_lowercase().contains(&q)
-                                || integration_description(id).to_lowercase().contains(&q)
-                        };
-
-                        egui::ScrollArea::vertical()
-                            .id_salt("integrations-list")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                let mut any = false;
-
-                                let connected_rows: Vec<&ProviderConfig> = providers
-                                    .iter()
-                                    .filter(|provider| !provider.accounts.is_empty())
-                                    .collect();
-                                if !connected_rows.is_empty() {
-                                    theme::section_label(ui, "Connected");
-                                    for provider in connected_rows {
-                                        let name = integration_name(&provider.id);
-                                        if !hit(&name, &provider.id) {
-                                            continue;
-                                        }
-                                        any = true;
-                                        let subtitle = format!(
-                                            "{} · {} models",
-                                            integration_description(&provider.id),
-                                            model_counts.get(&provider.id).copied().unwrap_or(0)
-                                        );
-                                        if integration_list_row(
-                                            ui,
-                                            &name,
-                                            &subtitle,
-                                            true,
-                                            selected.as_deref() == Some(provider.id.as_str()),
-                                        ) {
-                                            pick = Some(provider.id.clone());
-                                        }
-                                    }
-                                    ui.add_space(8.0);
-                                }
-
-                                if !self.integration_connected_only {
-                                    for (section, label) in [
-                                        (IntegrationSection::Popular, "Popular"),
-                                        (IntegrationSection::Service, "Services"),
-                                    ] {
-                                        let rows: Vec<&Integration> = INTEGRATIONS
-                                            .iter()
-                                            .filter(|i| {
-                                                i.section == section
-                                                    && !connected.contains(i.id)
-                                                    && hit(i.name, i.id)
-                                            })
-                                            .collect();
-                                        if rows.is_empty() {
-                                            continue;
-                                        }
-                                        theme::section_label(ui, label);
-                                        for integration in rows {
-                                            any = true;
-                                            if integration_list_row(
-                                                ui,
-                                                integration.name,
-                                                integration_description(integration.id),
-                                                false,
-                                                selected.as_deref() == Some(integration.id),
-                                            ) {
-                                                pick = Some(integration.id.to_string());
-                                            }
-                                        }
-                                        ui.add_space(8.0);
-                                    }
-                                }
-
-                                if !any {
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        egui::RichText::new("No matches")
-                                            .color(theme::MUTED)
-                                            .size(11.5),
-                                    );
-                                }
-                            });
-                    },
-                );
-
-                ui.add_space(18.0);
-                ui.separator();
-                ui.add_space(18.0);
-
-                // -----------------------------------------------------------
-                // Right: selected integration.
-                // -----------------------------------------------------------
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 472.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        let Some(id) = selected.as_deref() else {
-                            ui.add_space(160.0);
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    egui::RichText::new("Select an integration")
-                                        .strong()
-                                        .size(14.0)
-                                        .color(theme::TEXT),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Services on the left connect in a couple of fields.",
-                                    )
-                                    .color(theme::MUTED)
-                                    .size(11.5),
-                                );
-                            });
-                            return;
-                        };
-                        let integration = find_integration(id);
-                        let name = integration_name(id);
-                        let is_connected = connected.contains(id);
-                        let hint = integration.map(|i| i.env).unwrap_or("");
-
-                        egui::ScrollArea::vertical()
-                            .id_salt("integration-detail")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                setup_eyebrow(ui, "INTEGRATION");
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(&name)
-                                        .font(theme::serif(24.0))
-                                        .color(theme::TEXT),
-                                );
-                                ui.add_space(6.0);
-                                ui.label(
-                                    egui::RichText::new(integration_description(id))
-                                        .color(theme::MUTED)
-                                        .size(11.5),
-                                );
-                                ui.add_space(8.0);
-                                ui.horizontal(|ui| {
-                                    let category = match integration.map(|i| i.section) {
-                                        Some(IntegrationSection::Popular) => "Popular",
-                                        Some(IntegrationSection::Service) => "Service",
-                                        None => "Custom",
-                                    };
-                                    theme::pill(
-                                        ui,
-                                        category,
-                                        theme::MUTED,
-                                        theme::PANEL_ALT,
-                                    );
-                                    if is_connected {
-                                        theme::pill(
-                                            ui,
-                                            "Connected",
-                                            theme::ACCENT,
-                                            theme::ACCENT_DIM,
-                                        );
-                                    }
-                                });
-                                ui.add_space(14.0);
-
-                                ui.label(
-                                    egui::RichText::new("API key environment variable")
-                                        .strong()
-                                        .size(12.5),
-                                );
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.connect_env)
-                                        .hint_text(hint)
-                                        .desired_width(f32::INFINITY),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Only the variable name is stored. Set the actual key in \
-                                         your environment, then relaunch.",
-                                    )
-                                    .color(theme::MUTED)
-                                    .size(10.5),
-                                );
-                                ui.add_space(12.0);
-
-                                egui::Grid::new("integration-endpoint")
-                                    .num_columns(2)
-                                    .spacing([12.0, 7.0])
-                                    .show(ui, |ui| {
-                                        ui.label(
-                                            egui::RichText::new("base URL")
-                                                .color(theme::MUTED)
-                                                .size(11.5),
-                                        );
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.edit_base_url)
-                                                .hint_text("https://…")
-                                                .desired_width(f32::INFINITY),
-                                        );
-                                        ui.end_row();
-                                        ui.label(
-                                            egui::RichText::new("default model")
-                                                .color(theme::MUTED)
-                                                .size(11.5),
-                                        );
-                                        ui.add(
-                                            egui::TextEdit::singleline(&mut self.edit_default_model)
-                                                .desired_width(f32::INFINITY),
-                                        );
-                                        ui.end_row();
-                                        ui.label(
-                                            egui::RichText::new("rotation")
-                                                .color(theme::MUTED)
-                                                .size(11.5),
-                                        );
-                                        egui::ComboBox::from_id_salt("integration-rotation")
-                                            .width(170.0)
-                                            .selected_text(format!("{:?}", self.edit_rotation))
-                                            .show_ui(ui, |ui| {
-                                                for strategy in [
-                                                    RotationStrategy::Sticky,
-                                                    RotationStrategy::RoundRobin,
-                                                    RotationStrategy::LeastRecentlyUsed,
-                                                    RotationStrategy::Weighted,
-                                                ] {
-                                                    ui.selectable_value(
-                                                        &mut self.edit_rotation,
-                                                        strategy,
-                                                        format!("{strategy:?}"),
-                                                    );
-                                                }
-                                            });
-                                        ui.end_row();
-                                    });
-                                ui.add_space(8.0);
-
-                                if is_connected {
-                                    ui.horizontal(|ui| {
-                                        if theme::ghost_button(ui, "Test connection").clicked() {
-                                            test = true;
-                                        }
-                                        if let Some((probe_provider, result)) = &self.probe_status {
-                                            if probe_provider == id {
-                                                ui.label(
-                                                    egui::RichText::new(result)
-                                                        .color(theme::MUTED)
-                                                        .size(11.0),
-                                                );
-                                            }
-                                        }
-                                    });
-                                    ui.add_space(10.0);
-                                }
-
-                                ui.horizontal(|ui| {
-                                    if is_connected {
-                                        if self.integration_remove_armed {
-                                            if theme::ghost_button(ui, "Confirm remove").clicked() {
-                                                remove = true;
-                                            }
-                                        } else if theme::ghost_button(ui, "Remove").clicked() {
-                                            self.integration_remove_armed = true;
-                                        }
-                                        if theme::ghost_button(ui, "Manage models").clicked() {
-                                            manage_models = true;
-                                        }
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let label = if is_connected {
-                                                "Save & use"
-                                            } else {
-                                                "Connect"
-                                            };
-                                            if theme::primary_button(ui, label).clicked() {
-                                                save = true;
-                                            }
-                                        },
-                                    );
-                                });
-                                if self.integration_remove_armed {
-                                    ui.add_space(4.0);
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Click Confirm remove again to disconnect this provider.",
-                                        )
-                                        .color(theme::DANGER)
-                                        .size(10.5),
-                                    );
-                                }
-                            });
-                    },
-                );
-            });
-        });
-
-        if let Some(id) = pick {
-            self.select_integration(&id);
-        }
-        if test {
-            self.start_probe();
-        }
-        if save {
-            if let Some(id) = selected.clone() {
-                self.save_integration(&id);
-            }
-        }
-        if remove {
-            if let Some(id) = selected.clone() {
-                self.remove_provider(&id);
-            }
-        }
-        if manage_models {
-            self.show_integrations = false;
-            self.show_model_manager = true;
-        }
-        if closed {
-            self.show_integrations = false;
-        }
-    }
-
-    /// Load the manager's fields for `id` (catalog defaults, then the saved
-    /// provider if one exists).
-    fn select_integration(&mut self, id: &str) {
-        self.connect_provider = Some(id.to_string());
-        self.integration_remove_armed = false;
-        self.settings_provider = id.to_string();
-        let integration = find_integration(id);
-        self.connect_env = self
-            .core
-            .provider_config(id)
-            .and_then(|provider| {
-                provider
-                    .accounts
-                    .first()
-                    .and_then(|account| account.api_key_env.clone())
-            })
-            .or_else(|| integration.map(|i| i.env.to_string()))
-            .unwrap_or_default();
-        self.edit_base_url = integration
-            .map(|i| i.base_url.to_string())
-            .unwrap_or_default();
-        self.edit_default_model = integration
-            .map(|i| i.default_model.to_string())
-            .unwrap_or_default();
-        self.edit_rotation = RotationStrategy::Sticky;
-        self.load_provider_edit();
-        if self.edit_base_url.is_empty() {
-            self.edit_base_url = integration
-                .map(|i| i.base_url.to_string())
-                .unwrap_or_default();
-        }
-        if self.edit_default_model.is_empty() {
-            self.edit_default_model = integration
-                .map(|i| i.default_model.to_string())
-                .unwrap_or_default();
-        }
-    }
-
-    /// Save the selected integration (create it if needed) and make it active.
-    fn save_integration(&mut self, id: &str) {
-        let env = self.connect_env.trim().to_string();
-        if env.is_empty() {
-            self.report_error("API key needs an env var name");
             return;
         }
-        if self.core.provider_config(id).is_some() {
-            let base_url = nonempty(&self.edit_base_url);
-            let default_model = nonempty(&self.edit_default_model);
-            let rotation = self.edit_rotation;
-            if let Some(provider) = self.core.config_mut().provider_mut(id) {
-                provider.base_url = base_url;
-                provider.default_model = default_model;
-                provider.rotation = rotation;
-                if let Some(account) = provider.accounts.first_mut() {
-                    account.api_key_env = Some(env);
-                } else {
-                    let label = integration_name(id);
-                    provider.accounts.push(AccountConfig::new(label, env));
-                }
-            }
-            self.core.reload_providers();
-            self.save_config();
-            self.status = format!("updated {}", integration_name(id));
-            // "Save & use": make it the active provider and refresh models.
-            self.provider_id = id.to_string();
-            if !self.edit_default_model.is_empty() {
-                self.model = self.edit_default_model.clone();
-            }
-            self.models.clear();
-            self.models_cache.remove(id);
-            self.fetch_models();
-        } else {
-            self.connect_env = env;
-            self.connect_integration(id, self.connect_env.clone());
-        }
-        self.select_integration(id);
-    }
 
-    /// Remove a provider and its API-key account.
-    fn remove_provider(&mut self, id: &str) {
-        self.core
-            .config_mut()
-            .providers
-            .retain(|provider| provider.id != id);
-        self.core.reload_providers();
-        self.models_cache.remove(id);
-        self.save_config();
-        self.status = format!("removed {}", integration_name(id));
-        self.integration_remove_armed = false;
-        self.connect_provider = None;
-        if self.provider_id == id {
-            self.provider_id = self
-                .core
-                .provider_ids()
-                .first()
-                .cloned()
-                .unwrap_or_default();
-            self.model = self
-                .core
-                .provider_config(&self.provider_id)
-                .and_then(|provider| provider.default_model.clone())
-                .unwrap_or_default();
-            self.models.clear();
-            if !self.provider_id.is_empty() {
-                self.fetch_models();
-            }
+        // List view.
+        let providers = self.core.config().providers.clone();
+        let mut open_connect: Option<(String, String)> = None;
+        let close = modal(ctx, "integrations", "Integrations", width, |ui| {
+            ui.label(
+                egui::RichText::new("Connect services so the agent can use them.")
+                    .color(theme::MUTED)
+                    .size(11.5),
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                icons::icon(ui, icons::Icon::Search, 14.0, theme::MUTED);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.integrations_query)
+                        .frame(false)
+                        .hint_text("Search")
+                        .desired_width(f32::INFINITY),
+                );
+            });
+            ui.add_space(4.0);
+            ui.separator();
+            let q = self.integrations_query.to_lowercase();
+            let hit = |name: &str, id: &str| {
+                q.is_empty() || name.to_lowercase().contains(&q) || id.to_lowercase().contains(&q)
+            };
+            let connected_ids: HashSet<String> = providers
+                .iter()
+                .filter(|p| !p.accounts.is_empty())
+                .map(|p| p.id.clone())
+                .collect();
+
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .max_height(430.0)
+                .show(ui, |ui| {
+                    let connected: Vec<&ProviderConfig> = providers
+                        .iter()
+                        .filter(|p| !p.accounts.is_empty())
+                        .collect();
+                    if !connected.is_empty() {
+                        theme::section_label(ui, "Connected");
+                        for provider in connected {
+                            let name = integration_name(&provider.id);
+                            if !hit(&name, &provider.id) {
+                                continue;
+                            }
+                            let env = provider
+                                .accounts
+                                .first()
+                                .and_then(|a| a.api_key_env.clone())
+                                .or_else(|| {
+                                    find_integration(&provider.id).map(|i| i.env.to_string())
+                                })
+                                .unwrap_or_default();
+                            let badge = if env.is_empty() {
+                                "API key".to_string()
+                            } else {
+                                format!("${env}")
+                            };
+                            if integration_row(ui, &name, &badge) {
+                                open_connect = Some((provider.id.clone(), env));
+                            }
+                        }
+                        ui.add_space(10.0);
+                    }
+
+                    for (section, label) in [
+                        (IntegrationSection::Popular, "Popular"),
+                        (IntegrationSection::Service, "Services"),
+                    ] {
+                        let rows: Vec<&Integration> = INTEGRATIONS
+                            .iter()
+                            .filter(|i| {
+                                i.section == section
+                                    && !connected_ids.contains(i.id)
+                                    && hit(i.name, i.id)
+                            })
+                            .collect();
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        theme::section_label(ui, label);
+                        for integration in rows {
+                            if integration_row(
+                                ui,
+                                integration.name,
+                                &format!("${}", integration.env),
+                            ) {
+                                open_connect =
+                                    Some((integration.id.to_string(), integration.env.into()));
+                            }
+                        }
+                        ui.add_space(10.0);
+                    }
+                });
+        });
+        if close {
+            self.show_integrations = false;
+        }
+        if let Some((id, env)) = open_connect {
+            self.connect_env = env;
+            self.open_integrations_for(&id);
         }
     }
 
@@ -8654,18 +8313,11 @@ impl RushApp {
             return;
         }
         let integration = find_integration(id);
-        let base_url =
-            nonempty(&self.edit_base_url).or_else(|| integration.map(|i| i.base_url.to_string()));
-        let default_model = nonempty(&self.edit_default_model)
-            .or_else(|| integration.map(|i| i.default_model.to_string()));
-        let rotation = self.edit_rotation;
         {
             let cfg = self.core.config_mut();
             if let Some(provider) = cfg.providers.iter_mut().find(|p| p.id == id) {
-                // Reconnecting: apply the fields from the detail pane.
-                provider.base_url = base_url;
-                provider.default_model = default_model.clone();
-                provider.rotation = rotation;
+                // Reconnecting: keep the user's base URL / default model, only
+                // point the key at the chosen env var.
                 if let Some(account) = provider.accounts.first_mut() {
                     account.api_key_env = Some(env.clone());
                 } else {
@@ -8676,9 +8328,9 @@ impl RushApp {
                 }
             } else if let Some(i) = integration {
                 let mut provider = ProviderConfig::new(i.id, i.kind);
-                provider.base_url = base_url;
-                provider.default_model = default_model.clone();
-                provider.rotation = rotation;
+                provider.base_url = Some(i.base_url.to_string());
+                provider.default_model = Some(i.default_model.to_string());
+                provider.rotation = RotationStrategy::Sticky;
                 provider
                     .accounts
                     .push(AccountConfig::new(i.name, env.clone()));
@@ -8688,11 +8340,12 @@ impl RushApp {
         self.save_config();
         self.core.reload_providers();
         self.settings_provider = id.to_string();
+        self.connect_provider = None;
         let name = integration.map(|i| i.name).unwrap_or(id);
         self.status = format!("connected {name}");
         // Make it the active provider so its models load into the selector.
         self.provider_id = id.to_string();
-        if let Some(default) = default_model {
+        if let Some(default) = integration.map(|i| i.default_model.to_string()) {
             self.model = default;
         }
         self.models.clear();
@@ -8710,15 +8363,25 @@ impl RushApp {
         let mut collapse_toggle: Option<String> = None;
         let mut toggles: Vec<(String, String, bool)> = Vec::new();
 
-        // Known providers and their models (default + fetched), de-duplicated.
-        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+        // Every connected provider's models, grouped by the model vendor
+        // (`anthropic/claude…` under Anthropic even when served by OpenRouter).
+        let mut grouped: HashMap<String, Vec<(String, String)>> = HashMap::new();
         for provider in self.core.provider_ids() {
             let mut models = self.provider_models(&provider);
-            let mut seen = HashSet::new();
-            models.retain(|m| seen.insert(m.clone()));
-            if !models.is_empty() {
-                groups.push((provider, models));
+            models.sort();
+            models.dedup();
+            for model in models {
+                let vendor = model_vendor(&provider, &model);
+                grouped
+                    .entry(vendor)
+                    .or_default()
+                    .push((provider.clone(), model));
             }
+        }
+        let mut groups: Vec<(String, Vec<(String, String)>)> = grouped.into_iter().collect();
+        groups.sort_by(|a, b| a.0.cmp(&b.0));
+        for (_, entries) in &mut groups {
+            entries.sort_by(|a, b| a.1.cmp(&b.1));
         }
 
         let closed = modal(ctx, "model-manager", "Manage models", width, |ui| {
@@ -8752,27 +8415,32 @@ impl RushApp {
                 .auto_shrink([false, false])
                 .max_height(470.0)
                 .show(ui, |ui| {
-                    for (provider, models) in &groups {
-                        let provider_matches =
-                            q.is_empty() || pretty_provider(provider).to_lowercase().contains(&q);
-                        let visible_models: Vec<&String> = models
+                    for (vendor, entries) in &groups {
+                        let visible: Vec<&(String, String)> = entries
                             .iter()
-                            .filter(|m| provider_matches || m.to_lowercase().contains(&q))
+                            .filter(|(provider, model)| {
+                                q.is_empty()
+                                    || vendor.to_lowercase().contains(&q)
+                                    || model.to_lowercase().contains(&q)
+                                    || pretty_provider(provider).to_lowercase().contains(&q)
+                            })
                             .collect();
-                        if visible_models.is_empty() {
+                        if visible.is_empty() {
                             continue;
                         }
-                        let collapsed = self.manage_collapsed.contains(provider);
-                        if model_group_header(
-                            ui,
-                            &pretty_provider(provider),
-                            visible_models.len(),
-                            collapsed,
-                        ) {
-                            collapse_toggle = Some(provider.clone());
+                        let mixed = {
+                            let mut providers = HashSet::new();
+                            for (provider, _) in &visible {
+                                providers.insert(provider.as_str());
+                            }
+                            providers.len() > 1
+                        };
+                        let collapsed = self.manage_collapsed.contains(vendor);
+                        if model_group_header(ui, vendor, visible.len(), collapsed) {
+                            collapse_toggle = Some(vendor.clone());
                         }
                         if !collapsed {
-                            for model in visible_models {
+                            for (provider, model) in visible {
                                 let hidden = self.core.config().model_hidden(provider, model);
                                 ui.horizontal(|ui| {
                                     ui.add_space(26.0);
@@ -8781,6 +8449,13 @@ impl RushApp {
                                             .size(12.5)
                                             .color(theme::TEXT),
                                     );
+                                    if mixed {
+                                        ui.label(
+                                            egui::RichText::new(pretty_provider(provider))
+                                                .size(9.5)
+                                                .color(theme::MUTED),
+                                        );
+                                    }
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -10228,120 +9903,53 @@ fn integration_name(id: &str) -> String {
         .unwrap_or_else(|| pretty_provider(id))
 }
 
-/// One-line description shown in the integrations manager.
-fn integration_description(id: &str) -> &'static str {
-    match id {
-        "anthropic" => "Claude models with native tool use and long context.",
-        "openai" => "GPT and o-series models over the Chat Completions API.",
-        "openrouter" => "One key for hundreds of hosted models and providers.",
-        "google" => "Gemini models through Google's OpenAI-compatible endpoint.",
-        "github-copilot" => "Copilot's hosted models using a GitHub token.",
-        "ollama" => "Local models served by Ollama on this machine.",
-        "nvidia" => "NIM-hosted open models on NVIDIA's API.",
-        "baseten" => "Deploy and call open models on Baseten.",
-        "together" => "Open-model inference on Together's hosted fleet.",
-        "groq" => "Very fast inference for open models on Groq.",
-        "deepseek" => "DeepSeek's chat and reasoning models.",
-        "fireworks" => "Serverless open-model inference on Fireworks.",
-        "xai" => "Grok models from xAI.",
-        "mistral" => "Mistral's hosted models, including code models.",
-        "cerebras" => "Wafer-scale inference for open models on Cerebras.",
-        "perplexity" => "Search-grounded Sonar models with citations.",
-        _ => "Custom OpenAI-compatible provider.",
-    }
-}
-
-/// A filter chip in the integrations list.
-fn integration_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    let (fill, border, fg) = if active {
-        (theme::ACCENT_DIM, theme::ACCENT, theme::ACCENT)
-    } else {
-        (theme::PANEL_ALT, theme::BORDER, theme::MUTED)
-    };
-    let mut rich = egui::RichText::new(label).size(11.0).color(fg);
-    if active {
-        rich = rich.strong();
-    }
-    let response = egui::Frame::NONE
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0_f32, border))
-        .corner_radius(egui::CornerRadius::same(8))
-        .inner_margin(egui::Margin::symmetric(10, 4))
-        .show(ui, |ui| {
-            ui.label(rich);
-        })
-        .response;
-    let response = response.interact(egui::Sense::click());
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    response.clicked()
-}
-
-/// A 46 px catalog row: status dot, name + one-line description, chevron.
-fn integration_list_row(
-    ui: &mut egui::Ui,
-    name: &str,
-    subtitle: &str,
-    connected: bool,
-    selected: bool,
-) -> bool {
+/// A provider row in the Integrations list: icon, name, and a key-source badge.
+fn integration_row(ui: &mut egui::Ui, name: &str, badge: &str) -> bool {
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 46.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
     let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, egui::CornerRadius::same(8), theme::ELEVATED);
-    } else if response.hovered() {
+    if response.hovered() {
         painter.rect_filled(rect, egui::CornerRadius::same(8), theme::PANEL_ALT);
     }
-    painter.circle_filled(
-        egui::pos2(rect.left() + 12.0, rect.center().y),
-        3.5,
-        if connected {
-            theme::ACCENT
-        } else {
-            theme::BORDER
-        },
+    icons::paint(
+        painter,
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        14.0,
+        theme::MUTED,
+        icons::Icon::Dot,
     );
     let name_galley = painter.layout_no_wrap(
         name.to_string(),
         egui::FontId::proportional(13.0),
         theme::TEXT,
     );
+    let name_size = name_galley.size();
+    let name_x = rect.left() + 34.0;
     painter.galley(
-        egui::pos2(rect.left() + 24.0, rect.top() + 7.0),
+        egui::pos2(name_x, rect.center().y - name_size.y / 2.0),
         name_galley,
         theme::TEXT,
     );
-    let subtitle = shorten(subtitle, 46);
-    let sub_galley =
-        painter.layout_no_wrap(subtitle, egui::FontId::proportional(10.5), theme::MUTED);
-    painter.galley(
-        egui::pos2(rect.left() + 24.0, rect.top() + 25.0),
-        sub_galley,
-        theme::MUTED,
-    );
-    icons::paint(
-        painter,
-        egui::pos2(rect.right() - 14.0, rect.center().y),
-        12.0,
-        if selected {
-            theme::ACCENT
-        } else {
-            theme::MUTED
-        },
-        icons::Icon::ChevronRight,
-    );
-    response.clicked()
-}
-
-fn shorten(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
+    if !badge.is_empty() {
+        let badge_x = name_x + name_size.x + 10.0;
+        let badge_galley = painter.layout_no_wrap(
+            badge.to_string(),
+            egui::FontId::proportional(9.5),
+            theme::MUTED,
+        );
+        let badge_size = badge_galley.size();
+        let badge_rect = egui::Rect::from_min_size(
+            egui::pos2(badge_x, rect.center().y - 9.0),
+            egui::vec2(badge_size.x + 12.0, 18.0),
+        );
+        painter.rect_filled(badge_rect, egui::CornerRadius::same(5), theme::PANEL_ALT);
+        painter.galley(
+            egui::pos2(badge_x + 6.0, rect.center().y - badge_size.y / 2.0),
+            badge_galley,
+            theme::MUTED,
+        );
     }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    response.clicked()
 }
 
 /// A collapsible provider header in Manage models.
@@ -12036,6 +11644,43 @@ fn short_model(model: &str) -> String {
         return "model".to_string();
     }
     model.rsplit('/').next().unwrap_or(model).to_string()
+}
+
+/// Vendor grouping label for a model: `anthropic/claude…` → "Anthropic";
+/// direct provider models use the provider's display name.
+fn model_vendor(provider: &str, model: &str) -> String {
+    if let Some((prefix, _)) = model.split_once('/') {
+        if !prefix.is_empty() && prefix != "accounts" {
+            return vendor_label(prefix);
+        }
+    }
+    integration_name(provider)
+}
+
+fn vendor_label(prefix: &str) -> String {
+    match prefix.to_ascii_lowercase().as_str() {
+        "anthropic" => "Anthropic".into(),
+        "openai" => "OpenAI".into(),
+        "x-ai" | "xai" => "xAI".into(),
+        "google" => "Google".into(),
+        "meta-llama" | "meta" => "Meta".into(),
+        "mistralai" | "mistral" => "Mistral".into(),
+        "deepseek" => "DeepSeek".into(),
+        "qwen" => "Qwen".into(),
+        "cohere" => "Cohere".into(),
+        "nvidia" => "NVIDIA".into(),
+        "perplexity" => "Perplexity".into(),
+        "amazon" => "Amazon".into(),
+        "microsoft" => "Microsoft".into(),
+        "nousresearch" => "Nous Research".into(),
+        _ => {
+            let mut chars = prefix.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => "Other".into(),
+            }
+        }
+    }
 }
 
 /// Human-friendly provider name (`tokenharbor` → `Token Harbor`).
