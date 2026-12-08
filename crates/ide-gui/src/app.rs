@@ -87,7 +87,9 @@ struct Attachment {
     image: Option<ImageAttachment>,
 }
 
+#[derive(Clone)]
 struct ImageAttachment {
+    label: String,
     media_type: String,
     /// Base64 of the original image bytes (sent to the provider).
     data: String,
@@ -99,6 +101,25 @@ struct ImageAttachment {
 }
 
 impl ImageAttachment {
+    /// Decode a provider-ready base64 image for display. A width of 0 marks an
+    /// image that could not be decoded (the block is skipped in the transcript).
+    fn from_base64(media_type: &str, data: &str) -> Self {
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .ok()
+            .and_then(|bytes| decode_image_rgba(&bytes));
+        let (width, height, rgba) = decoded.unwrap_or((0, 0, Vec::new()));
+        Self {
+            label: "Image".to_string(),
+            media_type: media_type.to_string(),
+            data: data.to_string(),
+            width,
+            height,
+            rgba,
+            texture: None,
+        }
+    }
+
     fn texture(&mut self, ctx: &egui::Context) -> Option<&egui::TextureHandle> {
         if self.texture.is_none() {
             let color =
@@ -114,6 +135,15 @@ impl ImageAttachment {
         }
         self.texture.as_ref()
     }
+}
+
+/// A stable cache key for image bytes shown in the transcript.
+fn image_key(media_type: &str, data: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    media_type.hash(&mut hasher);
+    data.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Fold the user's text and any attachments into one message body the agent
@@ -149,6 +179,35 @@ fn decode_image_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
         image.height() as usize,
         image.into_raw(),
     ))
+}
+
+/// A small generated gradient for the demo harness (no clipboard/file needed).
+fn demo_image_attachment() -> ImageAttachment {
+    let (width, height) = (160usize, 100usize);
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let fx = x as f32 / width as f32;
+            let fy = y as f32 / height as f32;
+            let band = if (y / 12) % 2 == 0 { 18.0 } else { 0.0 };
+            rgba.extend_from_slice(&[
+                (150.0 + 60.0 * fx + band) as u8,
+                (80.0 + 50.0 * fy + band * 0.4) as u8,
+                (60.0 + 35.0 * (1.0 - fx) + band * 0.2) as u8,
+                255,
+            ]);
+        }
+    }
+    let data = encode_png_base64(width, height, &rgba).unwrap_or_default();
+    ImageAttachment {
+        label: "image.png".into(),
+        media_type: "image/png".into(),
+        data,
+        width,
+        height,
+        rgba,
+        texture: None,
+    }
 }
 
 fn encode_png_base64(width: usize, height: usize, rgba: &[u8]) -> Option<String> {
@@ -722,8 +781,10 @@ pub struct RushApp {
 
     /// Files attached to the next chat message as context.
     attachments: Vec<Attachment>,
-    /// Attachment index shown in the full-screen image preview.
-    preview_image: Option<usize>,
+    /// Image shown in the full-screen preview (composer chip or transcript).
+    preview: Option<ImageAttachment>,
+    /// Decoded transcript images, keyed by a hash of their bytes.
+    transcript_images: HashMap<u64, ImageAttachment>,
 
     /// When each dirty file was last mirrored to the crash-safe backup dir.
     last_backup: HashMap<PathBuf, Instant>,
@@ -1049,7 +1110,8 @@ impl RushApp {
             find_request_focus: false,
             pending_selection: None,
             attachments: Vec::new(),
-            preview_image: None,
+            preview: None,
+            transcript_images: HashMap::new(),
             last_backup: HashMap::new(),
             pending_restore: crate::backup::scan(),
             status: "ready".into(),
@@ -1554,40 +1616,33 @@ impl RushApp {
             app.attach_active_file();
         }
         if std::env::var_os("RUSH_DEMO_IMAGE").is_some() {
-            // A small generated image so shots show the thumbnail UI without
-            // needing a real clipboard/file.
-            let (width, height) = (160usize, 100usize);
-            let mut rgba = Vec::with_capacity(width * height * 4);
-            for y in 0..height {
-                for x in 0..width {
-                    let fx = x as f32 / width as f32;
-                    let fy = y as f32 / height as f32;
-                    let band = if (y / 12) % 2 == 0 { 18.0 } else { 0.0 };
-                    rgba.extend_from_slice(&[
-                        (150.0 + 60.0 * fx + band) as u8,
-                        (80.0 + 50.0 * fy + band * 0.4) as u8,
-                        (60.0 + 35.0 * (1.0 - fx) + band * 0.2) as u8,
-                        255,
-                    ]);
-                }
-            }
-            let data = encode_png_base64(width, height, &rgba).unwrap_or_default();
-            app.attachments.push(Attachment {
-                label: "image.png".into(),
-                text: String::new(),
-                image: Some(ImageAttachment {
-                    media_type: "image/png".into(),
-                    data,
-                    width,
-                    height,
-                    rgba,
-                    texture: None,
-                }),
-            });
+            let image = demo_image_attachment();
             if std::env::var_os("RUSH_DEMO_IMAGE_PREVIEW").is_some() {
-                app.preview_image = Some(0);
+                app.preview = Some(image.clone());
             }
+            app.attachments.push(Attachment {
+                label: image.label.clone(),
+                text: String::new(),
+                image: Some(image),
+            });
             app.input = "What is in this image?".into();
+        }
+        if std::env::var_os("RUSH_DEMO_IMAGE_SENT").is_some() {
+            // A sent user turn with an image, so shots exercise the transcript
+            // thumbnail path without a provider turn.
+            let image = demo_image_attachment();
+            app.chat.push(Message {
+                role: Role::User,
+                content: vec![
+                    ContentBlock::Text {
+                        text: "What is in this image?".into(),
+                    },
+                    ContentBlock::Image {
+                        media_type: image.media_type.clone(),
+                        data: image.data.clone(),
+                    },
+                ],
+            });
         }
         // Open a synthetic large file to exercise large-file mode.
         if std::env::var_os("RUSH_DEMO_LARGE").is_some() {
@@ -3395,7 +3450,7 @@ impl RushApp {
             }
         }
         self.attachments.clear();
-        self.preview_image = None;
+        self.preview = None;
         // Busy but listening: queue the message for after the current turn.
         if self.busy {
             self.queued.push(Message {
@@ -3473,9 +3528,10 @@ impl RushApp {
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "image".to_string());
         self.attachments.push(Attachment {
-            label,
+            label: label.clone(),
             text: String::new(),
             image: Some(ImageAttachment {
+                label,
                 media_type: media_type.to_string(),
                 data: base64::engine::general_purpose::STANDARD.encode(&bytes),
                 width,
@@ -3522,9 +3578,10 @@ impl RushApp {
                 + 1
         );
         self.attachments.push(Attachment {
-            label,
+            label: label.clone(),
             text: String::new(),
             image: Some(ImageAttachment {
+                label,
                 media_type: "image/png".to_string(),
                 data,
                 width: image.width,
@@ -3544,22 +3601,11 @@ impl RushApp {
 
     /// Full-screen, animated image preview for an attachment.
     fn image_preview(&mut self, ctx: &egui::Context) {
-        let Some(index) = self.preview_image else {
+        let Some(attachment) = self.preview.as_mut() else {
             return;
         };
-        let Some(attachment) = self.attachments.get_mut(index) else {
-            self.preview_image = None;
-            return;
-        };
-        if attachment.image.is_none() {
-            self.preview_image = None;
-            return;
-        }
         let label = attachment.label.clone();
-        let texture = attachment
-            .image
-            .as_mut()
-            .and_then(|image| image.texture(ctx).cloned());
+        let texture = attachment.texture(ctx).cloned();
         let Some(texture) = texture else {
             return;
         };
@@ -3657,18 +3703,16 @@ impl RushApp {
             close = true;
         }
         if copy {
-            if let Some(image) = self
-                .attachments
-                .get(index)
-                .and_then(|attachment| attachment.image.as_ref())
-            {
-                let result = arboard::Clipboard::new().and_then(|mut clipboard| {
+            let copied = self.preview.as_ref().map(|image| {
+                arboard::Clipboard::new().and_then(|mut clipboard| {
                     clipboard.set_image(arboard::ImageData {
                         width: image.width,
                         height: image.height,
                         bytes: std::borrow::Cow::Owned(image.rgba.clone()),
                     })
-                });
+                })
+            });
+            if let Some(result) = copied {
                 match result {
                     Ok(()) => self.report_success("Image copied"),
                     Err(err) => self.report_error(format!("copy failed: {err}")),
@@ -3676,7 +3720,7 @@ impl RushApp {
             }
         }
         if close {
-            self.preview_image = None;
+            self.preview = None;
         }
     }
 
@@ -7146,7 +7190,10 @@ impl RushApp {
                         if !plan.is_empty() {
                             render_plan(ui, &plan);
                         }
-                        render_chat(ui, &history);
+                        if let Some(image) = render_chat(ui, &history, &mut self.transcript_images)
+                        {
+                            self.preview = Some(image);
+                        }
                         if busy || !streaming.is_empty() {
                             render_live(ui, &reasoning, &streaming, &activity, elapsed);
                         }
@@ -7325,16 +7372,12 @@ impl RushApp {
                     });
                     if let Some(index) = remove {
                         self.attachments.remove(index);
-                        match self.preview_image {
-                            Some(open) if open == index => self.preview_image = None,
-                            Some(open) if open > index => {
-                                self.preview_image = Some(open - 1);
-                            }
-                            _ => {}
-                        }
                     }
                     if let Some(index) = preview {
-                        self.preview_image = Some(index);
+                        self.preview = self
+                            .attachments
+                            .get(index)
+                            .and_then(|attachment| attachment.image.clone());
                     }
                     ui.add_space(4.0);
                 }
@@ -11629,8 +11672,13 @@ fn render_plan(ui: &mut egui::Ui, plan: &[TodoItem]) {
 
 /// Render the full conversation: user/assistant cards plus one collapsible
 /// tool-call card per tool invocation, paired with its result.
-fn render_chat(ui: &mut egui::Ui, messages: &[Message]) {
+fn render_chat(
+    ui: &mut egui::Ui,
+    messages: &[Message],
+    images: &mut HashMap<u64, ImageAttachment>,
+) -> Option<ImageAttachment> {
     let mut results: HashMap<String, (String, bool)> = HashMap::new();
+    let mut opened = None;
 
     for message in messages {
         for block in &message.content {
@@ -11647,7 +11695,11 @@ fn render_chat(ui: &mut egui::Ui, messages: &[Message]) {
 
     for message in messages {
         match message.role {
-            Role::User => render_user_card(ui, &message.text_content()),
+            Role::User => {
+                if let Some(image) = render_user_card(ui, message, images) {
+                    opened = Some(image);
+                }
+            }
             Role::Assistant => {
                 let text = message.text_content();
                 if !text.trim().is_empty() {
@@ -11726,9 +11778,16 @@ fn render_chat(ui: &mut egui::Ui, messages: &[Message]) {
         });
         ui.add_space(5.0);
     }
+    opened
 }
 
-fn render_user_card(ui: &mut egui::Ui, text: &str) {
+fn render_user_card(
+    ui: &mut egui::Ui,
+    message: &Message,
+    images: &mut HashMap<u64, ImageAttachment>,
+) -> Option<ImageAttachment> {
+    let text = message.text_content();
+    let mut opened = None;
     theme::card(theme::PANEL_ALT).show(ui, |ui| {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -11741,9 +11800,50 @@ fn render_user_card(ui: &mut egui::Ui, text: &str) {
             );
         });
         ui.add_space(2.0);
-        ui.label(egui::RichText::new(text).size(13.0).color(theme::TEXT));
+        if !text.trim().is_empty() {
+            ui.label(egui::RichText::new(&text).size(13.0).color(theme::TEXT));
+        }
+        let mut first = text.trim().is_empty();
+        for block in &message.content {
+            if let ContentBlock::Image { media_type, data } = block {
+                if !first {
+                    ui.add_space(6.0);
+                }
+                first = false;
+                let key = image_key(media_type, data);
+                if !images.contains_key(&key) {
+                    // Keep the cache bounded across long chats/session switches.
+                    if images.len() > 24 {
+                        images.clear();
+                    }
+                    images.insert(key, ImageAttachment::from_base64(media_type, data));
+                }
+                let Some(entry) = images.get_mut(&key) else {
+                    continue;
+                };
+                if entry.width == 0 || entry.height == 0 {
+                    continue;
+                }
+                let (width, height) = (entry.width as f32, entry.height as f32);
+                let scale = (300.0 / width).min(180.0 / height);
+                let size = egui::vec2(width * scale, height * scale);
+                if let Some(texture) = entry.texture(ui.ctx()).cloned() {
+                    let response = ui.add(
+                        egui::Image::new(&texture)
+                            .fit_to_exact_size(size)
+                            .corner_radius(egui::CornerRadius::same(8))
+                            .sense(egui::Sense::click()),
+                    );
+                    if response.clicked() {
+                        opened = Some(entry.clone());
+                    }
+                    response.on_hover_text("Click to expand");
+                }
+            }
+        }
     });
     ui.add_space(5.0);
+    opened
 }
 
 fn render_tool_card(
@@ -14062,6 +14162,7 @@ mod tests {
             label: "pasted".into(),
             text: String::new(),
             image: Some(ImageAttachment {
+                label: "pasted".into(),
                 media_type: "image/png".into(),
                 data: "AAAA".into(),
                 width: 1,

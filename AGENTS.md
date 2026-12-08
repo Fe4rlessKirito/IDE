@@ -56,10 +56,13 @@ remainder is polish on the 1.x line.
 cargo run -p ide-gui                       # open the window
 cargo fmt --all                            # always before building
 cargo build --release -p ide-gui           # fast UI iteration build
-cargo test --workspace                     # 33 suites; must stay green
+cargo test --workspace                     # 36 suites; must stay green
 cargo check --workspace                    # type-check everything
 
-powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # visual shots
+powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # all visual shots (~2 min)
+powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -List           # shot names + groups
+powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -Only images    # just one group
+powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -Only shot-manage,shot.png
 powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1  # editor perf gate
 powershell -ExecutionPolicy Bypass -File scripts/check-gates.ps1 # startup/memory gates
 powershell -ExecutionPolicy Bypass -File scripts/soak.ps1        # stability soak (30 min)
@@ -93,8 +96,9 @@ the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
 startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
 with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
-in the composer), `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` (an attached
-image and its full-screen preview), `RUSH_DEMO_SUCCESS` (success pill),
+in the composer), `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` / `RUSH_DEMO_IMAGE_SENT` (an
+attached image, its full-screen preview, and a sent turn with an image),
+`RUSH_DEMO_SUCCESS` (success pill),
 `RUSH_DEMO_FOCUS_COMPOSER` (focused composer, no outline), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
@@ -197,9 +201,10 @@ redirects the config dir (the harness uses a temp one).
   `<attachment name="…">` block in the user turn, capped at 24k chars). The
   `Image` button attaches a PNG/JPEG as a real image block (thumbnail chip,
   click to expand an animated preview overlay, **Copy image**); pasting a bitmap
-  into the focused composer attaches it too. Images and text can share one turn,
-  and queued messages keep their blocks. Image tokens use a fixed ~1k estimate.
-  Attach is file/image only for now (selection later).
+  into the focused composer attaches it too. Sent images render as clickable
+  thumbnails in the transcript (decoded cache keyed by bytes). Images and text
+  can share one turn, and queued messages keep their blocks. Image tokens use a
+  fixed ~1k estimate. Attach is file/image only for now (selection later).
   Everything shares one font/size (14px); model and effort are
   the same muted colour and sit close together, gaining a soft background on hover
   (and while open) as the click affordance. The row is a fixed-height centred

@@ -22,6 +22,11 @@
 
 ### Tooling
 
+- **Selective screenshots** - `scripts/look-shot.ps1` now takes `-List` (names and
+  group aliases) and `-Only <name|group>[,...]` (e.g. `-Only images,composer`), so
+  a visual check no longer has to capture all 24 shots. It also waits for the
+  window to exist instead of sleeping a fixed 7 s, making each shot ~4 s faster,
+  and parks the pointer outside the window so nothing is captured hovered.
 - **CI green again on Rust 1.100 + pinned toolchain** — `rust-toolchain.toml`
   pins **1.100.0** (clippy + rustfmt) and the workflow installs the same tag, so
   a new upstream stable can't break `main` by itself. Fixed the 1.100 findings:
@@ -40,11 +45,13 @@
   pasting a bitmap while the field is focused) attaches a PNG/JPEG with a
   thumbnail chip and a close button. Clicking the thumbnail opens an animated
   full-screen preview (Esc or the backdrop closes it) with a **Copy image**
-  action; text and images can share one message, and an attached image travels
+  action; sent images also render as clickable thumbnails in the transcript.
+  Text and images can share one message, and an attached image travels
   as an `image` content block to Anthropic (`source.base64`) or OpenAI
   (`image_url` data URL). Image tokens get a small fixed estimate so base64 does
   not blow the input budget, and queued messages keep their images.
-  `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` capture the UI.
+  `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` / `RUSH_DEMO_IMAGE_SENT`
+  capture the UI.
 - **Success messages share the bottom-left pill** - connect, save, config
   export/import and revert now confirm with a sage-coloured check pill in the
   same bottom-left spot as errors (errors stay red/danger). The composer no
