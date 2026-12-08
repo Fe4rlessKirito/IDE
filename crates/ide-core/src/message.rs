@@ -34,6 +34,11 @@ pub enum ContentBlock {
         #[serde(default)]
         is_error: bool,
     },
+    /// An image attached to a user turn (base64 data + MIME type).
+    Image {
+        media_type: String,
+        data: String,
+    },
 }
 
 impl Message {

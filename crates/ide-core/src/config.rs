@@ -559,6 +559,21 @@ impl Config {
         self.providers.iter_mut().find(|p| p.id == id)
     }
 
+    /// Drop obviously test-generated temp projects (`rushd-project-…`) that an
+    /// older test/run persisted. Returns true when anything was removed.
+    pub fn sanitize_projects(&mut self) -> bool {
+        let temp = std::env::temp_dir();
+        let before = self.projects.len();
+        self.projects.retain(|project| {
+            let name = project.name.to_ascii_lowercase();
+            if name.starts_with("rushd-project-") {
+                return false;
+            }
+            !(project.path.starts_with(&temp) && name.starts_with("rush-"))
+        });
+        before != self.projects.len()
+    }
+
     /// Context window (tokens) for `provider_id`/`model`: a `provider/model`
     /// override wins, then the provider's `context_tokens`, then a per-kind
     /// default.
@@ -813,6 +828,22 @@ mod tests {
             config.context_tokens("openrouter", "claude-sonnet-4-5"),
             100_000
         );
+    }
+
+    #[test]
+    fn sanitize_drops_test_temp_projects() {
+        let mut config = Config::default();
+        config.projects.push(crate::project::Project::new(
+            "rushd-project-1-2",
+            std::env::temp_dir().join("rushd-project-1-2"),
+        ));
+        config
+            .projects
+            .push(crate::project::Project::new("real", "C:/real"));
+        assert!(config.sanitize_projects());
+        assert_eq!(config.projects.len(), 1);
+        assert_eq!(config.projects[0].name, "real");
+        assert!(!config.sanitize_projects());
     }
 
     #[test]

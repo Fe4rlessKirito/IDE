@@ -27,5 +27,7 @@ rfd.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 image.workspace = true
+base64.workspace = true
+arboard.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -5,6 +5,9 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
 
+use base64::Engine as _;
+use image::ImageEncoder as _;
+
 use ide_agent::{
     approval_channel, AgentEvent, ApprovalRequest, ChangeLedger, PermissionMode, TaskStatus,
     TodoItem, TokenUsage, Tool,
@@ -81,6 +84,36 @@ struct OpenFile {
 struct Attachment {
     label: String,
     text: String,
+    image: Option<ImageAttachment>,
+}
+
+struct ImageAttachment {
+    media_type: String,
+    /// Base64 of the original image bytes (sent to the provider).
+    data: String,
+    width: usize,
+    height: usize,
+    /// Decoded RGBA (thumbnail + clipboard copy).
+    rgba: Vec<u8>,
+    texture: Option<egui::TextureHandle>,
+}
+
+impl ImageAttachment {
+    fn texture(&mut self, ctx: &egui::Context) -> Option<&egui::TextureHandle> {
+        if self.texture.is_none() {
+            let color =
+                egui::ColorImage::from_rgba_unmultiplied([self.width, self.height], &self.rgba);
+            self.texture = Some(ctx.load_texture(
+                format!(
+                    "attachment-{}-{}x{}",
+                    self.media_type, self.width, self.height
+                ),
+                color,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        self.texture.as_ref()
+    }
 }
 
 /// Fold the user's text and any attachments into one message body the agent
@@ -94,6 +127,9 @@ fn compose_user_message(text: &str, attachments: &[Attachment]) -> String {
         out.push_str(text);
     }
     for attachment in attachments {
+        if attachment.image.is_some() {
+            continue;
+        }
         if !out.is_empty() {
             out.push('\n');
         }
@@ -102,6 +138,38 @@ fn compose_user_message(text: &str, attachments: &[Attachment]) -> String {
             attachment.label, attachment.text
         ));
     }
+    out
+}
+
+/// Decode an image file to RGBA for thumbnails/clipboard copy.
+fn decode_image_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    Some((
+        image.width() as usize,
+        image.height() as usize,
+        image.into_raw(),
+    ))
+}
+
+fn encode_png_base64(width: usize, height: usize, rgba: &[u8]) -> Option<String> {
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(
+            rgba,
+            width as u32,
+            height as u32,
+            image::ExtendedColorType::Rgba8,
+        )
+        .ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
     out
 }
 
@@ -171,13 +239,19 @@ struct Activity {
     done: Option<bool>,
 }
 
-/// A transient message surfaced in the bottom-left corner. Only errors use it
-/// today, so it borrows the danger colour.
+/// A transient message surfaced in the bottom-left corner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToastKind {
+    Error,
+    Success,
+}
+
 struct Toast {
     message: String,
     born: std::time::Instant,
     /// Sticky toasts stay put until dismissed (used by the demo shot).
     sticky: bool,
+    kind: ToastKind,
 }
 
 /// How long a toast lingers before it dismisses itself.
@@ -603,6 +677,8 @@ pub struct RushApp {
 
     chat: Vec<Message>,
     input: String,
+    /// Id of the composer's text field (its global focus ring is suppressed).
+    composer_input_id: Option<egui::Id>,
     streaming: String,
     reasoning: String,
     activity: Vec<Activity>,
@@ -614,7 +690,7 @@ pub struct RushApp {
     mode: AgentMode,
     effort: Effort,
     cancel: Arc<AtomicBool>,
-    queued: Vec<String>,
+    queued: Vec<Message>,
     busy: bool,
     rx: Option<Receiver<UiMsg>>,
     mcp_rx: Option<Receiver<McpResult>>,
@@ -646,6 +722,8 @@ pub struct RushApp {
 
     /// Files attached to the next chat message as context.
     attachments: Vec<Attachment>,
+    /// Attachment index shown in the full-screen image preview.
+    preview_image: Option<usize>,
 
     /// When each dirty file was last mirrored to the crash-safe backup dir.
     last_backup: HashMap<PathBuf, Instant>,
@@ -941,6 +1019,7 @@ impl RushApp {
             recent_models,
             chat: Vec::new(),
             input: String::new(),
+            composer_input_id: None,
             streaming: String::new(),
             reasoning: String::new(),
             activity: Vec::new(),
@@ -970,6 +1049,7 @@ impl RushApp {
             find_request_focus: false,
             pending_selection: None,
             attachments: Vec::new(),
+            preview_image: None,
             last_backup: HashMap::new(),
             pending_restore: crate::backup::scan(),
             status: "ready".into(),
@@ -1428,6 +1508,15 @@ impl RushApp {
                 message: "Couldn’t reach the provider — check the API key for “anthropic”.".into(),
                 born: std::time::Instant::now(),
                 sticky: true,
+                kind: ToastKind::Error,
+            });
+        }
+        if std::env::var_os("RUSH_DEMO_SUCCESS").is_some() {
+            app.toast = Some(Toast {
+                message: "Connected Anthropic".into(),
+                born: std::time::Instant::now(),
+                sticky: true,
+                kind: ToastKind::Success,
             });
         }
         // Open a file with unsaved edits and show the close-confirmation dialog.
@@ -1463,6 +1552,42 @@ impl RushApp {
             }
             app.input = "Summarize the attached file.".into();
             app.attach_active_file();
+        }
+        if std::env::var_os("RUSH_DEMO_IMAGE").is_some() {
+            // A small generated image so shots show the thumbnail UI without
+            // needing a real clipboard/file.
+            let (width, height) = (160usize, 100usize);
+            let mut rgba = Vec::with_capacity(width * height * 4);
+            for y in 0..height {
+                for x in 0..width {
+                    let fx = x as f32 / width as f32;
+                    let fy = y as f32 / height as f32;
+                    let band = if (y / 12) % 2 == 0 { 18.0 } else { 0.0 };
+                    rgba.extend_from_slice(&[
+                        (150.0 + 60.0 * fx + band) as u8,
+                        (80.0 + 50.0 * fy + band * 0.4) as u8,
+                        (60.0 + 35.0 * (1.0 - fx) + band * 0.2) as u8,
+                        255,
+                    ]);
+                }
+            }
+            let data = encode_png_base64(width, height, &rgba).unwrap_or_default();
+            app.attachments.push(Attachment {
+                label: "image.png".into(),
+                text: String::new(),
+                image: Some(ImageAttachment {
+                    media_type: "image/png".into(),
+                    data,
+                    width,
+                    height,
+                    rgba,
+                    texture: None,
+                }),
+            });
+            if std::env::var_os("RUSH_DEMO_IMAGE_PREVIEW").is_some() {
+                app.preview_image = Some(0);
+            }
+            app.input = "What is in this image?".into();
         }
         // Open a synthetic large file to exercise large-file mode.
         if std::env::var_os("RUSH_DEMO_LARGE").is_some() {
@@ -3169,6 +3294,12 @@ impl RushApp {
             Ok(()) => {
                 crate::backup::remove(&path);
                 self.status = format!("saved {}", path.display());
+                self.report_success(format!(
+                    "Saved {}",
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string())
+                ));
                 self.lsp_change_active();
             }
             Err(err) => self.report_error(format!("save failed: {err}")),
@@ -3225,6 +3356,17 @@ impl RushApp {
             message,
             born: std::time::Instant::now(),
             sticky: false,
+            kind: ToastKind::Error,
+        });
+    }
+
+    /// A transient success message in the same bottom-left pill as errors.
+    fn report_success(&mut self, message: impl Into<String>) {
+        self.toast = Some(Toast {
+            message: message.into(),
+            born: std::time::Instant::now(),
+            sticky: false,
+            kind: ToastKind::Success,
         });
     }
 
@@ -3238,17 +3380,33 @@ impl RushApp {
             return;
         }
         self.model_menu_open = false;
-        // Fold any attached files into the message, then clear the chips.
+        // Fold text attachments into the text; images become content blocks.
         let text = compose_user_message(&typed, &self.attachments);
+        let mut content = Vec::new();
+        if !text.is_empty() {
+            content.push(ContentBlock::Text { text });
+        }
+        for attachment in &self.attachments {
+            if let Some(image) = &attachment.image {
+                content.push(ContentBlock::Image {
+                    media_type: image.media_type.clone(),
+                    data: image.data.clone(),
+                });
+            }
+        }
         self.attachments.clear();
+        self.preview_image = None;
         // Busy but listening: queue the message for after the current turn.
         if self.busy {
-            self.queued.push(text);
+            self.queued.push(Message {
+                role: Role::User,
+                content,
+            });
             self.input.clear();
             self.status = format!("queued · {} waiting", self.queued.len());
             return;
         }
-        self.start_turn(text);
+        self.start_turn(content);
     }
 
     /// Attach the active file's current contents to the next message (capped so
@@ -3274,7 +3432,252 @@ impl RushApp {
             text = text.chars().take(MAX_ATTACH_CHARS).collect();
             text.push_str("\n… (truncated)");
         }
-        self.attachments.push(Attachment { label, text });
+        self.attachments.push(Attachment {
+            label,
+            text,
+            image: None,
+        });
+    }
+
+    /// Attach an image file (PNG/JPEG) to the next message.
+    fn attach_image_file(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Images", &["png", "jpg", "jpeg"])
+            .pick_file()
+        else {
+            return;
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.report_error(format!("could not read image: {err}"));
+                return;
+            }
+        };
+        let Some((width, height, rgba)) = decode_image_rgba(&bytes) else {
+            self.report_error("could not decode that image (PNG or JPEG)");
+            return;
+        };
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        let media_type = if extension == "jpg" || extension == "jpeg" {
+            "image/jpeg"
+        } else {
+            "image/png"
+        };
+        let label = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "image".to_string());
+        self.attachments.push(Attachment {
+            label,
+            text: String::new(),
+            image: Some(ImageAttachment {
+                media_type: media_type.to_string(),
+                data: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                width,
+                height,
+                rgba,
+                texture: None,
+            }),
+        });
+    }
+
+    /// If the composer has focus and the clipboard holds an image, attach it
+    /// instead of letting the text widget paste nothing.
+    fn paste_image_if_available(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.composer_input_id else {
+            return;
+        };
+        if !ctx.memory(|memory| memory.has_focus(id)) {
+            return;
+        }
+        let pasting = ctx.input(|input| {
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Paste(_)))
+        });
+        if !pasting {
+            return;
+        }
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            return;
+        };
+        let Ok(image) = clipboard.get_image() else {
+            return;
+        };
+        let Some(data) = encode_png_base64(image.width, image.height, &image.bytes) else {
+            return;
+        };
+        let label = format!(
+            "Image {}",
+            self.attachments
+                .iter()
+                .filter(|attachment| attachment.image.is_some())
+                .count()
+                + 1
+        );
+        self.attachments.push(Attachment {
+            label,
+            text: String::new(),
+            image: Some(ImageAttachment {
+                media_type: "image/png".to_string(),
+                data,
+                width: image.width,
+                height: image.height,
+                rgba: image.bytes.into_owned(),
+                texture: None,
+            }),
+        });
+        // Consume the paste so the text widget does not also receive it.
+        ctx.input_mut(|input| {
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Paste(_)));
+        });
+        self.report_success("Image pasted");
+    }
+
+    /// Full-screen, animated image preview for an attachment.
+    fn image_preview(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.preview_image else {
+            return;
+        };
+        let Some(attachment) = self.attachments.get_mut(index) else {
+            self.preview_image = None;
+            return;
+        };
+        if attachment.image.is_none() {
+            self.preview_image = None;
+            return;
+        }
+        let label = attachment.label.clone();
+        let texture = attachment
+            .image
+            .as_mut()
+            .and_then(|image| image.texture(ctx).cloned());
+        let Some(texture) = texture else {
+            return;
+        };
+        let t = ctx.animate_bool_with_time(egui::Id::new("image-preview-open"), true, 0.18);
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        let screen = ctx.screen_rect();
+        let max = screen.size() * 0.78;
+        let aspect = texture.size()[0] as f32 / texture.size()[1].max(1) as f32;
+        let base = if max.x / max.y > aspect {
+            egui::vec2(max.y * aspect, max.y)
+        } else {
+            egui::vec2(max.x, max.x / aspect)
+        };
+        let size = base * (0.94 + 0.06 * t);
+        let mut close = false;
+        let mut copy = false;
+
+        // Dim the whole window first; the image Area is created afterwards so it
+        // sits on top of this scrim.
+        egui::Area::new(egui::Id::new("image-preview-scrim"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let rect = egui::Rect::from_min_size(screen.min, screen.size());
+                let response = ui.allocate_rect(rect, egui::Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha((180.0 * t) as u8),
+                );
+                if response.clicked() {
+                    close = true;
+                }
+            });
+
+        egui::Area::new(egui::Id::new("image-preview"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let image_rect = egui::Rect::from_center_size(screen.center(), size);
+                // Swallow clicks on the image so the backdrop does not close it.
+                ui.allocate_rect(image_rect, egui::Sense::click());
+                ui.painter().image(
+                    texture.id(),
+                    image_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::from_white_alpha((255.0 * t) as u8),
+                );
+                ui.painter().rect_stroke(
+                    image_rect,
+                    egui::CornerRadius::same(10),
+                    egui::Stroke::new(1.0_f32, theme::BORDER),
+                    egui::StrokeKind::Inside,
+                );
+                let close_rect = egui::Rect::from_min_size(
+                    image_rect.right_top() - egui::vec2(34.0, 0.0),
+                    egui::vec2(34.0, 34.0),
+                );
+                let response = ui.put(
+                    close_rect,
+                    egui::Button::new(egui::RichText::new("×").size(20.0).color(theme::TEXT))
+                        .frame(false),
+                );
+                if response.clicked() {
+                    close = true;
+                }
+                let copy_rect = egui::Rect::from_min_size(
+                    egui::pos2(image_rect.center().x - 52.0, image_rect.bottom() + 12.0),
+                    egui::vec2(104.0, 28.0),
+                );
+                let response = ui.put(
+                    copy_rect,
+                    egui::Button::new(
+                        egui::RichText::new("Copy image")
+                            .size(12.0)
+                            .color(theme::TEXT),
+                    )
+                    .fill(theme::PANEL_ALT)
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .corner_radius(egui::CornerRadius::same(8)),
+                );
+                if response.clicked() {
+                    copy = true;
+                }
+                ui.painter().text(
+                    egui::pos2(image_rect.left(), image_rect.top() - 20.0),
+                    egui::Align2::LEFT_CENTER,
+                    &label,
+                    egui::FontId::proportional(12.0),
+                    theme::MUTED,
+                );
+            });
+
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if copy {
+            if let Some(image) = self
+                .attachments
+                .get(index)
+                .and_then(|attachment| attachment.image.as_ref())
+            {
+                let result = arboard::Clipboard::new().and_then(|mut clipboard| {
+                    clipboard.set_image(arboard::ImageData {
+                        width: image.width,
+                        height: image.height,
+                        bytes: std::borrow::Cow::Owned(image.rgba.clone()),
+                    })
+                });
+                match result {
+                    Ok(()) => self.report_success("Image copied"),
+                    Err(err) => self.report_error(format!("copy failed: {err}")),
+                }
+            }
+        }
+        if close {
+            self.preview_image = None;
+        }
     }
 
     /// The agent's input-token budget: the project/global cap (0 = auto) clamped
@@ -3310,9 +3713,9 @@ impl RushApp {
         }
     }
 
-    fn start_turn(&mut self, text: String) {
+    fn start_turn(&mut self, content: Vec<ContentBlock>) {
         if self.daemon {
-            self.start_turn_daemon(text);
+            self.start_turn_daemon(content);
             return;
         }
         let root = self.active_project_path();
@@ -3341,7 +3744,10 @@ impl RushApp {
             AgentMode::Plan => agent.with_mode(PermissionMode::Plan),
         };
 
-        self.chat.push(Message::user(text));
+        self.chat.push(Message {
+            role: Role::User,
+            content,
+        });
         self.input.clear();
         self.streaming.clear();
         self.reasoning.clear();
@@ -3392,14 +3798,17 @@ impl RushApp {
     /// `RUSH_DAEMON`. Ask-mode approvals round-trip: the daemon surfaces a
     /// pending prompt in `agent_poll`, this thread forwards it to the UI, and the
     /// user's decision goes back as `agent_approve`.
-    fn start_turn_daemon(&mut self, text: String) {
+    fn start_turn_daemon(&mut self, content: Vec<ContentBlock>) {
         self.cancel = Arc::new(AtomicBool::new(false));
         self.approval_rx = None;
         self.pending_approval = None;
         self.daemon_approval_tx = None;
         self.change_ledger.clear();
 
-        self.chat.push(Message::user(text));
+        self.chat.push(Message {
+            role: Role::User,
+            content,
+        });
         self.input.clear();
         self.streaming.clear();
         self.reasoning.clear();
@@ -3711,7 +4120,7 @@ impl RushApp {
 
                     if !self.queued.is_empty() {
                         let next = self.queued.remove(0);
-                        self.start_turn(next);
+                        self.start_turn(next.content);
                     }
                 }
             }
@@ -3964,6 +4373,7 @@ impl RushApp {
         self.review.clear();
         self.refresh_git();
         self.status = format!("reverted {reverted} file(s)");
+        self.report_success(format!("Reverted {reverted} file(s)"));
     }
 
     /// Write the current session to a file the user picks (Markdown or JSON).
@@ -3996,7 +4406,10 @@ impl RushApp {
             return; // cancelled
         };
         match std::fs::write(&path, contents) {
-            Ok(()) => self.status = format!("exported {}", path.display()),
+            Ok(()) => {
+                self.status = format!("exported {}", path.display());
+                self.report_success("Session exported");
+            }
             Err(err) => self.report_error(format!("export failed: {err}")),
         }
     }
@@ -4030,7 +4443,10 @@ impl RushApp {
             return;
         };
         match std::fs::write(&path, json) {
-            Ok(()) => self.status = format!("exported config to {}", path.display()),
+            Ok(()) => {
+                self.status = format!("exported config to {}", path.display());
+                self.report_success("Config exported");
+            }
             Err(err) => self.report_error(format!("config export failed: {err}")),
         }
     }
@@ -4059,6 +4475,7 @@ impl RushApp {
                 self.reduce_motion = prefs.reduce_motion;
                 self.save_config();
                 self.status = format!("imported config from {}", path.display());
+                self.report_success("Config imported");
             }
             Err(err) => self.report_error(format!("config import failed: {err}")),
         }
@@ -6779,11 +7196,15 @@ impl RushApp {
                     .show(ui, |ui| {
                         let mut remove_queue = None;
                         for (index, queued) in self.queued.iter().enumerate() {
+                            let text = queued.text_content();
+                            let text = if text.is_empty() {
+                                "[image]".to_string()
+                            } else {
+                                text
+                            };
                             ui.horizontal(|ui| {
                                 icons::icon(ui, icons::Icon::List, 13.0, theme::MUTED);
-                                ui.label(
-                                    egui::RichText::new(queued).color(theme::MUTED).size(11.5),
-                                );
+                                ui.label(egui::RichText::new(text).color(theme::MUTED).size(11.5));
                                 if icons::icon_button(ui, icons::Icon::Close, 18.0, theme::MUTED)
                                     .clicked()
                                 {
@@ -6820,6 +7241,7 @@ impl RushApp {
 
     /// The composer used both in the docked panel and on the home screen.
     fn composer(&mut self, ui: &mut egui::Ui, compact: bool) {
+        self.paste_image_if_available(ui.ctx());
         egui::Frame::NONE
             .fill(theme::PANEL_ALT)
             .corner_radius(egui::CornerRadius::same(14))
@@ -6827,40 +7249,96 @@ impl RushApp {
             .show(ui, |ui| {
                 if !self.attachments.is_empty() {
                     let mut remove: Option<usize> = None;
+                    let mut preview: Option<usize> = None;
                     ui.horizontal_wrapped(|ui| {
-                        for (index, attachment) in self.attachments.iter().enumerate() {
-                            egui::Frame::NONE
-                                .fill(theme::ELEVATED)
-                                .corner_radius(egui::CornerRadius::same(6))
-                                .inner_margin(egui::Margin::symmetric(6, 2))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        ui.label(
-                                            egui::RichText::new(&attachment.label)
-                                                .color(theme::MUTED)
-                                                .size(11.0),
-                                        );
-                                        if icons::icon_button(
-                                            ui,
-                                            icons::Icon::Close,
-                                            14.0,
-                                            theme::MUTED,
-                                        )
-                                        .clicked()
-                                        {
-                                            remove = Some(index);
+                        for index in 0..self.attachments.len() {
+                            if self.attachments[index].image.is_some() {
+                                let label = self.attachments[index].label.clone();
+                                let texture = self.attachments[index]
+                                    .image
+                                    .as_mut()
+                                    .and_then(|image| image.texture(ui.ctx()).cloned());
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(70.0, 92.0),
+                                    egui::Layout::top_down(egui::Align::Center),
+                                    |ui| {
+                                        if let Some(texture) = texture {
+                                            let response = ui.add(
+                                                egui::Image::new(&texture)
+                                                    .fit_to_exact_size(egui::vec2(62.0, 62.0))
+                                                    .corner_radius(egui::CornerRadius::same(8))
+                                                    .sense(egui::Sense::click()),
+                                            );
+                                            if response.clicked() {
+                                                preview = Some(index);
+                                            }
+                                            response.on_hover_text("Click to expand");
                                         }
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 2.0;
+                                            ui.label(
+                                                egui::RichText::new(shorten(&label, 9))
+                                                    .color(theme::MUTED)
+                                                    .size(9.5),
+                                            );
+                                            if icons::icon_button(
+                                                ui,
+                                                icons::Icon::Close,
+                                                12.0,
+                                                theme::MUTED,
+                                            )
+                                            .clicked()
+                                            {
+                                                remove = Some(index);
+                                            }
+                                        });
+                                    },
+                                );
+                            } else {
+                                let attachment = &self.attachments[index];
+                                egui::Frame::NONE
+                                    .fill(theme::ELEVATED)
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(6, 2))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            ui.label(
+                                                egui::RichText::new(&attachment.label)
+                                                    .color(theme::MUTED)
+                                                    .size(11.0),
+                                            );
+                                            if icons::icon_button(
+                                                ui,
+                                                icons::Icon::Close,
+                                                14.0,
+                                                theme::MUTED,
+                                            )
+                                            .clicked()
+                                            {
+                                                remove = Some(index);
+                                            }
+                                        });
                                     });
-                                });
+                            }
                         }
                     });
                     if let Some(index) = remove {
                         self.attachments.remove(index);
+                        match self.preview_image {
+                            Some(open) if open == index => self.preview_image = None,
+                            Some(open) if open > index => {
+                                self.preview_image = Some(open - 1);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(index) = preview {
+                        self.preview_image = Some(index);
                     }
                     ui.add_space(4.0);
                 }
-                ui.add(
+                let input_response = ui.add(
                     egui::TextEdit::multiline(&mut self.input)
                         .frame(false)
                         // One font, one size across the whole composer. No
@@ -6870,6 +7348,10 @@ impl RushApp {
                         .desired_rows(if compact { 2 } else { 3 })
                         .desired_width(f32::INFINITY),
                 );
+                self.composer_input_id = Some(input_response.id);
+                if std::env::var_os("RUSH_DEMO_FOCUS_COMPOSER").is_some() {
+                    input_response.request_focus();
+                }
                 ui.add_space(4.0);
                 // A fixed-height row so the icon, labels and send button all
                 // share one vertical centre (a plain `horizontal` lets the
@@ -6885,6 +7367,12 @@ impl RushApp {
                             .clicked()
                         {
                             self.attach_active_file();
+                        }
+                        if icons::icon_button(ui, icons::Icon::Image, 24.0, theme::MUTED)
+                            .on_hover_text("Attach an image (or paste one into the message)")
+                            .clicked()
+                        {
+                            self.attach_image_file();
                         }
 
                         // Model selector: a borderless label that gains a soft
@@ -7874,40 +8362,47 @@ impl RushApp {
 
     /// A dismissible error pill pinned to the bottom-left corner. It fades and
     /// then dismisses itself after [`TOAST_LIFETIME`].
-    fn error_pill(&mut self, ctx: &egui::Context) {
-        let (message, age, sticky) = match self.toast.as_ref() {
+    fn toast_pill(&mut self, ctx: &egui::Context) {
+        let (message, age, sticky, kind) = match self.toast.as_ref() {
             Some(toast) => (
                 toast.message.clone(),
                 toast.born.elapsed().as_secs_f32(),
                 toast.sticky,
+                toast.kind,
             ),
             None => return,
         };
-        if !sticky && age >= TOAST_LIFETIME {
+        let lifetime = if kind == ToastKind::Success {
+            4.0
+        } else {
+            TOAST_LIFETIME
+        };
+        if !sticky && age >= lifetime {
             self.toast = None;
             return;
         }
+        let (accent, icon) = match kind {
+            ToastKind::Error => (theme::DANGER, icons::Icon::Alert),
+            ToastKind::Success => (theme::SYN_STRING, icons::Icon::Check),
+        };
 
         // Fade out over the last half second.
         let alpha = if sticky {
             1.0
         } else {
-            ((TOAST_LIFETIME - age) / 0.5).clamp(0.0, 1.0)
+            ((lifetime - age) / 0.5).clamp(0.0, 1.0)
         };
         // Keep the clock ticking so the fade and self-dismiss actually run.
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
 
         let mut dismiss = false;
-        egui::Area::new(egui::Id::new("error-pill"))
+        egui::Area::new(egui::Id::new("toast-pill"))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(16.0, -16.0))
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL_ALT.gamma_multiply(alpha))
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        theme::DANGER.gamma_multiply(alpha),
-                    ))
+                    .stroke(egui::Stroke::new(1.0_f32, accent.gamma_multiply(alpha)))
                     .corner_radius(egui::CornerRadius::same(10))
                     .shadow(egui::Shadow {
                         offset: [0, 10],
@@ -7919,12 +8414,7 @@ impl RushApp {
                     .show(ui, |ui| {
                         ui.set_max_width(430.0);
                         ui.horizontal(|ui| {
-                            icons::icon(
-                                ui,
-                                icons::Icon::Alert,
-                                icons::GLYPH,
-                                theme::DANGER.gamma_multiply(alpha),
-                            );
+                            icons::icon(ui, icon, icons::GLYPH, accent.gamma_multiply(alpha));
                             ui.label(
                                 egui::RichText::new(&message)
                                     .size(12.5)
@@ -8404,6 +8894,7 @@ impl RushApp {
         self.connect_provider = None;
         let name = integration.map(|i| i.name).unwrap_or(id);
         self.status = format!("connected {name}");
+        self.report_success(format!("Connected {name}"));
         // Make it the active provider so its models load into the selector.
         self.provider_id = id.to_string();
         if let Some(default) = integration.map(|i| i.default_model.to_string()) {
@@ -8424,9 +8915,8 @@ impl RushApp {
         let mut collapse_toggle: Option<String> = None;
         let mut toggles: Vec<(String, String, bool)> = Vec::new();
 
-        // Every connected provider's models, grouped by the model vendor
-        // (`anthropic/claude…` under Anthropic even when served by OpenRouter).
-        let mut grouped: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        // Models grouped by the main provider first, then by model vendor.
+        let mut grouped: HashMap<String, HashMap<String, Vec<String>>> = HashMap::new();
         for provider in self.core.provider_ids() {
             let mut models = self.provider_models(&provider);
             models.sort();
@@ -8434,16 +8924,26 @@ impl RushApp {
             for model in models {
                 let vendor = model_vendor(&provider, &model);
                 grouped
+                    .entry(provider.clone())
+                    .or_default()
                     .entry(vendor)
                     .or_default()
-                    .push((provider.clone(), model));
+                    .push(model);
             }
         }
-        let mut groups: Vec<(String, Vec<(String, String)>)> = grouped.into_iter().collect();
-        groups.sort_by(|a, b| a.0.cmp(&b.0));
-        for (_, entries) in &mut groups {
-            entries.sort_by(|a, b| a.1.cmp(&b.1));
-        }
+        type VendorModels = Vec<(String, Vec<String>)>;
+        let mut groups: Vec<(String, VendorModels)> = grouped
+            .into_iter()
+            .map(|(provider, vendors)| {
+                let mut vendors: VendorModels = vendors.into_iter().collect();
+                vendors.sort_by_key(|(vendor, _)| vendor.clone());
+                for (_, models) in &mut vendors {
+                    models.sort();
+                }
+                (provider, vendors)
+            })
+            .collect();
+        groups.sort_by_key(|(provider, _)| pretty_provider(provider));
 
         // Per-model metadata: fetched (exact / normalized) layered over family
         // estimates. Built before the modal so the list can show context,
@@ -8451,23 +8951,25 @@ impl RushApp {
         let meta_map: HashMap<String, ModelMeta> = {
             let config = self.core.config();
             let mut map = HashMap::new();
-            for (_, entries) in &groups {
-                for (provider, model) in entries {
-                    let mut meta = estimated_model_meta(model);
-                    let exact_key = format!("{provider}/{model}");
-                    if let Some(exact) = config.model_meta.get(&exact_key) {
-                        meta.merge(exact);
-                    } else if let Some(normalized) = config
-                        .model_meta
-                        .get(&format!("model/{}", normalize_model(model)))
-                    {
-                        // Cross-provider data: modalities/capabilities only; the
-                        // aggregator's context window may not apply here.
-                        let mut normalized = normalized.clone();
-                        normalized.context_tokens = None;
-                        meta.merge(&normalized);
+            for (provider, vendors) in &groups {
+                for (_, models) in vendors {
+                    for model in models {
+                        let mut meta = estimated_model_meta(model);
+                        let exact_key = format!("{provider}/{model}");
+                        if let Some(exact) = config.model_meta.get(&exact_key) {
+                            meta.merge(exact);
+                        } else if let Some(normalized) = config
+                            .model_meta
+                            .get(&format!("model/{}", normalize_model(model)))
+                        {
+                            // Cross-provider data: modalities/capabilities only;
+                            // the aggregator's context window may not apply here.
+                            let mut normalized = normalized.clone();
+                            normalized.context_tokens = None;
+                            meta.merge(&normalized);
+                        }
+                        map.insert(exact_key, meta);
                     }
-                    map.insert(exact_key, meta);
                 }
             }
             map
@@ -8505,32 +9007,48 @@ impl RushApp {
                 .min_scrolled_height(430.0)
                 .max_height(600.0)
                 .show(ui, |ui| {
-                    for (vendor, entries) in &groups {
-                        let visible: Vec<&(String, String)> = entries
+                    for (provider, vendors) in &groups {
+                        let provider_matches =
+                            q.is_empty() || pretty_provider(provider).to_lowercase().contains(&q);
+                        let visible: Vec<(&String, Vec<&String>)> = vendors
                             .iter()
-                            .filter(|(provider, model)| {
-                                q.is_empty()
-                                    || vendor.to_lowercase().contains(&q)
-                                    || model.to_lowercase().contains(&q)
-                                    || pretty_provider(provider).to_lowercase().contains(&q)
+                            .filter_map(|(vendor, models)| {
+                                let models: Vec<&String> = models
+                                    .iter()
+                                    .filter(|model| {
+                                        provider_matches
+                                            || vendor.to_lowercase().contains(&q)
+                                            || model.to_lowercase().contains(&q)
+                                    })
+                                    .collect();
+                                (!models.is_empty()).then_some((vendor, models))
                             })
                             .collect();
                         if visible.is_empty() {
                             continue;
                         }
-                        let mixed = {
-                            let mut providers = HashSet::new();
-                            for (provider, _) in &visible {
-                                providers.insert(provider.as_str());
-                            }
-                            providers.len() > 1
-                        };
-                        let collapsed = self.manage_collapsed.contains(vendor);
-                        if model_group_header(ui, vendor, visible.len(), collapsed) {
-                            collapse_toggle = Some(vendor.clone());
+                        let total: usize = visible.iter().map(|(_, models)| models.len()).sum();
+                        let key = format!("provider:{provider}");
+                        let collapsed = self.manage_collapsed.contains(&key);
+                        if model_group_header(ui, &pretty_provider(provider), total, collapsed) {
+                            collapse_toggle = Some(key);
                         }
-                        if !collapsed {
-                            for (provider, model) in visible {
+                        if collapsed {
+                            continue;
+                        }
+                        for (vendor, models) in visible {
+                            if vendor != &pretty_provider(provider) {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(26.0);
+                                    ui.label(
+                                        egui::RichText::new(vendor)
+                                            .strong()
+                                            .size(10.0)
+                                            .color(theme::MUTED),
+                                    );
+                                });
+                            }
+                            for model in models {
                                 let hidden = self.core.config().model_hidden(provider, model);
                                 let meta = meta_map.get(&format!("{provider}/{model}"));
                                 let detail = meta
@@ -8569,25 +9087,16 @@ impl RushApp {
                                     })
                                     .unwrap_or_default();
                                 ui.horizontal(|ui| {
-                                    ui.add_space(26.0);
+                                    ui.add_space(38.0);
                                     ui.vertical(|ui| {
-                                        ui.horizontal(|ui| {
-                                            let name = ui.label(
-                                                egui::RichText::new(short_model(model))
-                                                    .size(12.5)
-                                                    .color(theme::TEXT),
-                                            );
-                                            if !detail.is_empty() {
-                                                name.on_hover_text(&detail);
-                                            }
-                                            if mixed {
-                                                ui.label(
-                                                    egui::RichText::new(pretty_provider(provider))
-                                                        .size(9.5)
-                                                        .color(theme::MUTED),
-                                                );
-                                            }
-                                        });
+                                        let name = ui.label(
+                                            egui::RichText::new(short_model(model))
+                                                .size(12.5)
+                                                .color(theme::TEXT),
+                                        );
+                                        if !detail.is_empty() {
+                                            name.on_hover_text(&detail);
+                                        }
                                         if let Some(meta) = meta {
                                             let summary = meta_summary(meta);
                                             if !summary.is_empty() {
@@ -8614,6 +9123,7 @@ impl RushApp {
                                     );
                                 });
                             }
+                            ui.add_space(4.0);
                         }
                         ui.add_space(6.0);
                     }
@@ -9697,11 +10207,12 @@ impl eframe::App for RushApp {
         self.workspace_symbols_window(ctx);
         self.code_actions_window(ctx);
         self.find_bar(ctx);
-        self.error_pill(ctx);
+        self.image_preview(ctx);
+        self.toast_pill(ctx);
 
         // One foreground pass gives every focused control (including custom-
         // painted ones) a visible focus ring for keyboard navigation.
-        paint_focus_ring(ctx);
+        paint_focus_ring(ctx, self.composer_input_id);
 
         // Poll the shell while the terminal tab is visible; egui otherwise
         // sleeps between input events and would never drain the PTY.
@@ -11563,10 +12074,13 @@ fn is_newer_version(candidate: &str, current: &str) -> bool {
 /// is. Many of the app's controls are custom-painted (chat/tool tabs, file and
 /// session rows, composer labels) and give no visual focus hint of their own, so
 /// one foreground pass covers every surface for a keyboard-only walkthrough.
-fn paint_focus_ring(ctx: &egui::Context) {
+fn paint_focus_ring(ctx: &egui::Context, skip: Option<egui::Id>) {
     let Some(id) = ctx.memory(|memory| memory.focused()) else {
         return;
     };
+    if skip == Some(id) {
+        return;
+    }
     let Some(response) = ctx.read_response(id) else {
         return;
     };
@@ -11780,6 +12294,9 @@ fn session_markdown(session: &ide_core::Session) -> String {
                         "tool result"
                     };
                     out.push_str(&format!("*{label}*\n\n```\n{content}\n```\n\n"));
+                }
+                ContentBlock::Image { .. } => {
+                    out.push_str("*image*\n\n");
                 }
             }
         }
@@ -12582,15 +13099,23 @@ fn option_row(ui: &mut egui::Ui, icon: icons::Icon, label: &str, shortcut: &str)
 fn home_action(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
-    if response.hovered() {
+    let hovered = response.hovered();
+    if hovered {
         ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(7), theme::PANEL);
+            .rect_filled(rect, egui::CornerRadius::same(7), theme::PANEL_ALT);
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(7),
+            egui::Stroke::new(1.0_f32, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     icons::paint(
         ui.painter(),
         egui::pos2(rect.left() + 14.0, rect.center().y),
         15.0,
-        theme::MUTED,
+        if hovered { theme::TEXT } else { theme::MUTED },
         icon,
     );
     ui.painter().text(
@@ -12598,7 +13123,7 @@ fn home_action(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(12.0),
-        theme::MUTED,
+        if hovered { theme::TEXT } else { theme::MUTED },
     );
     response.clicked()
 }
@@ -12672,10 +13197,11 @@ fn ghost_button(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
 fn settings_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+    let hovered = response.hovered();
     let bg = if selected {
         theme::ELEVATED
-    } else if response.hovered() {
-        theme::PANEL
+    } else if hovered {
+        theme::PANEL_ALT
     } else {
         egui::Color32::TRANSPARENT
     };
@@ -12683,12 +13209,25 @@ fn settings_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
         ui.painter()
             .rect_filled(rect, egui::CornerRadius::same(7), bg);
     }
+    if hovered {
+        ui.painter().rect_stroke(
+            rect,
+            egui::CornerRadius::same(7),
+            egui::Stroke::new(1.0_f32, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     ui.painter().text(
         egui::pos2(rect.left() + 14.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(13.0),
-        if selected { theme::TEXT } else { theme::MUTED },
+        if selected || hovered {
+            theme::TEXT
+        } else {
+            theme::MUTED
+        },
     );
     response.clicked()
 }
@@ -13504,6 +14043,7 @@ mod tests {
         let attachment = Attachment {
             label: "a.rs".into(),
             text: "fn a() {}".into(),
+            image: None,
         };
         let out = compose_user_message("explain this", std::slice::from_ref(&attachment));
         assert!(out.contains("explain this"));
@@ -13514,6 +14054,39 @@ mod tests {
         assert!(only.starts_with("<attachment"));
         // No attachments returns the text unchanged.
         assert_eq!(compose_user_message("hi", &[]), "hi");
+    }
+
+    #[test]
+    fn image_attachments_are_not_folded_into_text() {
+        let image = Attachment {
+            label: "pasted".into(),
+            text: String::new(),
+            image: Some(ImageAttachment {
+                media_type: "image/png".into(),
+                data: "AAAA".into(),
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 255],
+                texture: None,
+            }),
+        };
+        assert_eq!(
+            compose_user_message("look", std::slice::from_ref(&image)),
+            "look"
+        );
+        assert_eq!(compose_user_message("", &[image]), "");
+    }
+
+    #[test]
+    fn png_round_trip_encodes_and_decodes() {
+        let rgba = vec![255u8, 0, 0, 255, 0, 255, 0, 255];
+        let data = encode_png_base64(2, 1, &rgba).expect("encode");
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .expect("base64");
+        let (width, height, decoded) = decode_image_rgba(&bytes).expect("decode");
+        assert_eq!((width, height), (2, 1));
+        assert_eq!(decoded, rgba);
     }
 
     #[test]
@@ -14057,7 +14630,7 @@ mod tests {
                     if request {
                         response.request_focus();
                     }
-                    paint_focus_ring(ctx);
+                    paint_focus_ring(ctx, None);
                 });
             });
             out.shapes.len()

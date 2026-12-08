@@ -114,7 +114,10 @@ pub struct AgentTool {
 
 impl Core {
     pub fn boot() -> Result<Self, CoreInitError> {
-        let config = Config::load_or_default();
+        let mut config = Config::load_or_default();
+        if config.sanitize_projects() {
+            let _ = config.save();
+        }
         tracing::info!(
             config = %Config::path().display(),
             providers = config.providers.len(),
@@ -131,7 +134,10 @@ impl Core {
     /// owns providers). [`Core::reload_providers`] rebuilds them if an in-process
     /// turn is later needed (e.g. the daemon turns out to be unavailable).
     pub fn boot_thin() -> Result<Self, CoreInitError> {
-        let config = Config::load_or_default();
+        let mut config = Config::load_or_default();
+        if config.sanitize_projects() {
+            let _ = config.save();
+        }
         tracing::info!(
             config = %Config::path().display(),
             providers = config.providers.len(),

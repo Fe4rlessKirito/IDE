@@ -309,10 +309,29 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
         match message.role {
             Role::System => { /* Hoisted into `system` by the caller. */ }
             Role::User => {
-                out.push(json!({
-                    "role": "user",
-                    "content": [{ "type": "text", "text": message.text_content() }]
-                }));
+                let mut content = Vec::new();
+                for block in &message.content {
+                    match block {
+                        ContentBlock::Text { text } if !text.is_empty() => {
+                            content.push(json!({ "type": "text", "text": text }));
+                        }
+                        ContentBlock::Image { media_type, data } => {
+                            content.push(json!({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": data,
+                                }
+                            }));
+                        }
+                        _ => {}
+                    }
+                }
+                if content.is_empty() {
+                    content.push(json!({ "type": "text", "text": message.text_content() }));
+                }
+                out.push(json!({ "role": "user", "content": content }));
             }
             Role::Assistant => {
                 let mut content = Vec::new();
@@ -330,6 +349,7 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
                             }));
                         }
                         ContentBlock::ToolResult { .. } => {}
+                        ContentBlock::Image { .. } => {}
                     }
                 }
                 out.push(json!({ "role": "assistant", "content": content }));
@@ -353,4 +373,33 @@ fn anthropic_messages(messages: &[Message]) -> Vec<Value> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_core::message::Message;
+
+    #[test]
+    fn images_map_to_anthropic_image_blocks() {
+        let message = Message {
+            role: Role::User,
+            content: vec![
+                ContentBlock::Text {
+                    text: "look".into(),
+                },
+                ContentBlock::Image {
+                    media_type: "image/jpeg".into(),
+                    data: "BBBB".into(),
+                },
+            ],
+        };
+        let mapped = anthropic_messages(&[message]);
+        let parts = mapped[0]["content"].as_array().expect("content array");
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[1]["type"], "image");
+        assert_eq!(parts[1]["source"]["type"], "base64");
+        assert_eq!(parts[1]["source"]["media_type"], "image/jpeg");
+        assert_eq!(parts[1]["source"]["data"], "BBBB");
+    }
 }

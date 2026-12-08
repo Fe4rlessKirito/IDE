@@ -548,11 +548,7 @@ impl RequestEstimate {
     pub fn of(request: &ChatRequest) -> Self {
         Self {
             system: estimate_tokens(request.system.as_deref().unwrap_or("")),
-            conversation: request
-                .messages
-                .iter()
-                .map(|message| estimate_tokens(&serde_json::to_string(message).unwrap_or_default()))
-                .sum(),
+            conversation: request.messages.iter().map(message_tokens).sum(),
             tools: request
                 .tools
                 .iter()
@@ -615,7 +611,18 @@ fn cap_tool_result(content: &str) -> String {
 }
 
 fn message_tokens(message: &Message) -> u64 {
-    estimate_tokens(&serde_json::to_string(message).unwrap_or_default())
+    let mut tokens = 0u64;
+    for block in &message.content {
+        match block {
+            // Base64 bytes are not tokens; charge a fixed image estimate
+            // (vision models typically bill a few hundred to ~1.5k).
+            ContentBlock::Image { .. } => tokens += 1_000,
+            other => {
+                tokens += estimate_tokens(&serde_json::to_string(other).unwrap_or_default());
+            }
+        }
+    }
+    tokens + 10
 }
 
 /// Whether a provider error looks like "the request was longer than the model's
@@ -768,5 +775,27 @@ mod tests {
         let view = budgeted_messages(&messages, 10_000);
         assert_eq!(view.len(), 2);
         assert!(!view[0].text_content().contains("omitted"));
+    }
+
+    #[test]
+    fn image_bytes_get_a_small_fixed_token_estimate() {
+        let message = Message {
+            role: Role::User,
+            content: vec![
+                ContentBlock::Text {
+                    text: "look".into(),
+                },
+                ContentBlock::Image {
+                    media_type: "image/png".into(),
+                    data: "A".repeat(200_000),
+                },
+            ],
+        };
+        let tokens = message_tokens(&message);
+        assert!(
+            tokens < 2_000,
+            "base64 bytes must not count as text tokens: {tokens}"
+        );
+        assert!(tokens >= 1_000);
     }
 }

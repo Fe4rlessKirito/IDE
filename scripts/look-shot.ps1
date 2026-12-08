@@ -148,6 +148,16 @@ $env:RUSH_DEMO_ERROR = '1'
 Capture-Rush -Arguments @() -Out 'shot-error.png'
 Remove-Item Env:RUSH_DEMO_ERROR
 
+# Success pill in the same corner.
+$env:RUSH_DEMO_SUCCESS = '1'
+Capture-Rush -Arguments @() -Out 'shot-success.png'
+Remove-Item Env:RUSH_DEMO_SUCCESS
+
+# Focused composer (no accent focus outline around the text field).
+$env:RUSH_DEMO_FOCUS_COMPOSER = '1'
+Capture-Rush -Arguments @() -Out 'shot-composer-focus.png'
+Remove-Item Env:RUSH_DEMO_FOCUS_COMPOSER
+
 # Icon gallery for shape review.
 $env:RUSH_DEMO_ICONS = '1'
 Capture-Rush -Arguments @() -Out 'shot-icons.png'
@@ -177,5 +187,13 @@ Remove-Item Env:RUSH_SETUP_TOOLS
 Remove-Item Env:RUSH_DEMO_AGENT_SETUP
 Remove-Item Env:RUSH_SETUP_STEP
 
+# Composer image attachment + full-screen preview.
+$env:RUSH_DEMO_IMAGE = '1'
+Capture-Rush -Arguments @() -Out 'shot-image-attach.png'
+$env:RUSH_DEMO_IMAGE_PREVIEW = '1'
+Capture-Rush -Arguments @() -Out 'shot-image-preview.png'
+Remove-Item Env:RUSH_DEMO_IMAGE_PREVIEW
+Remove-Item Env:RUSH_DEMO_IMAGE
+
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured home, wide, editor, review, terminal, search, model, integrations, error, icons, dashboard, tabs and agent-setup shots"
+Write-Host "captured home, wide, editor, review, terminal, search, model, integrations, images, error, icons, dashboard, tabs and agent-setup shots"

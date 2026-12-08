@@ -334,7 +334,33 @@ fn openai_tool(tool: &ToolSchema) -> Value {
 fn openai_messages(message: &Message) -> Vec<Value> {
     match message.role {
         Role::System => vec![json!({ "role": "system", "content": message.text_content() })],
-        Role::User => vec![json!({ "role": "user", "content": message.text_content() })],
+        Role::User => {
+            let has_image = message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::Image { .. }));
+            if !has_image {
+                return vec![json!({ "role": "user", "content": message.text_content() })];
+            }
+            let mut parts = Vec::new();
+            for block in &message.content {
+                match block {
+                    ContentBlock::Text { text } if !text.is_empty() => {
+                        parts.push(json!({ "type": "text", "text": text }));
+                    }
+                    ContentBlock::Image { media_type, data } => {
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!("data:{media_type};base64,{data}")
+                            }
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+            vec![json!({ "role": "user", "content": parts })]
+        }
         Role::Assistant => {
             let text = message.text_content();
             let mut tool_calls = Vec::new();
@@ -425,5 +451,26 @@ mod tests {
         let mapped = openai_messages(&message);
         assert_eq!(mapped[0]["role"], "tool");
         assert_eq!(mapped[0]["tool_call_id"], "c1");
+    }
+
+    #[test]
+    fn images_map_to_openai_image_url_parts() {
+        let message = Message {
+            role: Role::User,
+            content: vec![
+                ContentBlock::Text {
+                    text: "look".into(),
+                },
+                ContentBlock::Image {
+                    media_type: "image/png".into(),
+                    data: "AAAA".into(),
+                },
+            ],
+        };
+        let mapped = openai_messages(&message);
+        let parts = mapped[0]["content"].as_array().expect("content array");
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
     }
 }

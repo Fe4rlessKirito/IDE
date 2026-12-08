@@ -6,7 +6,7 @@ Working notes for any agent (human or model) editing **Rush IDE**. This file is 
 them. If a change alters a decision below, edit the relevant section in the same
 commit.
 
-Last updated: 2026-12-07.
+Last updated: 2026-12-08.
 
 ---
 
@@ -28,8 +28,9 @@ remainder is polish on the 1.x line.
 - Icons are hand-authored on a **24×24 grid**, rasterized on a **≥128px canvas**
   and box-downsampled. They must **not look oversized**. Shared stroke is
   **1.5 units** (thinner than the Lucide 2.0 default) — see `icons.rs`.
-- **Errors** appear as a dismissible **error pill bottom-left**. Success/info stay
-  silent (no toasts).
+- **Errors** appear as a dismissible **error pill bottom-left**. **Success**
+  messages use the same bottom-left pill with a sage check (connect, save,
+  export/import, revert); other info stays silent (no toasts).
 - **Dialogs are sticky**: clicking the dimmed backdrop does **not** dismiss a
   dialog (only its X/buttons, or Esc). Dragging the backdrop moves the OS window
   — the scrim covers the borderless title bar, so this is how the window is
@@ -92,7 +93,9 @@ the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
 startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
 with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
-in the composer), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
+in the composer), `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` (an attached
+image and its full-screen preview), `RUSH_DEMO_SUCCESS` (success pill),
+`RUSH_DEMO_FOCUS_COMPOSER` (focused composer, no outline), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
 `RUSH_DEMO_LOGS` (the logs modal), `RUSH_DEMO_AGENT_SETUP` (the agent setup
@@ -153,6 +156,9 @@ redirects the config dir (the harness uses a temp one).
   ProjectSettings`) overrides `default_mode` and `input_budget_tokens` for that
   project (global `UiPrefs` otherwise) and holds `extra_roots`. Loaded in
   `open_project`; the budget is sent to the daemon via `agent_start`.
+  `Config::sanitize_projects()` runs in `Core::boot`/`boot_thin` and drops
+  `rushd-project-…` test projects plus temp `rush-…` paths so harness runs never
+  clutter Home.
 - **Restore open files**: `UiPrefs::open_files` / `active_file` mirror the editor's
   open files whenever that set changes (`persist_open_files` in `open_file` /
   `do_close_file`); `restore_open_files` reopens them at launch (existing text
@@ -188,8 +194,12 @@ redirects the config dir (the harness uses a temp one).
   no scope label, no chevrons, no sliders icon, no filled chips/boxes, and no
   placeholder text. The `+` attaches the **active file**'s contents to the next
   message (a removable chip above the field; the file is wrapped in an
-  `<attachment name="…">` block in the user turn, capped at 24k chars). Attach is
-  file-only for now (selection/file-picker later).
+  `<attachment name="…">` block in the user turn, capped at 24k chars). The
+  `Image` button attaches a PNG/JPEG as a real image block (thumbnail chip,
+  click to expand an animated preview overlay, **Copy image**); pasting a bitmap
+  into the focused composer attaches it too. Images and text can share one turn,
+  and queued messages keep their blocks. Image tokens use a fixed ~1k estimate.
+  Attach is file/image only for now (selection later).
   Everything shares one font/size (14px); model and effort are
   the same muted colour and sit close together, gaining a soft background on hover
   (and while open) as the click affordance. The row is a fixed-height centred
@@ -217,13 +227,13 @@ redirects the config dir (the harness uses a temp one).
   modal of services grouped **Connected / Popular / Services**, with a single
   **API key** field (masked). The key is stored inline in the local config (or
   read from an `api_key_env` for existing configs), then Rush **fetches all of
-  its models and opens Manage models**. Manage models groups the models **by model vendor** (e.g. Anthropic,
-  OpenAI, xAI, Google — an OpenRouter model like `anthropic/claude…` lands under
-  Anthropic, with a small provider tag when several integrations supply the same
-  vendor), collapsible, each with an on/off switch that persists a
-  `provider/model` key in `Config::hidden_models`; hidden models never appear in
-  the normal selector. It proactively fetches model lists for all connected
-  providers.
+  its models and opens Manage models**. Manage models groups **by connected
+  provider first** ("OpenCode", "Anthropic", …), with the **model vendor**
+  (Anthropic, OpenAI, xAI, Google — e.g. an OpenRouter `anthropic/claude…` row)
+  as a small label inside; each row has an on/off switch that persists a
+  `provider/model` key in `Config::hidden_models`, and hidden models never
+  appear in the normal selector. It proactively fetches model lists for all
+  connected providers.
 - **Model metadata**: opening Manage models (or connecting) also fetches the
   public **OpenRouter catalogue** (`/api/v1/models`, no key needed) for context
   windows, input/output modalities, `tools`/`reasoning` support and max output.
@@ -471,6 +481,11 @@ redirects the config dir (the harness uses a temp one).
   file's pre-turn content; **Review → Revert all**
   (or the palette's "Revert agent changes") restores every edited file to that
   base (deleting files the agent created) and reloads open buffers.
+- **Messages can carry images**: `ContentBlock::Image { media_type, data }` maps
+  to Anthropic `image`/`source.base64` and OpenAI `image_url` data URLs. Images
+  ride in the same user `Message` as text; `message_tokens` charges a fixed ~1k
+  per image instead of counting base64 bytes, and the archive/transcript writers
+  render them as `[image]` / `*image*`.
 - **Token usage**: the agent emits `AgentEvent::Usage(TokenUsage)` per request
   (was dropped); the GUI accumulates it into `turn_usage` and shows a compact
   `1.2k in · 318 out` line in the agent header (`last_usage`, reset on chat

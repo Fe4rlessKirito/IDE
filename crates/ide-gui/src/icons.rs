@@ -34,6 +34,7 @@ pub enum Icon {
     Folder,
     FolderPlus,
     File,
+    Image,
     Check,
     List,
     Sliders,
@@ -59,7 +60,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 31] = [
+    pub const ALL: [Icon; 32] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
@@ -70,6 +71,7 @@ impl Icon {
         Icon::Folder,
         Icon::FolderPlus,
         Icon::File,
+        Icon::Image,
         Icon::Check,
         Icon::List,
         Icon::Sliders,
@@ -106,6 +108,7 @@ impl Icon {
             Icon::Folder => "folder",
             Icon::FolderPlus => "folder-plus",
             Icon::File => "file",
+            Icon::Image => "image",
             Icon::Check => "check",
             Icon::List => "list",
             Icon::Sliders => "sliders",
@@ -145,6 +148,7 @@ impl Icon {
             Icon::Folder => "Folder",
             Icon::FolderPlus => "New project",
             Icon::File => "File",
+            Icon::Image => "Image",
             Icon::Check => "Accept",
             Icon::List => "List",
             Icon::Sliders => "Manage models",
@@ -280,6 +284,29 @@ fn primitives(icon: Icon) -> Vec<Prim> {
                 false,
             ),
             Stroke(vec![(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)], false),
+        ],
+        Icon::Image => vec![
+            Stroke(
+                vec![
+                    (3.5, 5.0),
+                    (20.5, 5.0),
+                    (20.5, 19.0),
+                    (3.5, 19.0),
+                    (3.5, 5.0),
+                ],
+                false,
+            ),
+            Stroke(
+                vec![
+                    (3.5, 16.5),
+                    (9.0, 11.5),
+                    (13.0, 15.0),
+                    (16.5, 12.0),
+                    (20.5, 16.0),
+                ],
+                false,
+            ),
+            Disc((16.0, 8.5), 1.5),
         ],
         Icon::Check => vec![Stroke(vec![(5.0, 12.5), (10.0, 17.5), (19.0, 6.5)], false)],
         Icon::List => {

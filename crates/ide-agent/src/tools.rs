@@ -855,6 +855,9 @@ impl Tool for ReadArchiveTool {
                         };
                         out.push_str(&format!("[{label}] {content}\n\n"));
                     }
+                    ContentBlock::Image { .. } => {
+                        out.push_str("[image]\n\n");
+                    }
                 }
             }
         }

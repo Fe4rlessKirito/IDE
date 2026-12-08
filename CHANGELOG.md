@@ -36,6 +36,25 @@
 
 ### Added
 
+- **Image attachments in the composer** - the composer's new image button (or
+  pasting a bitmap while the field is focused) attaches a PNG/JPEG with a
+  thumbnail chip and a close button. Clicking the thumbnail opens an animated
+  full-screen preview (Esc or the backdrop closes it) with a **Copy image**
+  action; text and images can share one message, and an attached image travels
+  as an `image` content block to Anthropic (`source.base64`) or OpenAI
+  (`image_url` data URL). Image tokens get a small fixed estimate so base64 does
+  not blow the input budget, and queued messages keep their images.
+  `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` capture the UI.
+- **Success messages share the bottom-left pill** - connect, save, config
+  export/import and revert now confirm with a sage-coloured check pill in the
+  same bottom-left spot as errors (errors stay red/danger). The composer no
+  longer draws an accent focus outline around its text field.
+- **Manage models groups by provider first** - the outer group is the connected
+  integration ("OpenCode", "Anthropic", ...) with the model vendor as a small
+  label inside, so an aggregator's models stay under that provider.
+- **Test projects are cleaned up** - `Config::sanitize_projects()` drops
+  `rushd-project-...` names and temp `rush-...` entries at boot, so headless
+  test runs no longer reappear on Home.
 - **Model metadata** - opening Manage models (or connecting a provider) fetches
   OpenRouter's public catalogue for context windows, input/output modalities,
   `tools`/`reasoning` support and max output, cached in `Config::model_meta`.
