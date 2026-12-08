@@ -17,6 +17,8 @@
 - **Onboarding tool dropdowns stay clickable** - the Tools card's hover lift is
   a hover-only interaction, so it never consumes clicks meant for an Allow / Ask
   / Deny dropdown; the header still toggles the list.
+- **Expanded tools card no longer highlights** - while the tool list is open the
+  whole-card hover lift is disabled, leaving the list itself as the surface.
 
 ### Tooling
 
@@ -34,6 +36,13 @@
 
 ### Added
 
+- **Integrations manager rebuilt** - the catalog is now a two-pane modal: a
+  searchable list with status dots and one-line service descriptions, grouped
+  Connected / Popular / Services and filterable by All / Connected (N), plus a
+  detail pane with the API-key env var, base URL, default model, rotation,
+  category/Connected pills, and Test connection. Connected providers can be
+  re-saved, removed (two-click confirm), or opened in Manage models, and
+  connecting now honours the edited endpoint/model/rotation.
 - **Context folding + searchable archive** — the agent no longer drops old
   turns. Before each request it groups the transcript by user turn; above
   **92%** of the input budget (configurable) older groups are replaced by a

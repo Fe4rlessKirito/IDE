@@ -130,6 +130,14 @@ $env:RUSH_DEMO_MODEL = '1'
 Capture-Rush -Arguments @() -Out 'shot-model.png'
 Remove-Item Env:RUSH_DEMO_MODEL
 
+# Integrations manager (catalog + selected integration detail).
+$env:RUSH_DEMO_INTEGRATIONS = '1'
+Capture-Rush -Arguments @() -Out 'shot-integrations.png'
+Remove-Item Env:RUSH_DEMO_INTEGRATIONS
+$env:RUSH_DEMO_CONNECT = '1'
+Capture-Rush -Arguments @() -Out 'shot-integrations-connect.png'
+Remove-Item Env:RUSH_DEMO_CONNECT
+
 # Error pill in the bottom-left corner.
 $env:RUSH_DEMO_ERROR = '1'
 Capture-Rush -Arguments @() -Out 'shot-error.png'
@@ -165,4 +173,4 @@ Remove-Item Env:RUSH_DEMO_AGENT_SETUP
 Remove-Item Env:RUSH_SETUP_STEP
 
 Remove-Item Env:RUSH_CONFIG_DIR
-Write-Host "captured home, wide, editor, review, terminal, search, model, error, icons, dashboard, tabs and agent-setup shots"
+Write-Host "captured home, wide, editor, review, terminal, search, model, integrations, error, icons, dashboard, tabs and agent-setup shots"
