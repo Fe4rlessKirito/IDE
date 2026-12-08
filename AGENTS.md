@@ -119,11 +119,18 @@ redirects the config dir (the harness uses a temp one).
 
 1. Kill any running `rush` (Windows exe lock) → `Get-Process rush | Stop-Process`.
 2. Edit → `cargo fmt --all` → build.
-3. Run `scripts/look-shot.ps1` and **actually look at the shots**; crop/zoom with
-   `System.Drawing` when a seam or radius is in question.
+3. Run `scripts/look-shot.ps1` (use `-Only <group>` for the screens you touched)
+   and **actually look at the shots**; crop/zoom with `System.Drawing` when a
+   seam or radius is in question.
 4. `cargo test --workspace` stays green.
 5. Update `CHANGELOG.md` (Unreleased → Changed) **and this file**.
 6. Commit (`git -c core.autocrlf=false commit`) and push `main`.
+
+**During development, don't block on `check-gates.ps1`/`check-perf.ps1`.** They
+are release-time gates: run them when a change touches startup, memory, or editor
+latency, and expect warm-start to miss under heavy background CPU (games,
+recorders). A red startup number on a loaded machine is not a code regression —
+CI's perf gate is the authoritative check.
 
 ## 5. Current UI decisions (living)
 
