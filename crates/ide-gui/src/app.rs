@@ -10700,8 +10700,9 @@ fn setup_tools_panel(
         .response;
 
     // Hover lifts the whole card like the other steps; clicking the header
-    // toggles it. Clicks on the switch or a tool's dropdown are left alone.
-    let card = response.interact(egui::Sense::click());
+    // toggles it. Hover-only so the card never steals clicks from the tool
+    // dropdowns.
+    let card = response.interact(egui::Sense::hover());
     paint_row_hover(ui, &card);
     if let Some(rect) = header_rect {
         // Leave the switch's right-hand area to the switch itself.

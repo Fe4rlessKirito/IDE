@@ -10,10 +10,13 @@
 - **Drag the window with a dialog open** — dragging the dimmed backdrop starts a
   window drag (`ViewportCommand::StartDrag`); the backdrop covers the
   borderless title bar, so this keeps the window movable while a modal is up.
-- **No more daemon console window** — `rushd.exe` is a console-subsystem binary;
+- **No more daemon console window** - `rushd.exe` is a console-subsystem binary;
   the GUI now spawns it (and the `taskkill` used by daemon restarts) with
   `CREATE_NO_WINDOW`, so it runs quietly in the background instead of showing a
   terminal window.
+- **Onboarding tool dropdowns stay clickable** - the Tools card's hover lift is
+  a hover-only interaction, so it never consumes clicks meant for an Allow / Ask
+  / Deny dropdown; the header still toggles the list.
 
 ### Tooling
 
