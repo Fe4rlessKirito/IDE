@@ -5806,78 +5806,13 @@ impl RushApp {
     /// inspected without a live agent (`RUSH_DEMO_MEMORY=1`). Writes to a temp
     /// dir, never into the repo.
     fn seed_demo_memory(&mut self) {
-        use ide_agent::memory::{RememberInput, Vault};
-
         let base = std::env::temp_dir().join(format!("rush-demo-memory-{}", std::process::id()));
         let project = base.join("project");
         let app = base.join("app");
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::create_dir_all(&project);
         let _ = std::fs::create_dir_all(&app);
-
-        let notes: [(&str, &str, &str, &[&str], Vault); 7] = [
-            (
-                "build",
-                "How this workspace builds and ships",
-                "Cargo workspace; `cargo build --release -p ide-gui` is the fast UI loop. Clear stale release rlibs before packaging.",
-                &[],
-                Vault::new(&project),
-            ),
-            (
-                "stale-rlibs",
-                "Stale release rlibs silently drop ide-core changes",
-                "Delete target/release/deps/*ide_core* before a release build.",
-                &["build"],
-                Vault::new(&project),
-            ),
-            (
-                "editor",
-                "Custom rope editor and its perf budget",
-                "Viewport-only layout keeps typing at p95 ~2 ms; large files drop highlighting.",
-                &[],
-                Vault::new(&project),
-            ),
-            (
-                "large-file-mode",
-                "Large files go plain above 2M chars",
-                "No highlighting or minimap past LARGE_FILE_CHARS.",
-                &["editor"],
-                Vault::new(&project),
-            ),
-            (
-                "agent",
-                "The agent loop, approvals and review",
-                "Tools are mode-aware; Ask prompts through the approval gate.",
-                &[],
-                Vault::new(&project),
-            ),
-            (
-                "provider-rotation",
-                "Accounts rotate when a provider returns 429",
-                "Free OpenRouter models share a pool; the turn fails when it cools down.",
-                &["agent"],
-                Vault::new(&project),
-            ),
-            (
-                "past-project",
-                "A previous project's conventions",
-                "Named projects as plain text; app notes are not injected.",
-                &[],
-                Vault::new(&app),
-            ),
-        ];
-        for (title, description, body, hubs, vault) in notes.iter() {
-            let hubs: Vec<String> = hubs.iter().map(|h| h.to_string()).collect();
-            let _ = vault.remember(
-                RememberInput {
-                    title,
-                    description,
-                    body,
-                    hubs: &hubs,
-                },
-                true,
-            );
-        }
+        write_demo_memory(&project, &app);
 
         self.memory_demo_dirs = Some((project, app));
         if std::env::var_os("RUSH_DEMO_MEMORY_GRAPH").is_some() {
@@ -13158,6 +13093,78 @@ fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
+/// Write the sample vault used by `RUSH_DEMO_MEMORY` into `project` and `app`.
+/// Kept pure (no temp-dir setup) so it can be tested directly.
+fn write_demo_memory(project: &Path, app: &Path) {
+    use ide_agent::memory::{RememberInput, Vault};
+
+    let project_vault = Vault::new(project);
+    let app_vault = Vault::new(app);
+    let notes: [(&str, &str, &str, &[&str], &Vault); 7] = [
+        (
+            "build",
+            "How this workspace builds and ships",
+            "Cargo workspace; `cargo build --release -p ide-gui` is the fast UI loop. Clear stale release rlibs before packaging.",
+            &[],
+            &project_vault,
+        ),
+        (
+            "stale-rlibs",
+            "Stale release rlibs silently drop ide-core changes",
+            "Delete target/release/deps/*ide_core* before a release build.",
+            &["build"],
+            &project_vault,
+        ),
+        (
+            "editor",
+            "Custom rope editor and its perf budget",
+            "Viewport-only layout keeps typing at p95 ~2 ms; large files drop highlighting.",
+            &[],
+            &project_vault,
+        ),
+        (
+            "large-file-mode",
+            "Large files go plain above 2M chars",
+            "No highlighting or minimap past LARGE_FILE_CHARS.",
+            &["editor"],
+            &project_vault,
+        ),
+        (
+            "agent",
+            "The agent loop, approvals and review",
+            "Tools are mode-aware; Ask prompts through the approval gate.",
+            &[],
+            &project_vault,
+        ),
+        (
+            "provider-rotation",
+            "Accounts rotate when a provider returns 429",
+            "Free OpenRouter models share a pool; the turn fails when it cools down.",
+            &["agent"],
+            &project_vault,
+        ),
+        (
+            "past-project",
+            "A previous project's conventions",
+            "Named projects as plain text; app notes are not injected.",
+            &[],
+            &app_vault,
+        ),
+    ];
+    for (title, description, body, hubs, vault) in notes.iter() {
+        let hubs: Vec<String> = hubs.iter().map(|h| h.to_string()).collect();
+        let _ = vault.remember(
+            RememberInput {
+                title,
+                description,
+                body,
+                hubs: &hubs,
+            },
+            true,
+        );
+    }
+}
+
 /// Compact token count for the agent header ("1.2k", "842").
 fn fmt_tokens(n: u64) -> String {
     if n >= 1000 {
@@ -14547,6 +14554,38 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn demo_memory_writes_a_navigable_project_and_app_vault() {
+        let base = std::env::temp_dir().join(format!("rush-demo-mem-test-{}", std::process::id()));
+        let project = base.join("project");
+        let app = base.join("app");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+
+        write_demo_memory(&project, &app);
+
+        let project_vault = ide_agent::memory::Vault::new(&project);
+        let app_vault = ide_agent::memory::Vault::new(&app);
+        assert!(project_vault.get("build").is_some());
+        assert!(project_vault.get("stale-rlibs").is_some());
+        assert!(project_vault.get("large-file-mode").is_some());
+        assert!(app_vault.get("past-project").is_some());
+        // App notes never leak into the project vault.
+        assert!(project_vault.get("past-project").is_none());
+
+        // The hub TOC and index were generated.
+        let build = project_vault.get("build").unwrap();
+        assert!(
+            build.body.contains("[[stale-rlibs]]"),
+            "hub lists its member: {}",
+            build.body
+        );
+        assert!(!project_vault.index_block().is_empty());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
