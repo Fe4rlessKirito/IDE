@@ -214,11 +214,10 @@ redirects the config dir (the harness uses a temp one).
   rather than showing an error.
 - **Integrations & model visibility**: the model picker's `+` and Settings'
   **Manage integrations** button open the **Integrations** list — a searchable
-  modal of services grouped **Connected / Popular / Services**, with the API-key
-  env var as the only field. Connecting one adds a `ProviderConfig` with the
-  catalog `base_url`/`default_model` and an `api_key_env` account (the key stays
-  in the environment), then **fetches all of its models and opens Manage
-  models**. Manage models groups the models **by model vendor** (e.g. Anthropic,
+  modal of services grouped **Connected / Popular / Services**, with a single
+  **API key** field (masked). The key is stored inline in the local config (or
+  read from an `api_key_env` for existing configs), then Rush **fetches all of
+  its models and opens Manage models**. Manage models groups the models **by model vendor** (e.g. Anthropic,
   OpenAI, xAI, Google — an OpenRouter model like `anthropic/claude…` lands under
   Anthropic, with a small provider tag when several integrations supply the same
   vendor), collapsible, each with an on/off switch that persists a

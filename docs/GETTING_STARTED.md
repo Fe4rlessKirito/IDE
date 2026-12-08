@@ -25,9 +25,11 @@ release, verifies its SHA-256, and replaces `rush.exe`/`rushd.exe`.
 
 On first run the chat says **Connect a model provider**. Click it (or use the
 composer's model picker → **+**) to open **Integrations**, choose a service
-(OpenRouter, OpenAI, Anthropic, Ollama, …), and paste an API key. The key is read
-from an **environment variable** configured on the integration — it is never
-written into `config.json`.
+(OpenRouter, OpenAI, Anthropic, Ollama, …), and paste its **API key**. The key is
+stored locally in Rush's `config.json` and sent only to that provider; existing
+configurations that use an environment variable (`api_key_env`) keep working.
+After connecting, Rush fetches the provider's models and opens **Manage models**,
+where you can toggle which ones appear in the picker.
 
 Then pick a model in the composer (the model name, bottom-left) and choose an
 effort level (Low/Medium/High) if you like.

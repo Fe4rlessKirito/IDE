@@ -29,7 +29,8 @@ shares with a long-lived daemon.
   characters. `RUSH_TEXT_EDIT=1` falls back to egui's `TextEdit`.
 - **Providers** — OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, Ollama,
   LM Studio, …) and Anthropic, both streaming with tool calls, per-provider
-  rotation and mid-stream failover. Keys come from env vars.
+  rotation and mid-stream failover. API keys are pasted in-app (stored locally in
+  the config) or read from env vars.
 - **Agent** — plan card (`todo_write`), sub-agents (`task`), streaming, stop
   (`Esc`), queued messages, token usage, tool-result capping and a **context
   budget derived from the model's window**. Long chats **fold** older turns into

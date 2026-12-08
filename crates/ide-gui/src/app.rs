@@ -670,7 +670,7 @@ pub struct RushApp {
     integrations_query: String,
     /// Integration id currently selected in the manager's detail pane.
     connect_provider: Option<String>,
-    connect_env: String,
+    connect_key: String,
     /// Manage-models modal (show/hide models in the selector).
     show_model_manager: bool,
     manage_query: String,
@@ -975,7 +975,7 @@ impl RushApp {
             show_integrations: false,
             integrations_query: String::new(),
             connect_provider: None,
-            connect_env: String::new(),
+            connect_key: String::new(),
             show_model_manager: false,
             manage_query: String::new(),
             manage_collapsed: HashSet::new(),
@@ -8082,17 +8082,17 @@ impl RushApp {
         self.integrations_query.clear();
         self.settings_provider = id.to_string();
         if let Some(integration) = find_integration(id) {
-            self.connect_env = self
+            self.connect_key = self
                 .core
                 .provider_config(id)
                 .and_then(|provider| {
                     provider
                         .accounts
                         .first()
-                        .and_then(|account| account.api_key_env.clone())
+                        .and_then(|account| account.api_key.clone())
                 })
-                .unwrap_or_else(|| integration.env.to_string());
-            self.connect_provider = Some(id.to_string());
+                .unwrap_or_default();
+            self.connect_provider = Some(integration.id.to_string());
         } else {
             self.connect_provider = None;
         }
@@ -8111,7 +8111,12 @@ impl RushApp {
             let name = integration
                 .map(|i| i.name.to_string())
                 .unwrap_or_else(|| pretty_provider(&id));
-            let hint = integration.map(|i| i.env.to_string()).unwrap_or_default();
+            let env_name = self.core.provider_config(&id).and_then(|provider| {
+                provider
+                    .accounts
+                    .first()
+                    .and_then(|account| account.api_key_env.clone())
+            });
             let connected = self
                 .core
                 .provider_config(&id)
@@ -8129,24 +8134,29 @@ impl RushApp {
                         .size(11.5),
                 );
                 ui.add_space(12.0);
-                ui.label(
-                    egui::RichText::new("API key environment variable")
-                        .strong()
-                        .size(12.5),
-                );
+                ui.label(egui::RichText::new("API key").strong().size(12.5));
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.connect_env)
-                        .hint_text(&hint)
+                    egui::TextEdit::singleline(&mut self.connect_key)
+                        .password(true)
+                        .hint_text("Paste your API key")
                         .desired_width(f32::INFINITY),
                 );
-                ui.label(
-                    egui::RichText::new(
-                        "Only the variable name is stored. Set the actual key in your \
-                         environment, then relaunch.",
-                    )
-                    .color(theme::MUTED)
-                    .size(10.5),
-                );
+                match &env_name {
+                    Some(env) => ui.label(
+                        egui::RichText::new(format!(
+                            "Currently using {env} from your environment. Paste a key to replace it."
+                        ))
+                        .color(theme::MUTED)
+                        .size(10.5),
+                    ),
+                    None => ui.label(
+                        egui::RichText::new(
+                            "Stored in your local config and sent only to this provider.",
+                        )
+                        .color(theme::MUTED)
+                        .size(10.5),
+                    ),
+                };
                 ui.add_space(12.0);
                 if connected {
                     ui.add_space(4.0);
@@ -8184,7 +8194,7 @@ impl RushApp {
                 self.show_model_manager = true;
                 self.fetch_all_models();
             } else if connect {
-                self.connect_integration(&id, self.connect_env.clone());
+                self.connect_integration(&id, self.connect_key.clone());
                 self.show_integrations = false;
                 self.show_model_manager = true;
                 self.fetch_all_models();
@@ -8202,7 +8212,7 @@ impl RushApp {
 
         // List view.
         let providers = self.core.config().providers.clone();
-        let mut open_connect: Option<(String, String)> = None;
+        let mut open_connect: Option<String> = None;
         let close = modal(ctx, "integrations", "Integrations", width, |ui| {
             ui.label(
                 egui::RichText::new("Connect services so the agent can use them.")
@@ -8246,21 +8256,18 @@ impl RushApp {
                             if !hit(&name, &provider.id) {
                                 continue;
                             }
-                            let env = provider
-                                .accounts
-                                .first()
-                                .and_then(|a| a.api_key_env.clone())
-                                .or_else(|| {
-                                    find_integration(&provider.id).map(|i| i.env.to_string())
-                                })
-                                .unwrap_or_default();
-                            let badge = if env.is_empty() {
-                                "API key".to_string()
-                            } else {
-                                format!("${env}")
+                            let badge = match provider.accounts.first() {
+                                Some(account) if account.api_key.is_some() => "API key".to_string(),
+                                Some(account) => account
+                                    .api_key_env
+                                    .as_deref()
+                                    .filter(|env| !env.is_empty())
+                                    .map(|env| format!("${env}"))
+                                    .unwrap_or_default(),
+                                None => String::new(),
                             };
                             if integration_row(ui, &name, &badge) {
-                                open_connect = Some((provider.id.clone(), env));
+                                open_connect = Some(provider.id.clone());
                             }
                         }
                         ui.add_space(10.0);
@@ -8283,13 +8290,8 @@ impl RushApp {
                         }
                         theme::section_label(ui, label);
                         for integration in rows {
-                            if integration_row(
-                                ui,
-                                integration.name,
-                                &format!("${}", integration.env),
-                            ) {
-                                open_connect =
-                                    Some((integration.id.to_string(), integration.env.into()));
+                            if integration_row(ui, integration.name, "") {
+                                open_connect = Some(integration.id.to_string());
                             }
                         }
                         ui.add_space(10.0);
@@ -8299,32 +8301,43 @@ impl RushApp {
         if close {
             self.show_integrations = false;
         }
-        if let Some((id, env)) = open_connect {
-            self.connect_env = env;
+        if let Some(id) = open_connect {
+            self.connect_key.clear();
             self.open_integrations_for(&id);
         }
     }
 
-    /// Connect a catalog integration by adding a provider + API-key account.
-    fn connect_integration(&mut self, id: &str, env: String) {
-        let env = env.trim().to_string();
-        if env.is_empty() {
-            self.report_error("API key needs an env var name");
+    /// Connect a catalog integration by storing the pasted API key inline.
+    fn connect_integration(&mut self, id: &str, key: String) {
+        let key = key.trim().to_string();
+        let integration = find_integration(id);
+        let existing_key = self
+            .core
+            .provider_config(id)
+            .map(|provider| {
+                provider
+                    .accounts
+                    .iter()
+                    .any(|account| account.resolve_api_key().is_some())
+            })
+            .unwrap_or(false);
+        if key.is_empty() && !existing_key {
+            self.report_error("Paste your API key to connect this provider");
             return;
         }
-        let integration = find_integration(id);
         {
             let cfg = self.core.config_mut();
             if let Some(provider) = cfg.providers.iter_mut().find(|p| p.id == id) {
-                // Reconnecting: keep the user's base URL / default model, only
-                // point the key at the chosen env var.
                 if let Some(account) = provider.accounts.first_mut() {
-                    account.api_key_env = Some(env.clone());
+                    if !key.is_empty() {
+                        account.api_key = Some(key.clone());
+                        account.api_key_env = None;
+                    }
                 } else {
                     let label = integration.map(|i| i.name).unwrap_or(id);
                     provider
                         .accounts
-                        .push(AccountConfig::new(label, env.clone()));
+                        .push(AccountConfig::with_key(label, key.clone()));
                 }
             } else if let Some(i) = integration {
                 let mut provider = ProviderConfig::new(i.id, i.kind);
@@ -8333,7 +8346,7 @@ impl RushApp {
                 provider.rotation = RotationStrategy::Sticky;
                 provider
                     .accounts
-                    .push(AccountConfig::new(i.name, env.clone()));
+                    .push(AccountConfig::with_key(i.name, key.clone()));
                 cfg.providers.push(provider);
             }
         }
@@ -9742,7 +9755,6 @@ struct Integration {
     kind: ProviderKind,
     base_url: &'static str,
     default_model: &'static str,
-    env: &'static str,
     section: IntegrationSection,
 }
 
@@ -9753,7 +9765,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::Anthropic,
         base_url: "https://api.anthropic.com",
         default_model: "claude-sonnet-4-5",
-        env: "ANTHROPIC_API_KEY",
         section: IntegrationSection::Popular,
     },
     Integration {
@@ -9762,7 +9773,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.openai.com/v1",
         default_model: "gpt-4o-mini",
-        env: "OPENAI_API_KEY",
         section: IntegrationSection::Popular,
     },
     Integration {
@@ -9771,7 +9781,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://openrouter.ai/api/v1",
         default_model: "anthropic/claude-sonnet-4.5",
-        env: "OPENROUTER_API_KEY",
         section: IntegrationSection::Popular,
     },
     Integration {
@@ -9780,7 +9789,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
         default_model: "gemini-2.5-flash",
-        env: "GEMINI_API_KEY",
         section: IntegrationSection::Popular,
     },
     Integration {
@@ -9789,7 +9797,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.githubcopilot.com",
         default_model: "gpt-4o",
-        env: "GITHUB_TOKEN",
         section: IntegrationSection::Popular,
     },
     Integration {
@@ -9798,7 +9805,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "http://localhost:11434/v1",
         default_model: "qwen2.5-coder:14b",
-        env: "OLLAMA_API_KEY",
         section: IntegrationSection::Popular,
     },
     Integration {
@@ -9807,7 +9813,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://integrate.api.nvidia.com/v1",
         default_model: "meta/llama-3.1-70b-instruct",
-        env: "NVIDIA_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9816,7 +9821,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://bridge.baseten.co/v1/direct",
         default_model: "meta-llama/Llama-3.1-70B-Instruct",
-        env: "BASETEN_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9825,7 +9829,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.together.xyz/v1",
         default_model: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-        env: "TOGETHER_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9834,7 +9837,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.groq.com/openai/v1",
         default_model: "llama-3.3-70b-versatile",
-        env: "GROQ_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9843,7 +9845,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.deepseek.com/v1",
         default_model: "deepseek-chat",
-        env: "DEEPSEEK_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9852,7 +9853,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.fireworks.ai/inference/v1",
         default_model: "accounts/fireworks/models/llama-v3p1-70b-instruct",
-        env: "FIREWORKS_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9861,7 +9861,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.x.ai/v1",
         default_model: "grok-2-latest",
-        env: "XAI_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9870,7 +9869,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.mistral.ai/v1",
         default_model: "mistral-large-latest",
-        env: "MISTRAL_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9879,7 +9877,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.cerebras.ai/v1",
         default_model: "llama3.1-70b",
-        env: "CEREBRAS_API_KEY",
         section: IntegrationSection::Service,
     },
     Integration {
@@ -9888,7 +9885,6 @@ const INTEGRATIONS: &[Integration] = &[
         kind: ProviderKind::OpenAiCompatible,
         base_url: "https://api.perplexity.ai",
         default_model: "sonar",
-        env: "PERPLEXITY_API_KEY",
         section: IntegrationSection::Service,
     },
 ];

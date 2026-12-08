@@ -78,6 +78,15 @@ impl AccountConfig {
         }
     }
 
+    /// An account that stores the secret inline (the in-app "paste your API
+    /// key" flow) rather than reading an environment variable.
+    pub fn with_key(label: impl Into<String>, api_key: impl Into<String>) -> Self {
+        let mut account = Self::new(label, "");
+        account.api_key = Some(api_key.into());
+        account.api_key_env = None;
+        account
+    }
+
     /// Resolve the actual secret, preferring the env var over an inline value.
     pub fn resolve_api_key(&self) -> Option<String> {
         if let Some(env) = &self.api_key_env {
@@ -659,6 +668,14 @@ mod tests {
         assert!(auto > 20_000 && auto < 32_000, "auto = {auto}");
         assert_eq!(config.usable_input_tokens("anthropic", "x", 100_000), auto);
         assert_eq!(config.usable_input_tokens("anthropic", "x", 8_000), 8_000);
+    }
+
+    #[test]
+    fn inline_api_key_account_resolves() {
+        let account = AccountConfig::with_key("test", "sk-123");
+        assert_eq!(account.api_key.as_deref(), Some("sk-123"));
+        assert!(account.api_key_env.is_none());
+        assert_eq!(account.resolve_api_key().as_deref(), Some("sk-123"));
     }
 
     #[test]

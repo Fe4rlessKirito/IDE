@@ -38,10 +38,11 @@
 
 - **Key-only integrations + vendor-grouped models** - the Integrations list is
   back to the simple searchable catalog (Connected / Popular / Services).
-  Connecting a known service asks only for the API-key env var (no base URL,
-  model or rotation fields); Rush then fetches that provider's models and opens
-  **Manage models**, which groups every connected provider's models **by model
-  vendor** (Anthropic, OpenAI, xAI, Google, …) with a per-model visibility
+  Connecting a known service asks only for the **API key** (masked input, stored
+  locally in `config.json`; existing env-var accounts keep working) — no base
+  URL, model or rotation fields. Rush then fetches that provider's models and
+  opens **Manage models**, which groups every connected provider's models **by
+  model vendor** (Anthropic, OpenAI, xAI, Google, …) with a per-model visibility
   toggle. Models served through an aggregator (`anthropic/claude…` on
   OpenRouter) land in the vendor group, with a small provider tag when several
   integrations supply it.
