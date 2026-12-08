@@ -451,6 +451,11 @@ const SETTINGS_INDEX: &[(&str, &str, SettingsSection)] = &[
         SettingsSection::General,
     ),
     (
+        "Agent memory",
+        "memory notes vault preferences remember forget",
+        SettingsSection::General,
+    ),
+    (
         "Default autonomy mode",
         "plan ask auto permissions approval mode",
         SettingsSection::General,
@@ -565,6 +570,7 @@ enum SidebarTab {
     Tools,
     Diagnostics,
     Outline,
+    Memory,
 }
 
 impl SidebarTab {
@@ -581,6 +587,7 @@ impl SidebarTab {
             SidebarTab::Browser => "Browser",
             SidebarTab::Diagnostics => "Problems",
             SidebarTab::Outline => "Outline",
+            SidebarTab::Memory => "Memory",
         }
     }
 
@@ -596,6 +603,7 @@ impl SidebarTab {
             SidebarTab::Browser => icons::Icon::Globe,
             SidebarTab::Diagnostics => icons::Icon::Alert,
             SidebarTab::Outline => icons::Icon::List,
+            SidebarTab::Memory => icons::Icon::Branch,
         }
     }
 }
@@ -860,6 +868,11 @@ pub struct RushApp {
     terminal_scroll: usize,
     /// The agent's task plan for the active chat (from `todo_write`).
     plan: Vec<TodoItem>,
+    /// The Memory tools tab (project + app vault, list or graph).
+    memory_view: crate::memory_view::MemoryPanel,
+    /// Where the memory tab reads from when `RUSH_DEMO_MEMORY` seeds sample
+    /// notes (kept out of the repo so demos never dirty the working tree).
+    memory_demo_dirs: Option<(PathBuf, PathBuf)>,
 
     /// Side-panel slide animation: 0 = hidden, 1 = fully open.
     panel_anim: f32,
@@ -1178,6 +1191,8 @@ impl RushApp {
             show_extras: true,
             terminal_scroll: 0,
             plan: Vec::new(),
+            memory_view: crate::memory_view::MemoryPanel::default(),
+            memory_demo_dirs: None,
             panel_anim: 1.0,
             panel_open_width: 380.0,
             reduce_motion: false,
@@ -1608,6 +1623,9 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_DIFF").is_some() {
             app.open_tool_tab(SidebarTab::Review);
+        }
+        if std::env::var_os("RUSH_DEMO_MEMORY").is_some() {
+            app.seed_demo_memory();
         }
         if std::env::var_os("RUSH_DEMO_ERROR").is_some() {
             app.toast = Some(Toast {
@@ -5784,6 +5802,91 @@ impl RushApp {
         self.open_file(path);
     }
 
+    /// Seed a synthetic memory vault so the Memory tab's list and graph can be
+    /// inspected without a live agent (`RUSH_DEMO_MEMORY=1`). Writes to a temp
+    /// dir, never into the repo.
+    fn seed_demo_memory(&mut self) {
+        use ide_agent::memory::{RememberInput, Vault};
+
+        let base = std::env::temp_dir().join(format!("rush-demo-memory-{}", std::process::id()));
+        let project = base.join("project");
+        let app = base.join("app");
+        let _ = std::fs::remove_dir_all(&base);
+        let _ = std::fs::create_dir_all(&project);
+        let _ = std::fs::create_dir_all(&app);
+
+        let notes: [(&str, &str, &str, &[&str], Vault); 7] = [
+            (
+                "build",
+                "How this workspace builds and ships",
+                "Cargo workspace; `cargo build --release -p ide-gui` is the fast UI loop. Clear stale release rlibs before packaging.",
+                &[],
+                Vault::new(&project),
+            ),
+            (
+                "stale-rlibs",
+                "Stale release rlibs silently drop ide-core changes",
+                "Delete target/release/deps/*ide_core* before a release build.",
+                &["build"],
+                Vault::new(&project),
+            ),
+            (
+                "editor",
+                "Custom rope editor and its perf budget",
+                "Viewport-only layout keeps typing at p95 ~2 ms; large files drop highlighting.",
+                &[],
+                Vault::new(&project),
+            ),
+            (
+                "large-file-mode",
+                "Large files go plain above 2M chars",
+                "No highlighting or minimap past LARGE_FILE_CHARS.",
+                &["editor"],
+                Vault::new(&project),
+            ),
+            (
+                "agent",
+                "The agent loop, approvals and review",
+                "Tools are mode-aware; Ask prompts through the approval gate.",
+                &[],
+                Vault::new(&project),
+            ),
+            (
+                "provider-rotation",
+                "Accounts rotate when a provider returns 429",
+                "Free OpenRouter models share a pool; the turn fails when it cools down.",
+                &["agent"],
+                Vault::new(&project),
+            ),
+            (
+                "past-project",
+                "A previous project's conventions",
+                "Named projects as plain text; app notes are not injected.",
+                &[],
+                Vault::new(&app),
+            ),
+        ];
+        for (title, description, body, hubs, vault) in notes.iter() {
+            let hubs: Vec<String> = hubs.iter().map(|h| h.to_string()).collect();
+            let _ = vault.remember(
+                RememberInput {
+                    title,
+                    description,
+                    body,
+                    hubs: &hubs,
+                },
+                true,
+            );
+        }
+
+        self.memory_demo_dirs = Some((project, app));
+        if std::env::var_os("RUSH_DEMO_MEMORY_GRAPH").is_some() {
+            self.memory_view.graph = true;
+        }
+        self.memory_view.invalidate();
+        self.open_tool_tab(SidebarTab::Memory);
+    }
+
     /// Seed a synthetic diff so the review surface can be inspected without a
     /// live agent (`RUSH_DEMO_REVIEW=1`).
     fn seed_demo_review(&mut self) {
@@ -5829,6 +5932,7 @@ impl RushApp {
             "Source control",
             "Problems",
             "Outline",
+            "Memory",
             "Go to definition",
             "Find references",
             "Go to type definition",
@@ -5893,6 +5997,7 @@ impl RushApp {
             "Source control" => self.open_tool_tab(SidebarTab::Git),
             "Problems" => self.open_tool_tab(SidebarTab::Diagnostics),
             "Outline" => self.open_tool_tab(SidebarTab::Outline),
+            "Memory" => self.open_tool_tab(SidebarTab::Memory),
             "Go to definition" => self.request_definition(),
             "Find references" => self.request_references(),
             "Go to type definition" => self.request_type_definition(),
@@ -6377,6 +6482,7 @@ impl RushApp {
                         Some(SidebarTab::Browser) => self.browser_content(ui),
                         Some(SidebarTab::Diagnostics) => self.diagnostics_content(ui),
                         Some(SidebarTab::Outline) => self.outline_content(ui),
+                        Some(SidebarTab::Memory) => self.memory_content(ui),
                         None => {
                             ui.add_space(8.0);
                             ui.label(
@@ -6463,6 +6569,9 @@ impl RushApp {
                     }
                     if option_row(ui, icons::Icon::Folder, "Explorer", "CTRL ALT E") {
                         open_file = true;
+                    }
+                    if option_row(ui, icons::Icon::Branch, "Memory", "CTRL ALT M") {
+                        chosen = Some(SidebarTab::Memory);
                     }
                 },
             );
@@ -7073,6 +7182,21 @@ impl RushApp {
         if let Some((path, line)) = jump {
             self.open_file(path);
             self.pending_goto_line = Some(line);
+        }
+    }
+
+    /// The Memory tools tab: the project/app vault list or its graph. Clicking a
+    /// note opens it in the editor; the agent writes notes with `remember`.
+    fn memory_content(&mut self, ui: &mut egui::Ui) {
+        let (project, app) = match &self.memory_demo_dirs {
+            Some((project, app)) => (project.clone(), app.clone()),
+            None => (
+                ide_agent::memory::project_vault_dir(&self.active_project_path()),
+                ide_agent::memory::app_vault_dir(&ide_core::config::Config::dir()),
+            ),
+        };
+        if let Some(path) = self.memory_view.ui(ui, &project, &app) {
+            self.open_file(path);
         }
     }
 
@@ -9721,6 +9845,12 @@ impl RushApp {
             "Lets Diff and Browser use the gh CLI and git credentials you are signed in with.",
             &mut prefs.github_consent,
         );
+        self.settings_toggle_row(
+            ui,
+            "Agent memory",
+            "Lets the agent keep project notes (committed) and app-wide preferences. Off removes the memory tools and skips the prompt block.",
+            &mut prefs.memory,
+        );
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
@@ -10016,6 +10146,7 @@ impl RushApp {
             ("Ctrl+Alt+B", "Toggle the browser tab"),
             ("Ctrl+Alt+T", "Toggle the terminal tab"),
             ("Ctrl+Alt+E", "Toggle the explorer tab"),
+            ("Ctrl+Alt+M", "Open the memory tab"),
             ("Ctrl+Alt+H", "Hover at the cursor"),
             ("F12", "Go to definition"),
             ("Ctrl+F12", "Go to type definition"),
@@ -10567,6 +10698,10 @@ impl eframe::App for RushApp {
         }
         if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::E)) {
             self.focus_explorer();
+            self.show_home = false;
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::M)) {
+            self.open_tool_tab(SidebarTab::Memory);
             self.show_home = false;
         }
         // Shift+Tab cycles autonomy mode (as in Claude Code / Cursor).

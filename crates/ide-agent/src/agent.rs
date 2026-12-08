@@ -141,6 +141,7 @@ impl Agent {
                 archive: Some(archive.clone()),
                 symbols: Some(Arc::new(std::sync::Mutex::new(SymbolIndex::new(root)))),
                 skills: Vec::new(),
+                app_memory: None,
             },
             archive,
             cancel: None,
@@ -198,6 +199,13 @@ impl Agent {
     /// Skills listed in the system prompt, loadable with the `read_skill` tool.
     pub fn with_skills(mut self, skills: Vec<SkillRef>) -> Self {
         self.context.skills = skills;
+        self
+    }
+
+    /// App-wide memory directory (`<config>/memory`). Without it the `app` and
+    /// `preference` scopes report that they are unavailable.
+    pub fn with_app_memory(mut self, dir: Option<std::path::PathBuf>) -> Self {
+        self.context.app_memory = dir;
         self
     }
 

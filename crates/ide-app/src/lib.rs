@@ -63,9 +63,13 @@ fn apply_tool_permissions(registry: &mut ide_agent::ToolRegistry, config: &Confi
 }
 
 /// The agent's system prompt: base instructions, the skill catalog (loaded on
-/// demand with `read_skill`) and a pointer to connected MCP servers (their
-/// tools are discovered, not all injected).
-fn agent_system_prompt(skills: &SkillSet, servers: &[ide_core::config::McpServerConfig]) -> String {
+/// demand with `read_skill`), a pointer to connected MCP servers (their tools
+/// are discovered, not all injected) and the memory block.
+fn agent_system_prompt(
+    skills: &SkillSet,
+    servers: &[ide_core::config::McpServerConfig],
+    memory: &str,
+) -> String {
     let mut system = String::from(
         "You are a coding agent inside Rush IDE. Use the provided tools to inspect and edit \
          the workspace. Prefer small, verifiable changes and explain what you did. For \
@@ -100,6 +104,7 @@ fn agent_system_prompt(skills: &SkillSet, servers: &[ide_core::config::McpServer
         system.push_str(&servers.join("\n"));
         system.push('\n');
     }
+    system.push_str(memory);
     system
 }
 
@@ -627,6 +632,7 @@ impl Core {
         let rotating = Arc::new(RotatingProvider::new(client, runtime.pool.clone()));
         let base = self.tools.clone();
         let model: String = model.into();
+        let root: PathBuf = root.into();
 
         // The top-level agent also gets the `task` tool so it can delegate a
         // self-contained subtask; sub-agents share `base` and therefore cannot
@@ -648,9 +654,21 @@ impl Core {
             registry.remove("search_symbols");
             registry.remove("read_symbol");
         }
+        if !self.config.ui.memory {
+            registry.remove("remember");
+            registry.remove("forget");
+            registry.remove("read_note");
+            registry.remove("search_memory");
+        }
         let registry = Arc::new(registry);
 
-        let system = agent_system_prompt(&self.skills, &self.config.mcp_servers);
+        let config_dir = Config::dir();
+        let memory_block = if self.config.ui.memory {
+            ide_agent::memory::prompt_block(&root, &config_dir)
+        } else {
+            String::new()
+        };
+        let system = agent_system_prompt(&self.skills, &self.config.mcp_servers, &memory_block);
 
         let skills: Vec<ide_agent::SkillRef> = self
             .skills
@@ -667,7 +685,12 @@ impl Core {
             Agent::new(rotating, registry, model, root)
                 .with_system(system)
                 .with_skills(skills)
-                .with_symbol_index(self.config.ui.symbol_index),
+                .with_symbol_index(self.config.ui.symbol_index)
+                .with_app_memory(if self.config.ui.memory {
+                    Some(ide_agent::memory::memory_dir(&config_dir))
+                } else {
+                    None
+                }),
         )
     }
 
@@ -1060,7 +1083,7 @@ mod tests {
             server("hidden", false, Some("should not be listed")),
         ];
 
-        let prompt = agent_system_prompt(&skills, &servers);
+        let prompt = agent_system_prompt(&skills, &servers, "");
         assert!(prompt.contains("demo-skill: Review Rust code."), "{prompt}");
         assert!(prompt.contains("read_skill"), "{prompt}");
         assert!(
@@ -1071,6 +1094,45 @@ mod tests {
         assert!(prompt.contains("search_mcp_tools"), "{prompt}");
         assert!(prompt.contains("search_symbols"), "{prompt}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn system_prompt_appends_the_memory_block_verbatim() {
+        let prompt = agent_system_prompt(&SkillSet::default(), &[], "\n\nMemory: X");
+        assert!(prompt.contains("Memory: X"), "{prompt}");
+        assert!(
+            prompt.contains("todo_write"),
+            "base prompt is kept: {prompt}"
+        );
+        let without = agent_system_prompt(&SkillSet::default(), &[], "");
+        assert!(!without.contains("Memory: X"));
+    }
+
+    #[test]
+    fn builtins_expose_memory_tools_with_the_right_permissions() {
+        let registry = ide_agent::ToolRegistry::with_builtins();
+        for name in ["remember", "forget", "read_note", "search_memory"] {
+            assert!(registry.get(name).is_some(), "{name} is registered");
+        }
+        assert_eq!(registry.permission("remember"), ide_agent::Permission::Ask);
+        assert_eq!(registry.permission("forget"), ide_agent::Permission::Ask);
+        assert_eq!(
+            registry.permission("read_note"),
+            ide_agent::Permission::Allow
+        );
+        assert_eq!(
+            registry.permission("search_memory"),
+            ide_agent::Permission::Allow
+        );
+    }
+
+    #[test]
+    fn memory_is_enabled_by_default() {
+        let prefs = ide_core::config::UiPrefs::default();
+        assert!(prefs.memory);
+        let json = serde_json::to_string(&prefs).unwrap();
+        let back: ide_core::config::UiPrefs = serde_json::from_str(&json).unwrap();
+        assert!(back.memory);
     }
 
     #[test]

@@ -41,6 +41,19 @@
 
 ### Added
 
+- **Agent memory ("second brain")** — durable, curated Markdown notes the agent
+  writes and reads, in three stores: **preferences** (`<config>/memory/preferences.md`,
+  injected in full), a **project vault** (`<root>/.rush/memory/`, committed,
+  `index.md` injected with a size cap) and an **app vault**
+  (`<config>/memory/vault/`, never injected, reached with `search_memory`). Notes
+  are linked Obsidian-style with `[[slug]]`; hubs are just notes that members list
+  in `hubs:`, and each hub's `## Notes` TOC plus `index.md` are regenerated
+  between sentinel comments while authored prose is preserved. Four tools:
+  `remember`/`forget` (**Ask**, and recorded in the change ledger so Review can
+  revert them), `read_note`/`search_memory` (**Allow**). A **Memory** tools tab
+  (Ctrl+Alt+M) lists the project or app vault and draws a deterministic read-only
+  graph of hubs, members and `[[refs]]`. `UiPrefs::memory` (on by default) removes
+  the tools and skips the prompt block when off.
 - **Diff shows agent changes live + GitHub** - the Diff tab now rebuilds from the
   change ledger as the agent edits (before the turn's review modal), shows the
   current branch/remote and a **GitHub** button. The first GitHub action asks

@@ -307,6 +307,10 @@ pub struct UiPrefs {
     /// so the agent can search symbols instead of reading whole files.
     #[serde(default = "default_true")]
     pub symbol_index: bool,
+    /// Durable agent memory: a committed project vault (`.rush/memory`), an
+    /// app-wide preferences file and a searchable app vault.
+    #[serde(default = "default_true")]
+    pub memory: bool,
     /// The first-run "Agent setup" panel has been shown.
     #[serde(default)]
     pub agent_setup_seen: bool,
@@ -457,6 +461,7 @@ impl Default for UiPrefs {
             fold_target_pct: default_fold_target(),
             keep_recent_groups: default_keep_groups(),
             symbol_index: true,
+            memory: true,
             agent_setup_seen: false,
             agent_setup_step: 0,
             github_consent: false,

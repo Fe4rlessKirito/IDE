@@ -7,6 +7,7 @@ pub mod agent;
 pub mod archive;
 pub mod changes;
 pub mod mcp;
+pub mod memory;
 pub mod plan;
 pub mod symbols;
 pub mod tools;

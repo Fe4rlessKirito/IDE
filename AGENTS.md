@@ -91,7 +91,8 @@ connect sub-view), `RUSH_DEMO_MODELS` (Manage models), `RUSH_DEMO_PLAN` (task
 plan card), `RUSH_DEMO_NEWPROJECT` (new-project naming dialog), `RUSH_DEMO_PROBLEMS`
 (Problems tab with sample diagnostics), `RUSH_DEMO_OUTLINE` (Outline tab with
 sample symbols), `RUSH_DEMO_MINIMAP` (editor with a minimap + sample
-diagnostics), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
+diagnostics), `RUSH_DEMO_MEMORY` (Memory tab seeded with a temp project/app
+vault), `RUSH_DEMO_FILES` (repo root as the project, a nested file open, so
 the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
 startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
@@ -568,6 +569,20 @@ CI's perf gate is the authoritative check.
   `McpServerConfig::description`) in the system prompt as pointers to
   `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`; not every schema
   is injected.
+- **Agent memory** (`ide-agent::memory`, see `docs/MEMORY.md`) is three plain
+  Markdown stores: **preferences** (`<config>/memory/preferences.md`, injected,
+  1k/20-item cap), the **project vault** (`<root>/.rush/memory/`, committed,
+  `index.md` injected with a 1.5k cap) and the **app vault**
+  (`<config>/memory/vault/`, never injected). Notes are `[[slug]]`-linked; a
+  note's `hubs:` list is its declared membership, and each hub's `## Notes` TOC
+  plus `index.md` are regenerated between `<!-- members -->` / `<!-- hubs -->`
+  sentinels so authored prose is preserved. Tools: `remember`/`forget` (**Ask**,
+  ledger-recorded so Review reverts them), `read_note`/`search_memory`
+  (**Allow**). `Core::agent` sets `ToolContext.app_memory` and appends
+  `memory::prompt_block(root, config_dir)` to the system prompt; `UiPrefs::memory`
+  (default on) removes the tools and the block when off. The **Memory** tools tab
+  (`memory_view.rs`, Ctrl+Alt+M) lists project/app and draws a deterministic,
+  read-only graph; `RUSH_DEMO_MEMORY` seeds a temp vault (never the repo).
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen` / `agent_setup_step`): steps
   are ordered **Code map → Conversation memory → Tools & MCP** (tools always

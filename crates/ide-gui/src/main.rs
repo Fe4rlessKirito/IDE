@@ -9,6 +9,7 @@ mod icons;
 mod logbuf;
 mod lsp;
 mod markdown;
+mod memory_view;
 mod onboarding;
 mod theme;
 
