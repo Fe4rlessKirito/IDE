@@ -34,6 +34,26 @@ pub enum Icon {
     Folder,
     FolderPlus,
     File,
+    FileJson,
+    FileYaml,
+    FilePython,
+    FileHtml,
+    FileCss,
+    FileJs,
+    FileTs,
+    FileRust,
+    FileMarkdown,
+    FileShell,
+    FileConfig,
+    FileCLike,
+    FileSql,
+    FileXml,
+    FileLock,
+    FileLog,
+    FileText,
+    FileCsv,
+    FileGo,
+    FileRuby,
     Image,
     Check,
     List,
@@ -60,7 +80,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 32] = [
+    pub const ALL: [Icon; 52] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
@@ -71,6 +91,26 @@ impl Icon {
         Icon::Folder,
         Icon::FolderPlus,
         Icon::File,
+        Icon::FileJson,
+        Icon::FileYaml,
+        Icon::FilePython,
+        Icon::FileHtml,
+        Icon::FileCss,
+        Icon::FileJs,
+        Icon::FileTs,
+        Icon::FileRust,
+        Icon::FileMarkdown,
+        Icon::FileShell,
+        Icon::FileConfig,
+        Icon::FileCLike,
+        Icon::FileSql,
+        Icon::FileXml,
+        Icon::FileLock,
+        Icon::FileLog,
+        Icon::FileText,
+        Icon::FileCsv,
+        Icon::FileGo,
+        Icon::FileRuby,
         Icon::Image,
         Icon::Check,
         Icon::List,
@@ -108,6 +148,26 @@ impl Icon {
             Icon::Folder => "folder",
             Icon::FolderPlus => "folder-plus",
             Icon::File => "file",
+            Icon::FileJson => "file-json",
+            Icon::FileYaml => "file-yaml",
+            Icon::FilePython => "file-python",
+            Icon::FileHtml => "file-html",
+            Icon::FileCss => "file-css",
+            Icon::FileJs => "file-js",
+            Icon::FileTs => "file-ts",
+            Icon::FileRust => "file-rust",
+            Icon::FileMarkdown => "file-markdown",
+            Icon::FileShell => "file-shell",
+            Icon::FileConfig => "file-config",
+            Icon::FileCLike => "file-c",
+            Icon::FileSql => "file-sql",
+            Icon::FileXml => "file-xml",
+            Icon::FileLock => "file-lock",
+            Icon::FileLog => "file-log",
+            Icon::FileText => "file-text",
+            Icon::FileCsv => "file-csv",
+            Icon::FileGo => "file-go",
+            Icon::FileRuby => "file-ruby",
             Icon::Image => "image",
             Icon::Check => "check",
             Icon::List => "list",
@@ -148,6 +208,26 @@ impl Icon {
             Icon::Folder => "Folder",
             Icon::FolderPlus => "New project",
             Icon::File => "File",
+            Icon::FileJson => "JSON file",
+            Icon::FileYaml => "YAML file",
+            Icon::FilePython => "Python file",
+            Icon::FileHtml => "HTML file",
+            Icon::FileCss => "CSS file",
+            Icon::FileJs => "JavaScript file",
+            Icon::FileTs => "TypeScript file",
+            Icon::FileRust => "Rust file",
+            Icon::FileMarkdown => "Markdown file",
+            Icon::FileShell => "Shell script",
+            Icon::FileConfig => "Config file",
+            Icon::FileCLike => "C file",
+            Icon::FileSql => "SQL file",
+            Icon::FileXml => "XML file",
+            Icon::FileLock => "Lock file",
+            Icon::FileLog => "Log file",
+            Icon::FileText => "Text file",
+            Icon::FileCsv => "CSV file",
+            Icon::FileGo => "Go file",
+            Icon::FileRuby => "Ruby file",
             Icon::Image => "Image",
             Icon::Check => "Accept",
             Icon::List => "List",
@@ -172,6 +252,41 @@ impl Icon {
             Icon::Restore => "Restore",
         }
     }
+
+    /// The glyph for a file name, chosen by extension. Falls back to the plain
+    /// page for unknown types.
+    pub fn for_file(name: &str) -> Icon {
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        match extension.as_str() {
+            "json" | "jsonc" | "json5" => Icon::FileJson,
+            "yaml" | "yml" => Icon::FileYaml,
+            "py" | "pyi" | "pyw" => Icon::FilePython,
+            "html" | "htm" | "xhtml" => Icon::FileHtml,
+            "css" | "scss" | "sass" | "less" => Icon::FileCss,
+            "js" | "mjs" | "cjs" | "jsx" => Icon::FileJs,
+            "ts" | "tsx" | "mts" | "cts" => Icon::FileTs,
+            "rs" => Icon::FileRust,
+            "md" | "markdown" | "mdx" => Icon::FileMarkdown,
+            "sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" => Icon::FileShell,
+            "toml" | "ini" | "cfg" | "conf" | "properties" => Icon::FileConfig,
+            "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hxx" => Icon::FileCLike,
+            "sql" => Icon::FileSql,
+            "xml" | "xsl" | "xslt" | "xaml" | "plist" => Icon::FileXml,
+            "lock" => Icon::FileLock,
+            "log" => Icon::FileLog,
+            "txt" | "text" | "rst" => Icon::FileText,
+            "csv" | "tsv" => Icon::FileCsv,
+            "go" => Icon::FileGo,
+            "rb" | "rake" | "gemspec" => Icon::FileRuby,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "tif" | "tiff" => {
+                Icon::Image
+            }
+            _ => Icon::File,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +309,31 @@ enum Prim {
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<(f32, f32)> {
     vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+}
+
+/// The shared page outline (body + folded corner) for file-type glyphs.
+fn page() -> Vec<Prim> {
+    vec![
+        Prim::Stroke(
+            vec![
+                (6.0, 3.0),
+                (14.0, 3.0),
+                (19.0, 8.0),
+                (19.0, 21.0),
+                (6.0, 21.0),
+                (6.0, 3.0),
+            ],
+            false,
+        ),
+        Prim::Stroke(vec![(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)], false),
+    ]
+}
+
+/// A page with a small type mark drawn inside it.
+fn page_with(marks: Vec<Prim>) -> Vec<Prim> {
+    let mut prims = page();
+    prims.extend(marks);
+    prims
 }
 
 fn primitives(icon: Icon) -> Vec<Prim> {
@@ -285,6 +425,166 @@ fn primitives(icon: Icon) -> Vec<Prim> {
             ),
             Stroke(vec![(14.0, 3.0), (14.0, 8.0), (19.0, 8.0)], false),
         ],
+        Icon::FileJson => page_with(vec![
+            // Curly braces.
+            Stroke(
+                vec![
+                    (10.5, 9.5),
+                    (9.6, 10.4),
+                    (9.6, 11.4),
+                    (8.7, 12.5),
+                    (9.6, 13.6),
+                    (9.6, 14.6),
+                    (10.5, 15.5),
+                ],
+                false,
+            ),
+            Stroke(
+                vec![
+                    (13.5, 9.5),
+                    (14.4, 10.4),
+                    (14.4, 11.4),
+                    (15.3, 12.5),
+                    (14.4, 13.6),
+                    (14.4, 14.6),
+                    (13.5, 15.5),
+                ],
+                false,
+            ),
+        ]),
+        Icon::FileYaml => page_with(vec![
+            // A "Y".
+            Stroke(vec![(8.5, 9.5), (12.0, 13.5), (15.5, 9.5)], false),
+            Stroke(vec![(12.0, 13.5), (12.0, 17.0)], false),
+        ]),
+        Icon::FilePython => page_with(vec![
+            // Two interlocking snakes.
+            Ring((10.2, 11.6), 2.2),
+            Ring((13.8, 14.4), 2.2),
+            Disc((9.3, 10.7), 0.55),
+            Disc((14.7, 15.3), 0.55),
+        ]),
+        Icon::FileHtml => page_with(vec![
+            // Angle brackets.
+            Stroke(vec![(10.0, 9.5), (6.9, 12.5), (10.0, 15.5)], false),
+            Stroke(vec![(14.0, 9.5), (17.1, 12.5), (14.0, 15.5)], false),
+        ]),
+        Icon::FileCss => page_with(vec![
+            // A color hash.
+            Stroke(vec![(10.1, 9.5), (9.0, 17.5)], false),
+            Stroke(vec![(14.1, 9.5), (13.0, 17.5)], false),
+            Stroke(vec![(8.5, 12.0), (15.7, 12.0)], false),
+            Stroke(vec![(8.1, 15.0), (15.3, 15.0)], false),
+        ]),
+        Icon::FileJs => page_with(vec![
+            // A lightning bolt.
+            Fill(vec![
+                (13.5, 9.0),
+                (9.4, 13.6),
+                (12.0, 13.6),
+                (10.5, 17.6),
+                (14.6, 12.9),
+                (12.0, 12.9),
+            ]),
+        ]),
+        Icon::FileTs => page_with(vec![
+            // A "T".
+            Stroke(vec![(8.5, 10.0), (15.5, 10.0)], false),
+            Stroke(vec![(12.0, 10.0), (12.0, 17.0)], false),
+        ]),
+        Icon::FileRust => {
+            let mut marks = vec![Ring((12.0, 13.4), 2.8)];
+            for index in 0..4 {
+                let angle = (index as f32) / 4.0 * TAU + PI / 4.0;
+                let (sin, cos) = angle.sin_cos();
+                marks.push(Stroke(
+                    vec![
+                        (12.0 + cos * 2.6, 13.4 + sin * 2.6),
+                        (12.0 + cos * 4.3, 13.4 + sin * 4.3),
+                    ],
+                    false,
+                ));
+            }
+            page_with(marks)
+        }
+        Icon::FileMarkdown => page_with(vec![
+            // An "M".
+            Stroke(
+                vec![
+                    (8.5, 17.0),
+                    (8.5, 10.0),
+                    (12.0, 14.0),
+                    (15.5, 10.0),
+                    (15.5, 17.0),
+                ],
+                false,
+            ),
+        ]),
+        Icon::FileShell => page_with(vec![
+            Stroke(vec![(9.0, 10.0), (12.5, 12.7), (9.0, 15.4)], false),
+            Stroke(vec![(13.5, 15.4), (16.5, 15.4)], false),
+        ]),
+        Icon::FileConfig => page_with(vec![
+            // Square brackets, like a config table.
+            Stroke(
+                vec![(10.5, 9.5), (8.6, 9.5), (8.6, 16.5), (10.5, 16.5)],
+                false,
+            ),
+            Stroke(
+                vec![(13.5, 9.5), (15.4, 9.5), (15.4, 16.5), (13.5, 16.5)],
+                false,
+            ),
+        ]),
+        Icon::FileCLike => page_with(vec![
+            // Two plus signs.
+            Stroke(vec![(9.4, 10.0), (9.4, 14.0)], false),
+            Stroke(vec![(7.4, 12.0), (11.4, 12.0)], false),
+            Stroke(vec![(14.6, 12.0), (14.6, 16.0)], false),
+            Stroke(vec![(12.6, 14.0), (16.6, 14.0)], false),
+        ]),
+        Icon::FileSql => page_with(vec![
+            // A table with rows.
+            Stroke(rect(8.6, 9.5, 15.4, 17.5), true),
+            Stroke(vec![(8.6, 12.5), (15.4, 12.5)], false),
+            Stroke(vec![(8.6, 15.5), (15.4, 15.5)], false),
+        ]),
+        Icon::FileXml => page_with(vec![
+            Stroke(vec![(9.5, 9.5), (6.8, 13.0), (9.5, 16.5)], false),
+            Stroke(vec![(14.5, 9.5), (17.2, 13.0), (14.5, 16.5)], false),
+            Stroke(vec![(13.3, 9.2), (10.9, 16.8)], false),
+        ]),
+        Icon::FileLock => page_with(vec![
+            Stroke(rect(9.0, 12.5, 15.0, 17.5), true),
+            Arc((12.0, 10.5), 2.4, PI, TAU),
+        ]),
+        Icon::FileLog => page_with(vec![
+            Disc((9.2, 10.5), 0.6),
+            Stroke(vec![(11.0, 10.5), (15.5, 10.5)], false),
+            Disc((9.2, 13.5), 0.6),
+            Stroke(vec![(11.0, 13.5), (15.5, 13.5)], false),
+            Disc((9.2, 16.5), 0.6),
+            Stroke(vec![(11.0, 16.5), (14.0, 16.5)], false),
+        ]),
+        Icon::FileText => page_with(vec![
+            Stroke(vec![(8.6, 10.5), (15.4, 10.5)], false),
+            Stroke(vec![(8.6, 13.5), (15.4, 13.5)], false),
+            Stroke(vec![(8.6, 16.5), (12.6, 16.5)], false),
+        ]),
+        Icon::FileCsv => page_with(vec![
+            Stroke(rect(8.6, 9.5, 15.4, 17.5), true),
+            Stroke(vec![(8.6, 12.5), (15.4, 12.5)], false),
+            Stroke(vec![(12.0, 9.5), (12.0, 17.5)], false),
+        ]),
+        Icon::FileGo => page_with(vec![
+            Ring((12.0, 13.4), 4.0),
+            Stroke(vec![(12.0, 13.4), (16.0, 13.4)], false),
+        ]),
+        Icon::FileRuby => page_with(vec![Fill(vec![
+            (12.0, 9.0),
+            (15.6, 12.8),
+            (12.0, 17.6),
+            (8.4, 12.8),
+        ])]),
         Icon::Image => vec![
             Stroke(
                 vec![
@@ -721,5 +1021,32 @@ mod tests {
                 icon.name()
             );
         }
+    }
+
+    #[test]
+    fn file_icons_follow_the_extension() {
+        assert_eq!(Icon::for_file("package.json"), Icon::FileJson);
+        assert_eq!(Icon::for_file("ci.yml"), Icon::FileYaml);
+        assert_eq!(Icon::for_file("main.py"), Icon::FilePython);
+        assert_eq!(Icon::for_file("index.html"), Icon::FileHtml);
+        assert_eq!(Icon::for_file("theme.scss"), Icon::FileCss);
+        assert_eq!(Icon::for_file("app.jsx"), Icon::FileJs);
+        assert_eq!(Icon::for_file("app.ts"), Icon::FileTs);
+        assert_eq!(Icon::for_file("lib.rs"), Icon::FileRust);
+        assert_eq!(Icon::for_file("README.md"), Icon::FileMarkdown);
+        assert_eq!(Icon::for_file("run.ps1"), Icon::FileShell);
+        assert_eq!(Icon::for_file("Cargo.toml"), Icon::FileConfig);
+        assert_eq!(Icon::for_file("main.cpp"), Icon::FileCLike);
+        assert_eq!(Icon::for_file("schema.sql"), Icon::FileSql);
+        assert_eq!(Icon::for_file("config.xml"), Icon::FileXml);
+        assert_eq!(Icon::for_file("Cargo.lock"), Icon::FileLock);
+        assert_eq!(Icon::for_file("build.log"), Icon::FileLog);
+        assert_eq!(Icon::for_file("notes.txt"), Icon::FileText);
+        assert_eq!(Icon::for_file("data.csv"), Icon::FileCsv);
+        assert_eq!(Icon::for_file("main.go"), Icon::FileGo);
+        assert_eq!(Icon::for_file("app.rb"), Icon::FileRuby);
+        assert_eq!(Icon::for_file("logo.svg"), Icon::Image);
+        // Unknown (or extensionless) files keep the plain page.
+        assert_eq!(Icon::for_file("LICENSE"), Icon::File);
     }
 }

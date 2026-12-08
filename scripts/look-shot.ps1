@@ -79,10 +79,13 @@ if ($List) {
 # Expand -Only: group aliases become their patterns; 'all' clears the filter.
 $patterns = @()
 foreach ($token in $Only) {
-    $key = $token.ToLower()
-    if ($key -eq 'all') { $patterns = @(); break }
-    if ($groups.ContainsKey($key)) { $patterns += $groups[$key] }
-    else { $patterns += $token }
+    if ($token.Trim().ToLower() -eq 'all') { $patterns = @(); break }
+    foreach ($piece in ($token -split ',')) {
+        $key = $piece.Trim().ToLower()
+        if (-not $key) { continue }
+        if ($groups.ContainsKey($key)) { $patterns += $groups[$key] }
+        else { $patterns += $piece.Trim() }
+    }
 }
 
 function Should-Capture([string]$name) {

@@ -41,6 +41,17 @@
 
 ### Added
 
+- **Per-file-type icons** - the explorer (and review list) picks a hand-drawn
+  24x24 glyph by extension: JSON, YAML, Python, HTML, CSS, JS, TS, Rust,
+  Markdown, shell, config, C/C++, SQL, XML, lock, log, text, CSV, Go, Ruby and
+  images, with the plain page as fallback.
+- **Four tools on the blank tab** - the options page now lists **Diff, Browser,
+  Terminal, Explorer** only. The Review tab is titled **Diff** and the Files tab
+  is titled **Explorer** (folder icon); Problems and Outline remain in the
+  palette.
+- **Explorer opens a real folder picker** - **Open folder…** launches the native
+  Windows folder dialog and switches the project to the chosen folder instead of
+  showing an inline text path with Open/Cancel.
 - **Image attachments in the composer** - the composer's new image button (or
   pasting a bitmap while the field is focused) attaches a PNG/JPEG with a
   thumbnail chip and a close button. Clicking the thumbnail opens an animated

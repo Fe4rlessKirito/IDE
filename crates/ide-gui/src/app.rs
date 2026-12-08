@@ -567,8 +567,8 @@ impl SidebarTab {
     fn title(self) -> &'static str {
         match self {
             SidebarTab::New => "New tab",
-            SidebarTab::Review => "Review",
-            SidebarTab::Files => "Files",
+            SidebarTab::Review => "Diff",
+            SidebarTab::Files => "Explorer",
             SidebarTab::Search => "Search",
             SidebarTab::Git => "Git",
             SidebarTab::Tools => "Tools",
@@ -583,7 +583,7 @@ impl SidebarTab {
         match self {
             SidebarTab::New => icons::Icon::Grid,
             SidebarTab::Review => icons::Icon::List,
-            SidebarTab::Files => icons::Icon::File,
+            SidebarTab::Files => icons::Icon::Folder,
             SidebarTab::Search => icons::Icon::Search,
             SidebarTab::Git => icons::Icon::Branch,
             SidebarTab::Tools => icons::Icon::Sliders,
@@ -610,6 +610,13 @@ impl ToolTab {
             title: kind.title().to_string(),
         }
     }
+}
+
+/// What the native folder picker is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FolderPick {
+    NewProject,
+    OpenProject,
 }
 
 pub struct RushApp {
@@ -698,7 +705,6 @@ pub struct RushApp {
     /// The open tabs in the right "extras" panel and which one is active.
     extra_tabs: Vec<ToolTab>,
     active_extra: Option<usize>,
-    show_open_project: bool,
     /// Measured height of the composer tray, used as bottom padding in the
     /// transcript so the last message can scroll clear of the floating tray.
     composer_tray_height: f32,
@@ -842,8 +848,9 @@ pub struct RushApp {
     /// When set, the panel snaps instead of animating.
     reduce_motion: bool,
 
-    /// A folder picker running off the UI thread for "New project".
+    /// A folder picker running off the UI thread for a new or existing project.
     folder_rx: Option<Receiver<Option<PathBuf>>>,
+    folder_pick: FolderPick,
     /// The folder chosen for a new project, awaiting a name.
     pending_project: Option<PathBuf>,
     rename_project_name: String,
@@ -1058,7 +1065,6 @@ impl RushApp {
 
             extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
-            show_open_project: false,
             composer_tray_height: 132.0,
 
             show_home: false,
@@ -1147,6 +1153,7 @@ impl RushApp {
             panel_open_width: 380.0,
             reduce_motion: false,
             folder_rx: None,
+            folder_pick: FolderPick::NewProject,
             pending_project: None,
             rename_project_name: String::new(),
 
@@ -1823,6 +1830,7 @@ impl RushApp {
         if self.folder_rx.is_some() {
             return;
         }
+        self.folder_pick = FolderPick::NewProject;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let picked = rfd::FileDialog::new()
@@ -1834,7 +1842,25 @@ impl RushApp {
         self.status = "choosing a project folder…".into();
     }
 
-    /// Poll the folder picker; when a folder arrives, open the naming dialog.
+    /// Open a native folder picker and switch the project to the chosen folder.
+    fn choose_project_folder(&mut self) {
+        if self.folder_rx.is_some() {
+            return;
+        }
+        self.folder_pick = FolderPick::OpenProject;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Open a folder as the project")
+                .pick_folder();
+            let _ = tx.send(picked);
+        });
+        self.folder_rx = Some(rx);
+        self.status = "choosing a folder…".into();
+    }
+
+    /// Poll the folder picker; a new project asks for a name, while opening a
+    /// project switches to the chosen folder directly.
     fn poll_folder_picker(&mut self) {
         let picked = match &self.folder_rx {
             Some(rx) => match rx.try_recv() {
@@ -1845,12 +1871,22 @@ impl RushApp {
             None => return,
         };
         self.folder_rx = None;
-        if let Some(path) = picked {
-            self.rename_project_name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
-            self.pending_project = Some(path);
+        let Some(path) = picked else {
+            return;
+        };
+        match self.folder_pick {
+            FolderPick::NewProject => {
+                self.rename_project_name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                self.pending_project = Some(path);
+            }
+            FolderPick::OpenProject => {
+                self.open_project_at(path, true);
+                self.focus_explorer();
+                self.show_home = false;
+            }
         }
     }
 
@@ -4796,7 +4832,12 @@ impl RushApp {
                     theme::card(theme::PANEL_ALT).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            icons::icon(ui, icons::Icon::File, 14.0, theme::MUTED);
+                            icons::icon(
+                                ui,
+                                icons::Icon::for_file(&file.display),
+                                14.0,
+                                theme::MUTED,
+                            );
                             ui.label(egui::RichText::new(&file.display).strong().size(12.5));
                             if file.all_accepted() {
                                 icons::icon(ui, icons::Icon::Check, 13.0, theme::SYN_STRING);
@@ -5519,7 +5560,7 @@ impl RushApp {
             "Review changes",
             "Toggle terminal",
             "Open browser",
-            "Project files",
+            "Explorer",
             "Search in files",
             "Source control",
             "Problems",
@@ -5583,7 +5624,7 @@ impl RushApp {
             }
             "Toggle terminal" => self.toggle_terminal(),
             "Open browser" => self.open_tool_tab(SidebarTab::Browser),
-            "Project files" => self.open_tool_tab(SidebarTab::Files),
+            "Explorer" => self.open_tool_tab(SidebarTab::Files),
             "Search in files" => self.open_tool_tab(SidebarTab::Search),
             "Source control" => self.open_tool_tab(SidebarTab::Git),
             "Problems" => self.open_tool_tab(SidebarTab::Diagnostics),
@@ -6147,7 +6188,7 @@ impl RushApp {
                 egui::vec2(width, 0.0),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    if option_row(ui, icons::Icon::List, "Review", "CTRL ALT R") {
+                    if option_row(ui, icons::Icon::List, "Diff", "CTRL ALT R") {
                         chosen = Some(SidebarTab::Review);
                     }
                     if option_row(ui, icons::Icon::Globe, "Browser", "CTRL ALT B") {
@@ -6158,12 +6199,6 @@ impl RushApp {
                     }
                     if option_row(ui, icons::Icon::Folder, "Explorer", "") {
                         open_file = true;
-                    }
-                    if option_row(ui, icons::Icon::Alert, "Problems", "") {
-                        chosen = Some(SidebarTab::Diagnostics);
-                    }
-                    if option_row(ui, icons::Icon::List, "Outline", "") {
-                        chosen = Some(SidebarTab::Outline);
                     }
                 },
             );
@@ -6793,22 +6828,8 @@ impl RushApp {
     /// highlighted.
     fn files_pane(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if self.show_open_project {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.project_path)
-                        .desired_width(220.0)
-                        .cursor_at_end(true)
-                        .hint_text("path to a repository…"),
-                );
-                if theme::ghost_button(ui, "Open").clicked() {
-                    self.open_project();
-                    self.show_open_project = false;
-                }
-                if ui.button("Cancel").clicked() {
-                    self.show_open_project = false;
-                }
-            } else if theme::ghost_button(ui, "Open folder…").clicked() {
-                self.show_open_project = true;
+            if theme::ghost_button(ui, "Open folder…").clicked() {
+                self.choose_project_folder();
             }
         });
         ui.add_space(6.0);
@@ -6935,7 +6956,7 @@ impl RushApp {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.add_space(depth as f32 * 10.0 + 20.0);
                 let icon_color = if is_open { theme::ACCENT } else { theme::MUTED };
-                icons::icon(ui, icons::Icon::File, 14.0, icon_color);
+                icons::icon(ui, icons::Icon::for_file(&name), 14.0, icon_color);
                 if ui
                     .selectable_label(is_active, egui::RichText::new(name).size(12.0))
                     .clicked()

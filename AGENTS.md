@@ -156,7 +156,11 @@ CI's perf gate is the authoritative check.
   panel: folders expand/collapse (state in `ChatWorkspace::expanded_dirs`,
   `ChevronDown`/`ChevronRight`), dirs list before files and both are sorted;
   clicking a file opens it in the centre and `reveal_path` expands its ancestors.
-  `IGNORED_DIRS` are skipped; the active file row is highlighted.
+  `IGNORED_DIRS` are skipped; the active file row is highlighted. Each file row
+  uses `Icon::for_file` (JSON, YAML, Python, HTML, CSS, JS/TS, Rust, Markdown,
+  shell, config, C/C++, SQL, XML, lock, log, text, CSV, Go, Ruby, images) and
+  falls back to the plain page. **Open folder…** launches the native picker and
+  switches to the chosen folder (no inline path box).
   **Ignore rules**: `ProjectSettings::ignore` (from `<root>/.rush/settings.json`)
   hides names too — `is_ignored` (exact, case-insensitive, or `*suffix`); the
   palette's "Ignore the active file" / "…file's folder" append and persist a rule.
@@ -180,10 +184,11 @@ CI's perf gate is the authoritative check.
   `last_opened_ms` (`sort_recent`).
 - **Extras panel** = right-hand side panel with **browser-style tabs**
   (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
-  `+` **opens a blank tab**; that blank tab's canvas *is* the options page —
-  **Review · Browser · Terminal · Explorer · Problems · Outline**. Choosing one
-  turns the blank tab into that tool; **Explorer** shows the file tree and brings
-  the editor forward in the centre. A chat no longer starts on Files.
+  `+` **opens a blank tab**; that blank tab's canvas *is* the options page -
+  **Diff · Browser · Terminal · Explorer**. Choosing one turns the blank tab into
+  that tool; **Explorer** shows the file tree and brings the editor forward in
+  the centre. Problems and Outline are still reachable from the palette. A chat
+  no longer starts on Explorer.
 - **Panels are rounded, flat cards** on the app background: top bar (`PANEL`),
   extras panel (`PANEL`), composer (`PANEL_ALT`). All hairline separators are
   gone (`.show_separator_line(false)` on the panels; no divider by home; no
