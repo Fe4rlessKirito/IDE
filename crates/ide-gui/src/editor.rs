@@ -543,6 +543,31 @@ fn auto_indent(text: &TextBuffer, index: usize) -> String {
     }
 }
 
+/// Map a pointer y on the scrollbar track to a scroll offset, centring the
+/// thumb's travel on the pointer. `travel` is track height minus thumb height.
+fn scroll_from_track(
+    pointer_y: f32,
+    track_top: f32,
+    thumb_h: f32,
+    travel: f32,
+    max_scroll: f32,
+) -> f32 {
+    if travel <= 0.0 {
+        0.0
+    } else {
+        (((pointer_y - track_top - thumb_h * 0.5) / travel).clamp(0.0, 1.0)) * max_scroll
+    }
+}
+
+/// The thumb's top y for a given scroll offset (inverse of the track mapping).
+fn thumb_top(scroll: f32, max_scroll: f32, travel: f32, track_top: f32) -> f32 {
+    if travel <= 0.0 || max_scroll <= 0.0 {
+        track_top
+    } else {
+        track_top + (scroll / max_scroll * travel).clamp(0.0, travel)
+    }
+}
+
 fn move_index(text: &TextBuffer, index: usize, motion: Motion) -> usize {
     let len = text.len_chars();
     let index = index.min(len);
@@ -782,13 +807,8 @@ pub fn show(
         let travel = (track.height() - thumb_h).max(0.0);
         let scrollbar_response =
             ui.interact(track, response.id.with("vscroll"), Sense::click_and_drag());
-        let value_at = |py: f32| -> f32 {
-            if travel <= 0.0 {
-                0.0
-            } else {
-                (((py - track.top() - thumb_h * 0.5) / travel).clamp(0.0, 1.0)) * max_scroll_y
-            }
-        };
+        let value_at =
+            |py: f32| -> f32 { scroll_from_track(py, track.top(), thumb_h, travel, max_scroll_y) };
         if scrollbar_response.drag_started() {
             if let Some(p) = scrollbar_response.interact_pointer_pos() {
                 state.scroll.y = value_at(p.y);
@@ -804,15 +824,10 @@ pub fn show(
                 state.scroll.y = value_at(p.y);
             }
         }
-        let thumb_top = track.top()
-            + if travel > 0.0 {
-                (state.scroll.y / max_scroll_y * travel).clamp(0.0, travel)
-            } else {
-                0.0
-            };
+        let thumb_y = thumb_top(state.scroll.y, max_scroll_y, travel, track.top());
         let thumb = Rect::from_min_max(
-            Pos2::new(track.left(), thumb_top),
-            Pos2::new(track.right(), thumb_top + thumb_h),
+            Pos2::new(track.left(), thumb_y),
+            Pos2::new(track.right(), thumb_y + thumb_h),
         );
         let active = scrollbar_response.hovered() || scrollbar_response.dragged();
         scrollbar = Some((track, thumb, active));
@@ -1247,6 +1262,51 @@ mod tests {
         // On punctuation, selects the run of non-word characters.
         state.select_word(&text, 11);
         assert_eq!(state.selected_text(&text), " = ");
+    }
+
+    #[test]
+    fn scrollbar_maps_track_to_offset() {
+        // Track from y=10 to y=110, thumb 20 -> travel 80, content scrolls 400.
+        let (track_top, thumb_h, travel, max_scroll) = (10.0_f32, 20.0, 80.0, 400.0);
+        // Pointer at the very top maps to the top.
+        assert_eq!(
+            scroll_from_track(track_top, track_top, thumb_h, travel, max_scroll),
+            0.0
+        );
+        // Pointer at the very bottom maps to the bottom.
+        assert_eq!(
+            scroll_from_track(
+                track_top + travel + thumb_h,
+                track_top,
+                thumb_h,
+                travel,
+                max_scroll
+            ),
+            max_scroll
+        );
+        // Pointer at the middle maps to roughly the middle.
+        let mid = scroll_from_track(
+            track_top + thumb_h * 0.5 + travel * 0.5,
+            track_top,
+            thumb_h,
+            travel,
+            max_scroll,
+        );
+        assert!((mid - max_scroll / 2.0).abs() < 1.0, "{mid}");
+        // No travel (content fits) yields zero.
+        assert_eq!(scroll_from_track(50.0, 10.0, 20.0, 0.0, 400.0), 0.0);
+    }
+
+    #[test]
+    fn scrollbar_thumb_tracks_the_offset() {
+        // At the top the thumb sits at the track top; at the bottom, at the end.
+        assert_eq!(thumb_top(0.0, 400.0, 80.0, 10.0), 10.0);
+        assert_eq!(thumb_top(400.0, 400.0, 80.0, 10.0), 90.0);
+        // Mid scroll is halfway along the travel.
+        assert_eq!(thumb_top(200.0, 400.0, 80.0, 10.0), 50.0);
+        // Degenerate cases clamp to the top.
+        assert_eq!(thumb_top(100.0, 0.0, 80.0, 10.0), 10.0);
+        assert_eq!(thumb_top(100.0, 400.0, 0.0, 10.0), 10.0);
     }
 
     #[test]
