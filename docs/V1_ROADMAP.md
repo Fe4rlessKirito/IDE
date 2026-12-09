@@ -126,9 +126,10 @@ milestone is done only when those are met and tests cover them.
   `textDocumentSync` kind and sends a range change when supported (full-text
   fallback), computed by diffing against the last-synced text.
 - **Editing polish:** **landed** auto-indent (Enter) and bracket/quote
-  auto-close; **landed** drag-and-drop of files/folders onto the window.
-  Remaining: draggable scrollbar in the custom editor; matching-bracket
-  highlight; double/triple-click line select; column/box selection (stretch).
+  auto-close; **landed** drag-and-drop of files/folders onto the window;
+  **landed** matching-bracket highlight, double/triple-click word/line select,
+  and a draggable vertical scrollbar in the custom editor. Remaining:
+  column/box selection (stretch).
 - **Autosave + crash-safe backups:** **landed** — dirty buffers are mirrored
   every ~2 s to `<config>/backups/`, and a startup dialog offers Restore/Discard
   after a crash or force-quit; backups are cleared on save/close/discard.
@@ -140,9 +141,8 @@ milestone is done only when those are met and tests cover them.
   `scripts/check-perf.ps1`: rope-insert budget, `text()` budget, 10 MB open
   budget); ✅ incremental sync; ✅ attach produces context the agent sees;
   ✅ crash-restore restores dirty buffers.
-- **v0.2 status: essentially complete** — only the draggable scrollbar,
-  matching-bracket highlight, and double/triple-click line select remain
-  (polish, not blockers).
+- **v0.2 status: essentially complete** — only column/box selection remains
+  (a stretch; polish, not a blocker).
 
 ### v0.3 — LSP maturity  **(L)**
 *Refactor-grade navigation, not just diagnostics.*
@@ -216,7 +216,7 @@ milestone is done only when those are met and tests cover them.
   index); ✅ keybinding editor for six actions in Settings → Controls
   (`UiPrefs::keybindings`); ✅ config import/export (palette → JSON via
   `Core::apply_config`). ✅ palette **file-path mode** (symbol mode is Ctrl+T).
-  Remaining: keybinding conflict detection.
+  ✅ rebind **conflict detection** warns when two actions share a key.
 - **Exit:** 1,000 sessions searchable < 200 ms; settings and keys are editable and
   survive restart; multi-root works.
 

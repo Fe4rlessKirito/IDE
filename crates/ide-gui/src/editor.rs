@@ -162,6 +162,22 @@ impl EditorState {
         self.set(start, end);
     }
 
+    /// Select the whole logical line containing `index` (used for triple-click).
+    /// The trailing newline is included, so a triple-clicked line behaves like a
+    /// line-wise selection in other editors.
+    pub fn select_line(&mut self, text: &TextBuffer, index: usize) {
+        let line = text.char_to_line(index);
+        let start = text.line_to_char(line);
+        // `line_to_char` of the next line sits just past this line's newline
+        // (including `\r\n`), so use it when it exists; otherwise the buffer end.
+        let end = if line + 1 < text.len_lines() {
+            text.line_to_char(line + 1)
+        } else {
+            text.len_chars()
+        };
+        self.set(start, end);
+    }
+
     pub fn select_all(&mut self, len: usize) {
         self.set(0, len);
     }
@@ -449,6 +465,64 @@ fn matching_close(typed: &str) -> Option<&'static str> {
     }
 }
 
+fn is_bracket(ch: char) -> bool {
+    matches!(ch, '(' | ')' | '[' | ']' | '{' | '}')
+}
+
+/// If the caret sits next to a bracket (preferring the char just before it, the
+/// one just typed), return `(caret_bracket, matching_bracket)` char indices.
+/// Nesting-aware; `None` when there is no bracket or it is unbalanced.
+pub(crate) fn bracket_pair(text: &TextBuffer, index: usize) -> Option<(usize, usize)> {
+    let len = text.len_chars();
+    let at = |i: usize| text.char_at(i).filter(|c| is_bracket(*c));
+    let (pos, ch) = if index > 0 {
+        match at(index - 1) {
+            Some(c) => (index - 1, c),
+            None => (index, at(index)?),
+        }
+    } else {
+        (index, at(index)?)
+    };
+    let (open, close, forward) = match ch {
+        '(' => ('(', ')', true),
+        '[' => ('[', ']', true),
+        '{' => ('{', '}', true),
+        ')' => ('(', ')', false),
+        ']' => ('[', ']', false),
+        '}' => ('{', '}', false),
+        _ => return None,
+    };
+    let mut depth = 0i32;
+    if forward {
+        for i in pos..len {
+            match text.char_at(i) {
+                Some(c) if c == open => depth += 1,
+                Some(c) if c == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((pos, i));
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        for i in (0..=pos).rev() {
+            match text.char_at(i) {
+                Some(c) if c == close => depth += 1,
+                Some(c) if c == open => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((pos, i));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Indentation to apply after Enter at `index`: the current line's leading
 /// whitespace, plus one level when the caret follows an opening bracket/colon.
 fn auto_indent(text: &TextBuffer, index: usize) -> String {
@@ -697,6 +771,53 @@ pub fn show(
     }
     state.scroll.y = state.scroll.y.clamp(0.0, max_scroll_y);
 
+    // Draggable vertical scrollbar on the right edge, only when it overflows.
+    let mut scrollbar: Option<(Rect, Rect, bool)> = None;
+    if max_scroll_y > 0.0 {
+        let track = Rect::from_min_max(
+            Pos2::new(outer.right() - 9.0, outer.top() + 2.0),
+            Pos2::new(outer.right() - 3.0, outer.bottom() - 2.0),
+        );
+        let thumb_h = (track.height() * (viewport.y / content_h)).clamp(24.0, track.height());
+        let travel = (track.height() - thumb_h).max(0.0);
+        let scrollbar_response =
+            ui.interact(track, response.id.with("vscroll"), Sense::click_and_drag());
+        let value_at = |py: f32| -> f32 {
+            if travel <= 0.0 {
+                0.0
+            } else {
+                (((py - track.top() - thumb_h * 0.5) / travel).clamp(0.0, 1.0)) * max_scroll_y
+            }
+        };
+        if scrollbar_response.drag_started() {
+            if let Some(p) = scrollbar_response.interact_pointer_pos() {
+                state.scroll.y = value_at(p.y);
+            }
+        } else if scrollbar_response.dragged() {
+            if travel > 0.0 {
+                state.scroll.y = (state.scroll.y
+                    + scrollbar_response.drag_delta().y / travel * max_scroll_y)
+                    .clamp(0.0, max_scroll_y);
+            }
+        } else if scrollbar_response.clicked() {
+            if let Some(p) = scrollbar_response.interact_pointer_pos() {
+                state.scroll.y = value_at(p.y);
+            }
+        }
+        let thumb_top = track.top()
+            + if travel > 0.0 {
+                (state.scroll.y / max_scroll_y * travel).clamp(0.0, travel)
+            } else {
+                0.0
+            };
+        let thumb = Rect::from_min_max(
+            Pos2::new(track.left(), thumb_top),
+            Pos2::new(track.right(), thumb_top + thumb_h),
+        );
+        let active = scrollbar_response.hovered() || scrollbar_response.dragged();
+        scrollbar = Some((track, thumb, active));
+    }
+
     // The visible line window (with a row of overscan on each side).
     let first_line = ((state.scroll.y / line_h).floor() as usize)
         .saturating_sub(1)
@@ -762,9 +883,17 @@ pub fn show(
 
     // Pointer → cursor.
     let len_chars = text.len_chars();
-    let pointer_index = response.interact_pointer_pos().map(|pointer| {
-        (galley.cursor_from_pos(pointer - origin).ccursor.index + base_char).min(len_chars)
-    });
+    let over_scrollbar = max_scroll_y > 0.0
+        && response
+            .interact_pointer_pos()
+            .is_some_and(|p| p.x > outer.right() - 10.0);
+    let pointer_index = if over_scrollbar {
+        None
+    } else {
+        response.interact_pointer_pos().map(|pointer| {
+            (galley.cursor_from_pos(pointer - origin).ccursor.index + base_char).min(len_chars)
+        })
+    };
     let shift = ui.input(|i| i.modifiers.shift);
     if response.drag_started() {
         if let Some(index) = pointer_index {
@@ -778,7 +907,11 @@ pub fn show(
     if response.drag_stopped() {
         state.end_drag();
     }
-    if response.double_clicked() {
+    if response.triple_clicked() {
+        if let Some(index) = pointer_index {
+            state.select_line(text, index);
+        }
+    } else if response.double_clicked() {
         if let Some(index) = pointer_index {
             state.select_word(text, index);
         }
@@ -794,6 +927,24 @@ pub fn show(
     }
     let clip = outer.intersect(ui.clip_rect());
     let painter = ui.painter().with_clip_rect(clip);
+
+    // Vertical scrollbar track + thumb.
+    if let Some((track, thumb, active)) = scrollbar {
+        painter.rect_filled(
+            track,
+            egui::CornerRadius::same(3),
+            Color32::from_white_alpha(10),
+        );
+        painter.rect_filled(
+            thumb,
+            egui::CornerRadius::same(3),
+            if active {
+                theme::TEXT
+            } else {
+                Color32::from_white_alpha(64)
+            },
+        );
+    }
 
     // A faint band behind the primary caret's line.
     {
@@ -852,6 +1003,23 @@ pub fn show(
                 e - base_char,
                 Color32::from_rgba_unmultiplied(232, 181, 103, 58),
             );
+        }
+    }
+
+    // Matching-bracket highlight (under the text, over the find matches).
+    if let Some((a, b)) = bracket_pair(text, primary_head) {
+        let bracket_fill = Color32::from_rgba_unmultiplied(127, 168, 217, 72);
+        for idx in [a, b] {
+            if idx >= base_char && idx < last_abs {
+                draw_range(
+                    &painter,
+                    &galley,
+                    origin,
+                    idx - base_char,
+                    idx + 1 - base_char,
+                    bracket_fill,
+                );
+            }
         }
     }
 
@@ -1079,6 +1247,38 @@ mod tests {
         // On punctuation, selects the run of non-word characters.
         state.select_word(&text, 11);
         assert_eq!(state.selected_text(&text), " = ");
+    }
+
+    #[test]
+    fn triple_click_selects_the_whole_line() {
+        let text = buffer("first\nsecond\") ;\nthird");
+        let mut state = EditorState::default();
+        state.select_line(&text, 8); // inside `second`
+        assert_eq!(state.selected_text(&text), "second\") ;\n");
+        state.select_line(&text, 3); // inside `first`
+        assert_eq!(state.selected_text(&text), "first\n");
+        // The last line has no trailing newline.
+        state.select_line(&text, text.len_chars());
+        assert_eq!(state.selected_text(&text), "third");
+    }
+
+    #[test]
+    fn bracket_pairs_are_nesting_aware() {
+        let text = buffer("f(a[1](b))");
+        // Caret just after the opening `(` -> matches the outer `)`.
+        let (a, b) = bracket_pair(&text, 2).unwrap();
+        assert_eq!(text.char_at(a), Some('('));
+        assert_eq!(b, 9);
+        // Caret after the final `)` -> matches backwards to the outer `(`.
+        let (a, b) = bracket_pair(&text, 10).unwrap();
+        assert_eq!(a, 9);
+        assert_eq!(b, 1);
+        assert_eq!(text.char_at(b), Some('('));
+        // A caret not next to a bracket yields None.
+        assert!(bracket_pair(&text, 0).is_none());
+        // Unbalanced brackets yield None.
+        let broken = buffer("(a");
+        assert!(bracket_pair(&broken, 1).is_none());
     }
 
     #[test]

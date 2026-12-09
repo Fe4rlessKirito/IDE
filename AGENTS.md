@@ -417,7 +417,10 @@ CI's perf gate is the authoritative check.
   `custom_editor` (on by default; set
   `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
   places the caret on click, **anchors a selection on drag** (double-click selects
-  the word), IME commits insert text, and the minimap is click-to-scroll. Enter
+  the word, **triple-click selects the line**), IME commits insert text, and the
+  minimap is click-to-scroll. A **draggable scrollbar** appears on the right edge
+  when the buffer overflows (track click jumps, thumb drag scrolls), and the
+  **matching bracket** next to the caret is highlighted. Enter
   **auto-indents** (line indent, +4 after `{`/`(`/`[`/`:`); typing `(`/`[`/`{`/`"`
   with no selection **auto-closes** the pair and sits the caret between. Keys:
   typing/enter/tab, backspace/delete, arrows/home/end, word

@@ -10064,6 +10064,26 @@ impl RushApp {
         if changed {
             self.save_config();
         }
+
+        // Report shortcut conflicts (same key bound to two actions). Editable
+        // actions only — the fixed list below is unique by construction.
+        let effective: Vec<(String, String)> = editable
+            .iter()
+            .map(|(action, _)| ((*action).to_string(), self.binding(action)))
+            .collect();
+        let pairs: Vec<(&str, &str)> = effective
+            .iter()
+            .map(|(action, spec)| (action.as_str(), spec.as_str()))
+            .collect();
+        for conflict in keybinding_conflicts(&pairs) {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!("⚠ {conflict}"))
+                    .color(theme::WARN)
+                    .size(11.0),
+            );
+        }
+
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new("Fixed shortcuts")
@@ -12962,6 +12982,52 @@ fn key_spec_matches(ctx: &egui::Context, spec: &str) -> bool {
     })
 }
 
+/// Canonicalise a key spec so `Shift+Ctrl+S` and `ctrl+shift+s` compare equal.
+/// Modifiers are lowercased and sorted, then the key name.
+fn normalize_spec(spec: &str) -> String {
+    let mut mods: Vec<String> = Vec::new();
+    let mut key = String::new();
+    for part in spec.split('+') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => mods.push("ctrl".into()),
+            "shift" => mods.push("shift".into()),
+            "alt" | "option" => mods.push("alt".into()),
+            "" => {}
+            other => key = other.into(),
+        }
+    }
+    mods.sort();
+    mods.dedup();
+    if key.is_empty() {
+        return String::new();
+    }
+    mods.push(key);
+    mods.join("+")
+}
+
+/// Detect shortcut conflicts among `(action, spec)` pairs. Returns one message
+/// per shortcut bound to more than one action; empty when all are distinct.
+fn keybinding_conflicts(effective: &[(&str, &str)]) -> Vec<String> {
+    use std::collections::BTreeMap;
+    let mut by: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for (action, spec) in effective {
+        let norm = normalize_spec(spec);
+        if norm.is_empty() {
+            continue;
+        }
+        by.entry(norm).or_default().push(action);
+    }
+    by.into_iter()
+        .filter(|(_, actions)| actions.len() > 1)
+        .map(|(spec, actions)| {
+            format!(
+                "{spec} is bound to more than one action: {}",
+                actions.join(", ")
+            )
+        })
+        .collect()
+}
+
 /// Parse an imported config JSON, tolerating a BOM.
 fn parse_imported_config(text: &str) -> Result<ide_core::config::Config, String> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|err| err.to_string())
@@ -14586,6 +14652,32 @@ mod tests {
         assert!(!project_vault.index_block().is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn keybinding_conflicts_are_detected() {
+        // Distinct specs -> no conflicts; case doesn't matter.
+        let distinct = [("save", "ctrl+s"), ("close", "Ctrl+W")];
+        assert!(keybinding_conflicts(&distinct).is_empty());
+
+        // The same shortcut on two actions is reported once.
+        let clash = [
+            ("save", "ctrl+s"),
+            ("palette", "shift+ctrl+p"),
+            ("close", "Ctrl+S"),
+        ];
+        let conflicts = keybinding_conflicts(&clash);
+        assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+        assert!(conflicts[0].contains("save"), "{conflicts:?}");
+        assert!(conflicts[0].contains("close"), "{conflicts:?}");
+        assert!(!conflicts[0].contains("palette"), "{conflicts:?}");
+
+        // Modifier order is normalised, so these two collide.
+        let ordered = [("a", "shift+ctrl+p"), ("b", "ctrl+shift+p")];
+        assert_eq!(keybinding_conflicts(&ordered).len(), 1);
+
+        // Blank specs are ignored.
+        assert!(keybinding_conflicts(&[("save", ""), ("close", "  ")]).is_empty());
     }
 
     #[test]

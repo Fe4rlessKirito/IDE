@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **Editor polish** — the custom editor now highlights the **matching bracket**
+  next to the caret, selects the whole line on **triple-click** (double-click
+  still selects a word), and draws a **draggable vertical scrollbar** on the
+  right edge when the buffer overflows (click the track to jump, drag the thumb
+  to scroll). All three are covered by unit tests.
+- **Shortcut conflict warnings** — Settings → Controls now reports when a
+  rebindable action shares a key with another (modifier order and case are
+  normalised), e.g. "ctrl+s is bound to more than one action: save, close".
+
 ### Fixed
 
 - **Dialogs no longer vanish on a stray click** — `modal_at` ignores backdrop
