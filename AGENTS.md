@@ -797,9 +797,14 @@ CI's perf gate is the authoritative check.
 - Kill the running `rush` exe before rebuilding (file lock).
 - **Stale release binaries**: `cargo build --release -p ide-gui` has repeatedly
   linked a stale `ide-core` release rlib (config changes silently absent from the
-  running app). When a `ide-core` change must reach `rush.exe`, force it: delete
+  running app). When an `ide-core` change must reach `rush.exe`, force it: delete
   `target/release/deps/*ide_core*` (and `*ide_app*`) before the build, then
-  confirm the log prints `Compiling ide-core`.
+  confirm the log prints `Compiling ide-core`. **The daemon is separate:**
+  `cargo build -p ide-gui` does **not** rebuild `rushd.exe` (the `ide-server`
+  package). A stale daemon re-serialises the config with an older `Config` via
+  `set_config`, silently dropping new fields — rebuild the **workspace**
+  (`cargo build --release --workspace`, or `-p ide-gui -p ide-server`) and delete
+  `target/release/deps/*ide_server*` too when config/DTO fields change.
 - **GPU backend memory (this host, AMD RX 7900)**: wgpu's **Vulkan** backend is
   driver-bound (a bare eframe window is ~361 MB; GL idles ~117 MB but **renders
   black**, DX12 is unavailable). Idle memory is now **285 MB** (under the 300 MB

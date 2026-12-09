@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Integrations silently lost keys on a blank config** — a config whose
+  `providers` list was empty (e.g. one persisted as `Config::default()` by an
+  older build) gave the Integrations flow nothing to connect to, so a pasted key
+  could be dropped. `Config::load` now **backfills** the provider shells and the
+  default skills dir when they are empty (persisting the repair), and
+  `connect_integration` reports an unknown provider instead of silently
+  discarding the key. A stale `rushd.exe` (only the GUI was being rebuilt) was
+  re-serialising the config with an older `Config` and dropping newer fields; use
+  a `--workspace` release build to keep the daemon in sync (documented in
+  `AGENTS.md`).
+
 ### Added
 
 - **Editor polish** — the custom editor now highlights the **matching bracket**

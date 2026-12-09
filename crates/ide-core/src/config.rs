@@ -500,7 +500,18 @@ impl Config {
     pub fn load() -> Result<Self> {
         let path = Self::path();
         match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(serde_json::from_str(text.trim_start_matches('\u{feff}'))?),
+            Ok(text) => {
+                let mut config: Self = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+                // A blank/corrupted config (empty provider shells) would leave the
+                // Integrations flow with nothing to connect to. Seed the defaults
+                // back and persist the repaired config.
+                if config.backfill_defaults() {
+                    if let Err(err) = config.save() {
+                        tracing::warn!(error = %err, "could not persist repaired config");
+                    }
+                }
+                Ok(config)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let config = Self::with_defaults();
                 match config.save() {
@@ -522,6 +533,26 @@ impl Config {
             tracing::warn!(error = %err, "failed to load config, using defaults");
             Self::with_defaults()
         })
+    }
+
+    /// Repopulate the seeded defaults that should never be empty: the provider
+    /// shells (so Integrations always has something to connect) and the default
+    /// skills directory. Existing entries are kept. Returns whether anything
+    /// changed (so the caller can persist the repaired config).
+    pub fn backfill_defaults(&mut self) -> bool {
+        let mut changed = false;
+        if self.providers.is_empty() {
+            let defaults = Self::with_defaults();
+            // Keep any account keys that were somehow preserved elsewhere by
+            // only replacing the (empty) list with the shells.
+            self.providers = defaults.providers;
+            changed = true;
+        }
+        if self.skills_dirs.is_empty() {
+            self.skills_dirs = vec![Self::default_skills_dir()];
+            changed = true;
+        }
+        changed
     }
 
     pub fn save(&self) -> Result<()> {
@@ -897,6 +928,20 @@ mod tests {
         assert_eq!(empty.ui.agent_setup_step, 0);
         assert!(empty.tool_permissions.is_empty());
         assert!(empty.allowed_paths.is_empty());
+    }
+
+    #[test]
+    fn backfill_restores_provider_shells_and_skills_dir() {
+        // A blank config (e.g. `Config::default()` persisted by an old build)
+        // has no provider shells to connect to.
+        let mut config = Config::default();
+        assert!(config.providers.is_empty());
+        assert!(config.backfill_defaults());
+        assert!(config.providers.iter().any(|p| p.id == "anthropic"));
+        assert!(config.providers.iter().any(|p| p.id == "openrouter"));
+        assert!(!config.skills_dirs.is_empty());
+        // Idempotent: a populated config is left alone.
+        assert!(!config.backfill_defaults());
     }
 
     #[test]

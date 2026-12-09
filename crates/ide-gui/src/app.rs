@@ -9491,6 +9491,10 @@ impl RushApp {
                     .accounts
                     .push(AccountConfig::with_key(i.name, key.clone()));
                 cfg.providers.push(provider);
+            } else {
+                // Never silently drop a key: report that the provider is unknown.
+                self.report_error(format!("Unknown provider `{id}` — cannot connect it"));
+                return;
             }
         }
         self.save_config();
