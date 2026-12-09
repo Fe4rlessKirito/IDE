@@ -6000,9 +6000,9 @@ impl RushApp {
         self.open_tool_tab(SidebarTab::Review);
     }
 
-    /// Seed a synthetic memory vault so the Memory tab's list and graph can be
-    /// inspected without a live agent (`RUSH_DEMO_MEMORY=1`). Writes to a temp
-    /// dir, never into the repo.
+    /// Seed a synthetic memory vault so the Memory tab's graph can be inspected
+    /// without a live agent (`RUSH_DEMO_MEMORY=1`). Writes to a temp dir, never
+    /// into the repo.
     fn seed_demo_memory(&mut self) {
         let base = std::env::temp_dir().join(format!("rush-demo-memory-{}", std::process::id()));
         let project = base.join("project");
@@ -6013,9 +6013,6 @@ impl RushApp {
         write_demo_memory(&project, &app);
 
         self.memory_demo_dirs = Some((project, app));
-        if std::env::var_os("RUSH_DEMO_MEMORY_GRAPH").is_some() {
-            self.memory_view.graph = true;
-        }
         self.memory_view.invalidate();
         self.open_tool_tab(SidebarTab::Memory);
     }

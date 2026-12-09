@@ -1,5 +1,5 @@
-//! The **Memory** tools tab: a grouped list of the project or app vault, plus a
-//! deterministic read-only graph of how the notes connect.
+//! The **Memory** tools tab: a deterministic read-only graph of how the vault's
+//! notes connect, plus a bottom preview when one is selected.
 //!
 //! Layout is a pure function of the vault (ring per distance from the top-level
 //! hubs, angular sector per hub), so the graph never jitters and can be snapshot
@@ -48,7 +48,6 @@ impl Entry {
 /// Cached view of one vault. Rescans at most once a second, never per frame.
 pub struct MemoryPanel {
     pub scope: Scope,
-    pub graph: bool,
     entries: Vec<Entry>,
     /// The slug of the note selected for the bottom preview (or `"index"`).
     selected: Option<String>,
@@ -62,7 +61,6 @@ impl Default for MemoryPanel {
     fn default() -> Self {
         Self {
             scope: Scope::Project,
-            graph: false,
             entries: Vec::new(),
             selected: None,
             index_body: None,
@@ -150,21 +148,6 @@ impl MemoryPanel {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let icon = if self.graph {
-                    icons::Icon::List
-                } else {
-                    icons::Icon::Branch
-                };
-                if icons::icon_button(ui, icon, 22.0, theme::MUTED)
-                    .on_hover_text(if self.graph {
-                        "List view"
-                    } else {
-                        "Graph view"
-                    })
-                    .clicked()
-                {
-                    self.graph = !self.graph;
-                }
                 if index.is_file()
                     && theme::ghost_button(ui, "Index")
                         .on_hover_text("Open the memory index (the entry point)")
@@ -208,13 +191,7 @@ impl MemoryPanel {
             .allocate_ui_with_layout(
                 Vec2::new(width, body_h),
                 egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    if self.graph {
-                        self.draw_graph(ui, has_index)
-                    } else {
-                        self.draw_list(ui)
-                    }
-                },
+                |ui| self.draw_graph(ui, has_index),
             )
             .inner;
         if let Some(slug) = clicked {
@@ -305,71 +282,6 @@ impl MemoryPanel {
         if close {
             self.selected = None;
         }
-    }
-
-    fn draw_list(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        let mut clicked = None;
-        egui::ScrollArea::vertical()
-            .id_salt("memory-list")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let hubs: Vec<String> = self
-                    .entries
-                    .iter()
-                    .filter(|entry| entry.is_hub())
-                    .map(|entry| entry.slug.clone())
-                    .collect();
-
-                for hub in &hubs {
-                    let Some(entry) = self.entries.iter().find(|entry| &entry.slug == hub) else {
-                        continue;
-                    };
-                    if note_row(ui, entry, true) {
-                        clicked = Some(entry.slug.clone());
-                    }
-                    let members: Vec<&Entry> = self
-                        .entries
-                        .iter()
-                        .filter(|candidate| {
-                            candidate.hubs.iter().any(|h| h.eq_ignore_ascii_case(hub))
-                        })
-                        .collect();
-                    ui.indent(("hub", hub.as_str()), |ui| {
-                        for member in members {
-                            if note_row(ui, member, false) {
-                                clicked = Some(member.slug.clone());
-                            }
-                        }
-                    });
-                }
-
-                // Notes that no hub reaches, so the vault never hides anything.
-                let unlinked: Vec<&Entry> = self
-                    .entries
-                    .iter()
-                    .filter(|entry| !entry.is_hub())
-                    .filter(|entry| {
-                        !self.entries.iter().any(|hub| {
-                            hub.is_hub()
-                                && entry.hubs.iter().any(|h| h.eq_ignore_ascii_case(&hub.slug))
-                        })
-                    })
-                    .collect();
-                if !unlinked.is_empty() {
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("Unlinked")
-                            .color(theme::WARN)
-                            .size(11.0),
-                    );
-                    for entry in unlinked {
-                        if note_row(ui, entry, false) {
-                            clicked = Some(entry.slug.clone());
-                        }
-                    }
-                }
-            });
-        clicked
     }
 
     fn draw_graph(&mut self, ui: &mut egui::Ui, has_index: bool) -> Option<String> {
@@ -507,32 +419,6 @@ impl MemoryPanel {
     pub fn invalidate(&mut self) {
         self.scanned = None;
     }
-}
-
-fn note_row(ui: &mut egui::Ui, entry: &Entry, hub: bool) -> bool {
-    let mut text = egui::text::LayoutJob::default();
-    text.append(
-        &entry.title,
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::proportional(if hub { 12.5 } else { 12.0 }),
-            color: theme::TEXT,
-            ..Default::default()
-        },
-    );
-    text.append(
-        &format!("  {}", entry.description),
-        0.0,
-        egui::TextFormat {
-            font_id: FontId::proportional(11.0),
-            color: theme::MUTED,
-            ..Default::default()
-        },
-    );
-    text.wrap.max_width = ui.available_width();
-    ui.add(egui::Label::new(text).sense(Sense::click()))
-        .on_hover_text(&entry.slug)
-        .clicked()
 }
 
 /// Deterministic layout: hubs on a ring, their members fanned outside them,
@@ -710,7 +596,7 @@ mod tests {
     }
 
     #[test]
-    fn list_view_shows_hubs_members_and_descriptions() {
+    fn graph_scope_switch_shows_the_app_empty_state() {
         let base = std::env::temp_dir().join(format!("rush-memview-{}", std::process::id()));
         let project = base.join("project");
         let app = base.join("app");
@@ -727,18 +613,18 @@ mod tests {
         );
 
         let mut panel = MemoryPanel::default();
-        let texts = render(&mut panel, &project, &app);
-        let joined = texts.join("\n");
-        assert!(joined.contains("Build"), "{joined}");
-        assert!(joined.contains("Stale rlibs"), "{joined}");
-        assert!(joined.contains("how it builds"), "{joined}");
+        let project_text = render(&mut panel, &project, &app).join("\n");
+        assert!(
+            !project_text.contains("app vault is empty"),
+            "the project vault has notes: {project_text}"
+        );
 
         // Switching to the app scope shows its own (empty) state, not the
         // project's notes.
         panel.scope = Scope::App;
         let app_text = render(&mut panel, &project, &app).join("\n");
-        assert!(!app_text.contains("Stale rlibs"), "{app_text}");
         assert!(app_text.contains("app vault is empty"), "{app_text}");
+        assert!(panel.selected.is_none(), "scope switch clears the preview");
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -766,10 +652,7 @@ mod tests {
             "# Memory\n\n- [[build]] - root\n- [[leaf]] - member\n",
         );
 
-        let mut panel = MemoryPanel {
-            graph: true,
-            ..Default::default()
-        };
+        let mut panel = MemoryPanel::default();
         let texts = render(&mut panel, &project, &app).join("\n");
         assert!(texts.contains("click a node"), "{texts}");
 

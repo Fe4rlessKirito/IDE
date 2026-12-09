@@ -610,13 +610,13 @@ CI's perf gate is the authoritative check.
   (**Allow**). `Core::agent` sets `ToolContext.app_memory` and appends
   `memory::prompt_block(root, config_dir)` to the system prompt; `UiPrefs::memory`
   (default on) removes the tools and the block when off. The **Memory** tools tab
-  (`memory_view.rs`, Ctrl+Alt+M) lists project/app and draws a deterministic,
-  read-only graph. Clicking a row or a graph dot **selects** it and shows a
-  **preview strip at the bottom** (title, description, body) instead of opening
-  the file; only the **Index** button opens a file. The graph draws dots only —
-  a label appears on the hovered/selected node — plus an **`index` node** at the
-  centre linked to every hub. `RUSH_DEMO_MEMORY` seeds a temp vault (never the
-  repo).
+  (`memory_view.rs`, Ctrl+Alt+M) draws a deterministic, read-only **graph** of
+  the project/app vault (there is no list view). Clicking a graph dot
+  **selects** it and shows a **preview strip at the bottom** (title, description,
+  body) instead of opening the file; only the **Index** button opens a file. The
+  graph draws dots only — a label appears on the hovered/selected node — plus an
+  **`index` node** at the centre linked to every hub. `RUSH_DEMO_MEMORY` seeds a
+  temp vault (never the repo).
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen` / `agent_setup_step`): steps
   are ordered **Code map → Conversation memory → Tools & MCP** (tools always

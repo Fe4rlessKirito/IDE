@@ -30,13 +30,14 @@
 
 ### Added
 
-- **Memory tab: preview notes in place** — clicking a note row or a graph node
-  now opens a **preview strip at the bottom** (title, description and the note
-  body) instead of jumping to the editor and stealing focus; only the explicit
-  **Index** button opens a file. The graph also gains an **`index` node** at its
-  centre (linked to every hub) and no longer paints note titles on top of the
-  dots — a label appears only on the hovered or selected node, keeping the graph
-  readable.
+- **Memory tab: graph-only with in-place preview** — the Memory tools tab is now
+  the **graph** alone (the list view and its List/Graph toggle are gone).
+  Clicking a graph node opens a **preview strip at the bottom** (title,
+  description and the note body) instead of jumping to the editor and stealing
+  focus; only the explicit **Index** button opens a file. The graph also gains an
+  **`index` node** at its centre (linked to every hub) and no longer paints note
+  titles on top of the dots — a label appears only on the hovered or selected
+  node, keeping the graph readable.
 - **`RUSH_DEMO_FULL`: one-flag full UI tour** — seeds a real fake project on disk
   (Aurora: `Cargo.toml`, `src/agent.rs`, `src/tools.rs`, docs), a project memory
   vault, Home projects + a named session, a rich transcript (plan + tool cards),
