@@ -193,7 +193,8 @@ milestone is done only when those are met and tests cover them.
   retry/failover UX; resume streaming after reconnect (daemon already buffers).
 - **Approvals:** "always allow" scoped per tool + path, persisted. *(Per-*tool*
   landed: `Config::allowed_tools`, set by the approval dialog's "Always allow
-  this tool". Per-*path* scoping still to do.)*
+  this tool". Per-*path* landed: the dialog's **"Always allow here"** records
+  `<tool>:<prefix>` in `Config::allowed_paths`, matched at a path boundary.)*
 - **Exit:** a 5-file refactor is reviewed, applied, and reverted cleanly; a tool
   that tries to write outside the root is refused; long sessions stay within the
   input budget without losing the transcript.

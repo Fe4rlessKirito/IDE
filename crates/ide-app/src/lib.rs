@@ -62,6 +62,24 @@ fn apply_tool_permissions(registry: &mut ide_agent::ToolRegistry, config: &Confi
     }
 }
 
+/// Parse `<tool>:<path-prefix>` config entries into `(tool, prefix)` pairs.
+/// Entries without a `:` are ignored.
+fn parse_allowed_paths(entries: &[String]) -> Vec<(String, String)> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            entry.split_once(':').and_then(|(tool, prefix)| {
+                let tool = tool.trim();
+                let prefix = prefix.trim();
+                if tool.is_empty() || prefix.is_empty() {
+                    None
+                } else {
+                    Some((tool.to_string(), prefix.to_string()))
+                }
+            })
+        })
+        .collect()
+}
 /// The agent's system prompt: base instructions, the skill catalog (loaded on
 /// demand with `read_skill`), a pointer to connected MCP servers (their tools
 /// are discovered, not all injected) and the memory block.
@@ -690,7 +708,8 @@ impl Core {
                     Some(ide_agent::memory::memory_dir(&config_dir))
                 } else {
                     None
-                }),
+                })
+                .with_allowed_paths(parse_allowed_paths(&self.config.allowed_paths)),
         )
     }
 
@@ -1160,6 +1179,25 @@ mod tests {
             "explicit override wins over always-allow"
         );
         assert_eq!(registry.permission("read_file"), ide_agent::Permission::Ask);
+    }
+
+    #[test]
+    fn parse_allowed_paths_splits_tool_and_prefix() {
+        let entries = vec![
+            "write_file:src".to_string(),
+            "replace_in_file:src/lib".to_string(),
+            "malformed".to_string(),
+            ":noselect".to_string(),
+            "write_file:".to_string(),
+        ];
+        let parsed = parse_allowed_paths(&entries);
+        assert_eq!(
+            parsed,
+            vec![
+                ("write_file".to_string(), "src".to_string()),
+                ("replace_in_file".to_string(), "src/lib".to_string()),
+            ]
+        );
     }
 
     #[test]

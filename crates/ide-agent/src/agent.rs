@@ -145,6 +145,7 @@ impl Agent {
                 symbols: Some(Arc::new(std::sync::Mutex::new(SymbolIndex::new(root)))),
                 skills: Vec::new(),
                 app_memory: None,
+                allowed_paths: Vec::new(),
             },
             archive,
             cancel: None,
@@ -209,6 +210,13 @@ impl Agent {
     /// `preference` scopes report that they are unavailable.
     pub fn with_app_memory(mut self, dir: Option<std::path::PathBuf>) -> Self {
         self.context.app_memory = dir;
+        self
+    }
+
+    /// Per-path "always allow" entries `(tool, prefix)`. In Ask mode a call
+    /// whose `path` argument falls under `prefix` skips the approval prompt.
+    pub fn with_allowed_paths(mut self, paths: Vec<(String, String)>) -> Self {
+        self.context.allowed_paths = paths;
         self
     }
 

@@ -505,7 +505,12 @@ CI's perf gate is the authoritative check.
   because `Allow` tools never consulted the gate. The approval dialog's
   **"Always allow this tool"** appends the tool to `Config::allowed_tools`
   (persisted, pushed to the daemon); `Core::agent` marks those `Allow`, so they
-  never prompt again. **`Config::tool_permissions`** (name → `allow`/`ask`/`deny`,
+  never prompt again. The dialog's **"Always allow here"** instead records
+  `<tool>:<path-prefix>` in `Config::allowed_paths`; `Core::agent` parses these
+  into `ToolContext::allowed_paths`, and `ToolRegistry::call` skips the prompt
+  for an `Ask` tool when the call's `path` argument falls under the prefix
+  (boundary-matched, slash-normalised; the sub-agent inherits the list).
+  **`Config::tool_permissions`** (name → `allow`/`ask`/`deny`,
   set by the onboarding tool list) is applied after that and wins, so a tool can
   be forced back to Ask or Deny.
 - **Stop cancels mid-tool.** `Agent::with_cancel` sets an `Arc<AtomicBool>`; the

@@ -54,6 +54,10 @@ pub struct ToolContext {
     /// App-wide memory directory (`<config>/memory`), when configured. Holds
     /// `preferences.md` and the `vault/` of cross-project notes.
     pub app_memory: Option<PathBuf>,
+    /// Per-path "always allow" pairs `(tool, prefix)`. A call whose `path`
+    /// argument falls under `prefix` (relative to the root) skips the approval
+    /// prompt, even though the tool itself is `Ask`.
+    pub allowed_paths: Vec<(String, String)>,
 }
 
 impl ToolContext {
@@ -259,7 +263,9 @@ impl ToolRegistry {
                     )));
                 }
             }
-            PermissionMode::Ask => ask = permission == Permission::Ask,
+            PermissionMode::Ask => {
+                ask = permission == Permission::Ask && !allowed_by_path(ctx, name, &input)
+            }
             PermissionMode::Auto => {}
         }
 
@@ -409,6 +415,27 @@ fn input_path(input: &Value) -> Option<String> {
         .get("path")
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// Whether `tool`'s call is covered by a per-path "always allow" entry: the
+/// input's `path` equals the prefix or sits under it (slash-normalised, so
+/// `src` covers `src/main.rs` and `src/`, but not `src2`).
+fn allowed_by_path(ctx: &ToolContext, tool: &str, input: &Value) -> bool {
+    let Some(path) = input_path(input) else {
+        return false;
+    };
+    let path = path.replace('\\', "/");
+    ctx.allowed_paths.iter().any(|(allowed_tool, prefix)| {
+        if allowed_tool != tool {
+            return false;
+        }
+        let prefix = prefix.trim().replace('\\', "/");
+        let prefix = prefix.trim_end_matches('/');
+        if prefix.is_empty() {
+            return false;
+        }
+        path == prefix || path.starts_with(&format!("{prefix}/"))
+    })
 }
 
 fn preview_input(input: &Value) -> String {
@@ -1012,7 +1039,8 @@ impl Tool for TaskTool {
         .with_max_steps(12)
         .with_mode(ctx.mode)
         .with_skills(ctx.skills.clone())
-        .with_app_memory(ctx.app_memory.clone());
+        .with_app_memory(ctx.app_memory.clone())
+        .with_allowed_paths(ctx.allowed_paths.clone());
         if let Some(gate) = &ctx.approvals {
             agent = agent.with_approvals(gate.clone());
         }
@@ -1458,6 +1486,96 @@ mod tests {
         assert!(safe_path(&root, ".env.local").is_err());
         assert!(safe_path(&root, "src/env.rs").is_ok());
         assert!(safe_path(&root, "environment.md").is_ok());
+    }
+
+    #[test]
+    fn allowed_by_path_matches_only_the_tool_and_prefix() {
+        let ctx = ToolContext {
+            allowed_paths: vec![("write_file".to_string(), "src".to_string())],
+            ..Default::default()
+        };
+        let input = |path: &str| json!({ "path": path });
+        // Under the prefix (including the boundary) is covered.
+        assert!(allowed_by_path(&ctx, "write_file", &input("src/main.rs")));
+        assert!(allowed_by_path(&ctx, "write_file", &input("src/a/b.rs")));
+        assert!(allowed_by_path(&ctx, "write_file", &input("src")));
+        // A prefix must not match a sibling that merely shares the string.
+        assert!(!allowed_by_path(&ctx, "write_file", &input("src2/main.rs")));
+        // Other tools and paths outside the prefix are not covered.
+        assert!(!allowed_by_path(
+            &ctx,
+            "replace_in_file",
+            &input("src/main.rs")
+        ));
+        assert!(!allowed_by_path(
+            &ctx,
+            "write_file",
+            &input("other/main.rs")
+        ));
+        // No path argument means no match.
+        assert!(!allowed_by_path(
+            &ctx,
+            "write_file",
+            &json!({ "content": "x" })
+        ));
+    }
+
+    #[test]
+    fn allowed_paths_skip_the_gate_only_under_the_prefix() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Gate(Arc<AtomicUsize>);
+        impl ApprovalGate for Gate {
+            fn approve(&self, _prompt: ApprovalPrompt) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                true
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!("rush-allowed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+
+        let asked = Arc::new(AtomicUsize::new(0));
+        let gate: Arc<dyn ApprovalGate> = Arc::new(Gate(asked.clone()));
+        let ctx = ToolContext {
+            root: root.clone(),
+            approvals: Some(gate),
+            mode: PermissionMode::Ask,
+            allowed_paths: vec![("write_file".to_string(), "src".to_string())],
+            ..Default::default()
+        };
+        let registry = ToolRegistry::with_builtins();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // Inside the allowed prefix: runs without prompting.
+            let inside = registry
+                .call(
+                    &ctx,
+                    "write_file",
+                    json!({ "path": "src/a.txt", "content": "hi" }),
+                )
+                .await;
+            assert!(inside.is_ok(), "{inside:?}");
+            assert_eq!(asked.load(Ordering::SeqCst), 0, "must not prompt inside");
+
+            // Outside the prefix: prompts once.
+            let outside = registry
+                .call(
+                    &ctx,
+                    "write_file",
+                    json!({ "path": "other/b.txt", "content": "hi" }),
+                )
+                .await;
+            assert!(outside.is_ok(), "{outside:?}");
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "must prompt outside");
+        });
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

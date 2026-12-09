@@ -30,6 +30,12 @@
   under a select that races it against the cancel flag, so a slow file write, an
   MCP/network call, or a pending approval is dropped promptly. Works for both
   in-process and daemon (`agent_stop`) turns.
+- **Per-path approvals** — the approval dialog's **"Always allow here"** records
+  `<tool>:<path>` (the file's folder) in `Config::allowed_paths`, so a tool like
+  `write_file` stops prompting for that directory while still asking elsewhere.
+  Prefixes are slash-normalised and matched at a path boundary (`src` covers
+  `src/main.rs`, not `src2`). Parsed into `ToolContext::allowed_paths`; the
+  sub-agent inherits them.
 
 ### Fixed
 

@@ -4344,8 +4344,10 @@ impl RushApp {
         let (tier, tier_color) = approval_tier(&request.tool);
         let destructive = tier == "Destructive";
         let tool = request.tool.clone();
+        let allow_prefix = request.path.as_deref().map(path_prefix);
         let mut decision: Option<bool> = None;
         let mut allow_tool = false;
+        let mut allow_path = false;
 
         let _close = modal(ctx, "approval", "Approval needed", 640.0, |ui| {
             egui::Frame::NONE
@@ -4407,6 +4409,16 @@ impl RushApp {
                     allow_tool = true;
                     decision = Some(true);
                 }
+                if let Some(prefix) = &allow_prefix {
+                    if ui
+                        .small_button("Always allow here")
+                        .on_hover_text(format!("Never ask again for `{tool}` under `{prefix}`"))
+                        .clicked()
+                    {
+                        allow_path = true;
+                        decision = Some(true);
+                    }
+                }
             });
         });
 
@@ -4418,15 +4430,29 @@ impl RushApp {
                         list.push(tool.clone());
                     }
                 }
+            }
+            if allow_path {
+                if let Some(prefix) = &allow_prefix {
+                    let entry = format!("{tool}:{prefix}");
+                    let list = &mut self.core.config_mut().allowed_paths;
+                    if !list.iter().any(|existing| existing == &entry) {
+                        list.push(entry);
+                    }
+                }
+            }
+            if allow_tool || allow_path {
                 self.save_config();
             }
             if let Some(request) = self.pending_approval.take() {
                 request.responder.send(approved);
             }
-            self.status = match (approved, allow_tool) {
-                (true, true) => format!("approved · always allow {tool}"),
-                (true, false) => "approved".into(),
-                (false, _) => "denied".into(),
+            self.status = match (approved, allow_tool, allow_path) {
+                (true, true, _) => format!("approved · always allow {tool}"),
+                (true, false, true) => {
+                    format!("approved · always allow {tool} here")
+                }
+                (true, false, false) => "approved".into(),
+                (false, _, _) => "denied".into(),
             };
         }
     }
@@ -13100,6 +13126,16 @@ fn parse_imported_config(text: &str) -> Result<ide_core::config::Config, String>
     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|err| err.to_string())
 }
 
+/// The directory prefix of a relative path (or the file itself at the root),
+/// used for "Always allow here". Slash-normalised so matching is portable.
+fn path_prefix(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    match normalized.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_string(),
+        _ => normalized,
+    }
+}
+
 /// Turn a session title into a filesystem-safe file stem.
 fn sanitize_filename(name: &str) -> String {
     let cleaned: String = name
@@ -14905,6 +14941,16 @@ mod tests {
             .any(|(_, section)| *section == SettingsSection::Extensions));
         assert!(settings_search("zzzz-none").is_empty());
         assert!(settings_search("   ").is_empty());
+    }
+
+    #[test]
+    fn path_prefix_takes_the_parent_directory() {
+        assert_eq!(path_prefix("src/main.rs"), "src");
+        assert_eq!(path_prefix("src/a/b.rs"), "src/a");
+        // A root-level file is its own prefix (covers that one file).
+        assert_eq!(path_prefix("main.rs"), "main.rs");
+        // Backslashes normalise to forward slashes.
+        assert_eq!(path_prefix("src\\lib.rs"), "src");
     }
 
     #[test]

@@ -229,6 +229,12 @@ pub struct Config {
     /// Tool names the user marked "always allow" (skip the approval gate).
     #[serde(default)]
     pub allowed_tools: Vec<String>,
+    /// Per-path "always allow" entries, each `<tool>:<path-prefix>` (relative to
+    /// the project root). A call to that tool whose `path` argument falls under
+    /// the prefix skips the approval prompt. Set by the approval dialog's
+    /// "Always allow here".
+    #[serde(default)]
+    pub allowed_paths: Vec<String>,
     /// Per-tool permission overrides from onboarding/settings:
     /// `tool name` → `allow` / `ask` / `deny`. Applied after `allowed_tools`.
     #[serde(default)]
@@ -553,6 +559,7 @@ impl Config {
             mcp_servers: Vec::new(),
             hidden_models: Vec::new(),
             allowed_tools: Vec::new(),
+            allowed_paths: Vec::new(),
             tool_permissions: std::collections::BTreeMap::new(),
             ui: UiPrefs::default(),
             lsp_servers: default_lsp_servers(),
@@ -875,6 +882,7 @@ mod tests {
         config
             .tool_permissions
             .insert("write_file".into(), "deny".into());
+        config.allowed_paths.push("write_file:src".into());
         let json = serde_json::to_string(&config).unwrap();
         let back: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(back.ui.agent_setup_step, 2);
@@ -882,11 +890,13 @@ mod tests {
             back.tool_permissions.get("write_file").map(String::as_str),
             Some("deny")
         );
+        assert_eq!(back.allowed_paths, vec!["write_file:src".to_string()]);
 
         // Absent fields fall back to defaults so old configs still load.
         let empty: Config = serde_json::from_str("{}").unwrap();
         assert_eq!(empty.ui.agent_setup_step, 0);
         assert!(empty.tool_permissions.is_empty());
+        assert!(empty.allowed_paths.is_empty());
     }
 
     #[test]
