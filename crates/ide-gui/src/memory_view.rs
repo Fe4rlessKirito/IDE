@@ -36,7 +36,7 @@ pub struct Entry {
     description: String,
     hubs: Vec<String>,
     refs: Vec<String>,
-    path: PathBuf,
+    body: String,
 }
 
 impl Entry {
@@ -50,6 +50,10 @@ pub struct MemoryPanel {
     pub scope: Scope,
     pub graph: bool,
     entries: Vec<Entry>,
+    /// The slug of the note selected for the bottom preview (or `"index"`).
+    selected: Option<String>,
+    /// The generated `index.md` body, for the preview when the index is picked.
+    index_body: Option<String>,
     dir: Option<PathBuf>,
     scanned: Option<Instant>,
 }
@@ -60,6 +64,8 @@ impl Default for MemoryPanel {
             scope: Scope::Project,
             graph: false,
             entries: Vec::new(),
+            selected: None,
+            index_body: None,
             dir: None,
             scanned: None,
         }
@@ -79,16 +85,26 @@ impl MemoryPanel {
         self.entries = vault
             .notes()
             .into_iter()
-            .map(|note| Entry {
-                refs: memory::links_in(&note.authored_body()),
-                slug: note.slug,
-                title: note.title,
-                description: note.description,
-                hubs: note.hubs,
-                path: note.path,
+            .map(|note| {
+                let body = note.authored_body();
+                Entry {
+                    refs: memory::links_in(&body),
+                    slug: note.slug,
+                    title: note.title,
+                    description: note.description,
+                    hubs: note.hubs,
+                    body,
+                }
             })
             .collect();
         self.entries.sort_by_key(|entry| entry.title.to_lowercase());
+        self.index_body = std::fs::read_to_string(vault.index_path()).ok();
+        // Drop a selection whose note no longer exists.
+        if let Some(selected) = &self.selected {
+            if selected != "index" && !self.entries.iter().any(|entry| &entry.slug == selected) {
+                self.selected = None;
+            }
+        }
         self.dir = Some(dir.to_path_buf());
         self.scanned = Some(Instant::now());
     }
@@ -101,7 +117,9 @@ impl MemoryPanel {
         }
     }
 
-    /// Draw the tab. Returns a note path when the user clicks one.
+    /// Draw the tab. Returns a note path only when the user explicitly opens one
+    /// (the **Index** button). Clicking a row or a graph node **selects** it and
+    /// shows a preview at the bottom instead of leaving the panel.
     pub fn ui(&mut self, ui: &mut egui::Ui, project_dir: &Path, app_dir: &Path) -> Option<PathBuf> {
         let index = self.index_path(project_dir, app_dir);
         let mut open_index = false;
@@ -128,6 +146,7 @@ impl MemoryPanel {
                 {
                     self.scope = scope;
                     self.dir = None;
+                    self.selected = None;
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -180,15 +199,116 @@ impl MemoryPanel {
             return None;
         }
 
-        if self.graph {
-            self.draw_graph(ui)
+        // Reserve a strip at the bottom for the preview when a note is selected.
+        let has_index = index.is_file();
+        let preview_h = if self.selected.is_some() { 176.0 } else { 0.0 };
+        let body_h = (ui.available_height() - preview_h).max(120.0);
+        let width = ui.available_width();
+        let clicked = ui
+            .allocate_ui_with_layout(
+                Vec2::new(width, body_h),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if self.graph {
+                        self.draw_graph(ui, has_index)
+                    } else {
+                        self.draw_list(ui)
+                    }
+                },
+            )
+            .inner;
+        if let Some(slug) = clicked {
+            self.selected = if self.selected.as_deref() == Some(slug.as_str()) {
+                None
+            } else {
+                Some(slug)
+            };
+        }
+        self.draw_preview(ui, has_index);
+        None
+    }
+
+    /// The bottom preview: title, description and (scrollable) body of the
+    /// selected note, or the generated index.
+    fn draw_preview(&mut self, ui: &mut egui::Ui, has_index: bool) {
+        let Some(selected) = self.selected.clone() else {
+            return;
+        };
+        let (title, description, body) = if selected == "index" {
+            if !has_index {
+                return;
+            }
+            (
+                "Memory index".to_string(),
+                "The vault entry point".to_string(),
+                self.index_body.clone().unwrap_or_default(),
+            )
         } else {
-            self.draw_list(ui)
+            match self.entries.iter().find(|entry| entry.slug == selected) {
+                Some(entry) => (
+                    entry.title.clone(),
+                    entry.description.clone(),
+                    entry.body.clone(),
+                ),
+                None => return,
+            }
+        };
+
+        ui.add_space(6.0);
+        let mut close = false;
+        egui::Frame::NONE
+            .fill(theme::PANEL_ALT)
+            .corner_radius(egui::CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(&title)
+                            .color(theme::TEXT)
+                            .size(12.5)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icons::icon_button(ui, icons::Icon::Close, 16.0, theme::MUTED)
+                            .on_hover_text("Close preview")
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                if !description.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&description)
+                            .color(theme::MUTED)
+                            .size(11.0),
+                    );
+                }
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("memory-preview")
+                    .max_height(112.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(if body.trim().is_empty() {
+                                "(no body)"
+                            } else {
+                                body.as_str()
+                            })
+                            .color(theme::TEXT)
+                            .size(11.5),
+                        );
+                    });
+            });
+        if close {
+            self.selected = None;
         }
     }
 
-    fn draw_list(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
-        let mut open = None;
+    fn draw_list(&mut self, ui: &mut egui::Ui) -> Option<String> {
+        let mut clicked = None;
         egui::ScrollArea::vertical()
             .id_salt("memory-list")
             .auto_shrink([false, false])
@@ -205,7 +325,7 @@ impl MemoryPanel {
                         continue;
                     };
                     if note_row(ui, entry, true) {
-                        open = Some(entry.path.clone());
+                        clicked = Some(entry.slug.clone());
                     }
                     let members: Vec<&Entry> = self
                         .entries
@@ -217,7 +337,7 @@ impl MemoryPanel {
                     ui.indent(("hub", hub.as_str()), |ui| {
                         for member in members {
                             if note_row(ui, member, false) {
-                                open = Some(member.path.clone());
+                                clicked = Some(member.slug.clone());
                             }
                         }
                     });
@@ -244,27 +364,28 @@ impl MemoryPanel {
                     );
                     for entry in unlinked {
                         if note_row(ui, entry, false) {
-                            open = Some(entry.path.clone());
+                            clicked = Some(entry.slug.clone());
                         }
                     }
                 }
             });
-        open
+        clicked
     }
 
-    fn draw_graph(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
+    fn draw_graph(&mut self, ui: &mut egui::Ui, has_index: bool) -> Option<String> {
         let size = Vec2::new(
             ui.available_width().max(240.0),
             ui.available_height().max(220.0),
         );
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         let positions = layout(&self.entries, rect);
+        let index_pos = rect.center();
 
         let painter = ui.painter_at(rect);
         let hover = response.hover_pos();
 
         // Edges first, so nodes sit on top. Membership is solid, references are
-        // faint chords.
+        // faint chords, and the index links to every hub.
         for (index, entry) in self.entries.iter().enumerate() {
             for hub in &entry.hubs {
                 if let Some(target) = self
@@ -295,14 +416,58 @@ impl MemoryPanel {
                 }
             }
         }
+        if has_index {
+            for (index, entry) in self.entries.iter().enumerate() {
+                if entry.is_hub() {
+                    painter.line_segment(
+                        [index_pos, positions[index]],
+                        Stroke::new(1.0_f32, Color32::from_rgb(70, 64, 56)),
+                    );
+                }
+            }
+        }
 
         let mut clicked = None;
+
+        // The generated index sits at the centre, linked to the hubs.
+        if has_index {
+            let near = hover.is_some_and(|pointer| pointer.distance(index_pos) < 11.0);
+            let selected = self.selected.as_deref() == Some("index");
+            painter.circle_filled(
+                index_pos,
+                6.5,
+                if near || selected {
+                    theme::ACCENT
+                } else {
+                    theme::TEXT
+                },
+            );
+            if near || selected {
+                painter.circle_stroke(index_pos, 9.0, Stroke::new(1.0_f32, theme::ACCENT));
+            }
+            painter.text(
+                index_pos + Vec2::new(8.0, -7.0),
+                Align2::LEFT_TOP,
+                "index",
+                FontId::proportional(11.0),
+                if near || selected {
+                    theme::TEXT
+                } else {
+                    theme::MUTED
+                },
+            );
+            if near && response.clicked() {
+                clicked = Some("index".to_string());
+            }
+        }
+
         for (index, entry) in self.entries.iter().enumerate() {
             let position = positions[index];
             let is_hub = entry.is_hub();
             let near = hover.is_some_and(|pointer| pointer.distance(position) < 10.0);
+            let selected = self.selected.as_deref() == Some(entry.slug.as_str());
             let radius = if is_hub { 5.5 } else { 3.5 };
-            let color = if near {
+            let color = if near || selected {
                 theme::ACCENT
             } else if is_hub {
                 theme::TEXT
@@ -310,25 +475,27 @@ impl MemoryPanel {
                 theme::MUTED
             };
             painter.circle_filled(position, radius, color);
-            if is_hub || near {
+            // Only label the hovered or selected node — the graph stays clean and
+            // the full note text lives in the preview below.
+            if near || selected {
                 painter.text(
                     position + Vec2::new(7.0, -6.0),
                     Align2::LEFT_TOP,
                     &entry.title,
                     FontId::proportional(11.0),
-                    if near { theme::TEXT } else { theme::MUTED },
+                    theme::TEXT,
                 );
             }
             if near && response.clicked() {
-                clicked = Some(entry.path.clone());
+                clicked = Some(entry.slug.clone());
             }
         }
 
-        if hover.is_none() {
+        if self.selected.is_none() {
             painter.text(
                 rect.left_bottom() + Vec2::new(6.0, -6.0),
                 Align2::LEFT_BOTTOM,
-                "click a node to open its note",
+                "click a node to preview its note",
                 FontId::proportional(10.0),
                 theme::MUTED,
             );
@@ -447,7 +614,7 @@ mod tests {
             description: String::new(),
             hubs: hubs.iter().map(|h| h.to_string()).collect(),
             refs: Vec::new(),
-            path: PathBuf::from(format!("{slug}.md")),
+            body: String::new(),
         }
     }
 
@@ -577,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn graph_view_is_reachable_and_shows_hub_labels() {
+    fn graph_view_selects_a_note_and_shows_preview() {
         let base = std::env::temp_dir().join(format!("rush-memgraph-{}", std::process::id()));
         let project = base.join("project");
         let app = base.join("app");
@@ -585,12 +752,18 @@ mod tests {
         write_note(
             &project,
             "build",
-            "---\ntitle: Build\ndescription: root\nhubs: []\n---\n",
+            "---\ntitle: Build\ndescription: root\nhubs: []\n---\nprose\n",
         );
         write_note(
             &project,
             "leaf",
-            "---\ntitle: Leaf\ndescription: member\nhubs: [build]\n---\n[[build]]\n",
+            "---\ntitle: Leaf\ndescription: member\ndetail\nhubs: [build]\n---\n[[build]]\n",
+        );
+        // The generated index is shown as a node and is previewable.
+        write_note(
+            &project,
+            "index",
+            "# Memory\n\n- [[build]] - root\n- [[leaf]] - member\n",
         );
 
         let mut panel = MemoryPanel {
@@ -598,8 +771,26 @@ mod tests {
             ..Default::default()
         };
         let texts = render(&mut panel, &project, &app).join("\n");
-        assert!(texts.contains("Build"), "hubs are labelled: {texts}");
         assert!(texts.contains("click a node"), "{texts}");
+
+        // Selecting a note labels its node and shows the note in the preview.
+        panel.selected = Some("leaf".to_string());
+        let texts = render(&mut panel, &project, &app).join("\n");
+        assert!(texts.contains("Leaf"), "selected node is labelled: {texts}");
+        assert!(
+            texts.contains("member"),
+            "preview shows description: {texts}"
+        );
+        assert!(
+            texts.contains("[[build]]"),
+            "preview shows the body: {texts}"
+        );
+
+        // The index node previews the index content.
+        panel.selected = Some("index".to_string());
+        let texts = render(&mut panel, &project, &app).join("\n");
+        assert!(texts.contains("Memory index"), "{texts}");
+        assert!(texts.contains("[[build]]"), "{texts}");
 
         let _ = std::fs::remove_dir_all(&base);
     }

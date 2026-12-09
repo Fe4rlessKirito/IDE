@@ -320,6 +320,12 @@ const TOAST_LIFETIME: f32 = 9.0;
 /// both of which are O(n) over the whole buffer every frame.
 const LARGE_FILE_CHARS: usize = 2_000_000;
 
+/// The narrowest the agent chat panel may become. The composer's fixed controls
+/// (`+` 24 + image 24 + effort label ~68 + send 28 + spacings ~20 + the tray and
+/// card margins ~36) come to roughly 220px before any model label, so 320 keeps
+/// the model name legible and stops the row from spilling out of its tray.
+const CHAT_PANEL_MIN_WIDTH: f32 = 320.0;
+
 /// Cap on one file attached to a chat message.
 const MAX_ATTACH_CHARS: usize = 24_000;
 
@@ -6458,7 +6464,10 @@ impl RushApp {
             .show_separator_line(false)
             .resizable(true)
             .default_width(self.chat_panel_width)
-            .width_range(260.0..=760.0)
+            // The narrowest width at which the composer row (+ / image / model /
+            // effort / send) still fits without spilling past the tray. See
+            // `CHAT_PANEL_MIN_WIDTH`.
+            .width_range(CHAT_PANEL_MIN_WIDTH..=760.0)
             .frame(
                 egui::Frame::NONE
                     .fill(theme::BG)
@@ -8040,8 +8049,12 @@ impl RushApp {
                         }
 
                         // Model selector: a borderless label that gains a soft
-                        // background on hover. No chevron.
-                        let label = self.model_button_label(compact);
+                        // background on hover. No chevron. Truncate it to the
+                        // room left after the effort label and send button so it
+                        // never pushes them off the tray at small widths.
+                        let effort_w = measure_text(ui, self.effort.label(), 14.0) + 16.0;
+                        let label_room = (ui.available_width() - effort_w - 28.0 - 24.0).max(48.0);
+                        let label = self.model_button_label(label_room, ui);
                         let response =
                             menu_text_button(ui, &label, theme::MUTED, 14.0, self.model_menu_open)
                                 .on_hover_text("Choose a model");
@@ -8105,13 +8118,13 @@ impl RushApp {
             });
     }
 
-    fn model_button_label(&self, compact: bool) -> String {
+    fn model_button_label(&self, room: f32, ui: &egui::Ui) -> String {
         let full = format!(
             "{} / {}",
             pretty_provider(&self.provider_id),
             short_model(&self.model)
         );
-        truncate_chars(&full, if compact { 30 } else { 48 })
+        fit_text(ui, &truncate_chars(&full, 48), room, 14.0)
     }
 
     /// Models to show for a provider: cached list for the active provider, else
@@ -13408,6 +13421,42 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     out
 }
 
+/// The pixel width of `text` at `size` in the current UI font.
+fn measure_text(ui: &egui::Ui, text: &str, size: f32) -> f32 {
+    ui.painter()
+        .layout_no_wrap(
+            text.to_owned(),
+            egui::FontId::proportional(size),
+            theme::MUTED,
+        )
+        .size()
+        .x
+}
+
+/// Truncate `text` with an ellipsis so it fits within `max_width` at `size`.
+/// Keeps the composer's model label from spilling out of its tray.
+fn fit_text(ui: &egui::Ui, text: &str, max_width: f32, size: f32) -> String {
+    if measure_text(ui, text, size) <= max_width {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let mut candidate: String = chars[..mid].iter().collect();
+        candidate.push('…');
+        if measure_text(ui, &candidate, size) <= max_width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let mut out: String = chars[..lo].iter().collect();
+    out.push('…');
+    out
+}
+
 /// A cubic ease-out for the side-panel slide.
 fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
@@ -13814,7 +13863,11 @@ fn draw_minimap(
         );
     }
 
-    if content_height > 0.0 {
+    // Only draw the viewport box when the document is actually scrollable.
+    // Otherwise (a short file that fits in the editor) `viewport/content`
+    // clamps to 1.0 and the box would paint the whole strip as if every line
+    // were visible.
+    if content_height > 0.0 && content_height > viewport_height + 1.0 {
         let top = (scroll_y / content_height).clamp(0.0, 1.0);
         let height = (viewport_height / content_height).clamp(0.0, 1.0);
         let y = inner.top() + top * inner.height();

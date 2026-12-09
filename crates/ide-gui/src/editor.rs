@@ -961,28 +961,17 @@ pub fn show(
         );
     }
 
-    // A faint band behind the primary caret's line.
-    {
-        let y = origin.y + (head_line - first_line) as f32 * line_h;
-        let band = Rect::from_min_max(
-            Pos2::new(origin.x - 40.0, y),
-            Pos2::new(outer.right(), y + line_h),
-        );
-        painter.rect_filled(
-            band,
-            egui::CornerRadius::same(0),
-            Color32::from_white_alpha(6),
-        );
-    }
-
-    // Gutter line numbers and problem dots (rows map to `first_line + row`).
-    for (row, _) in galley.rows.iter().enumerate() {
+    // Gutter line numbers and problem dots, aligned to each galley row's real
+    // position (not `row * line_h`, which drifts by a fraction of a row over
+    // many lines because the laid-out row height differs from `row_height()`).
+    for (row, galley_row) in galley.rows.iter().enumerate() {
         let line = first_line + row;
-        let y = origin.y + row as f32 * line_h;
+        let y = origin.y + galley_row.min_y();
+        let row_h = galley_row.max_y() - galley_row.min_y();
         if y > clip.bottom() {
             break;
         }
-        if y + line_h < clip.top() {
+        if y + row_h < clip.top() {
             continue;
         }
         let problem = if error_lines.contains(&line) {
@@ -1000,7 +989,7 @@ pub fn show(
             problem.unwrap_or(theme::MUTED),
         );
         if let Some(color) = problem {
-            painter.circle_filled(Pos2::new(origin.x - 44.0, y + 6.0), 2.0, color);
+            painter.circle_filled(Pos2::new(origin.x - 44.0, y + row_h * 0.5), 2.0, color);
         }
     }
 

@@ -405,8 +405,10 @@ CI's perf gate is the authoritative check.
   same path.
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
-  scrolling, its own line-number/diagnostic gutter with a faint current-line
-  band, multiple carets/selections,
+  scrolling, its own line-number/diagnostic gutter (numbers aligned to each
+  laid-out galley row's real top, so they never drift down long files; there is
+  no caret-line band),
+  multiple carets/selections,
   and edits at every caret. **Open files are stored in a rope-backed
   `ide_editor::TextBuffer`** (`OpenFile.buffer`); the editor edits it via
   `TextBuffer::insert/remove/replace` (char indices), and motions use
@@ -452,7 +454,9 @@ CI's perf gate is the authoritative check.
 - **Editor minimap**: `draw_minimap` renders a scaled overview in a ~70px strip
   beside the `TextEdit` (inside a `horizontal_top` with the scroll area). One
   bar per line (width ∝ line length), a viewport box from
-  `ScrollAreaOutput.state.offset` / `inner_rect` / `content_size`, and
+  `ScrollAreaOutput.state.offset` / `inner_rect` / `content_size` — drawn **only
+  when the document overflows** the editor, so a short file no longer fills the
+  strip with a full-height box — and
   error/warning lines tinted from `diagnostics`. `RUSH_DEMO_MINIMAP` seeds a file
   + diagnostics. Read-only (no click-to-scroll yet).
 - **LSP (`ide-lsp` + `ide-gui/lsp.rs`)**: `framing.rs` does `Content-Length`
@@ -607,7 +611,12 @@ CI's perf gate is the authoritative check.
   `memory::prompt_block(root, config_dir)` to the system prompt; `UiPrefs::memory`
   (default on) removes the tools and the block when off. The **Memory** tools tab
   (`memory_view.rs`, Ctrl+Alt+M) lists project/app and draws a deterministic,
-  read-only graph; `RUSH_DEMO_MEMORY` seeds a temp vault (never the repo).
+  read-only graph. Clicking a row or a graph dot **selects** it and shows a
+  **preview strip at the bottom** (title, description, body) instead of opening
+  the file; only the **Index** button opens a file. The graph draws dots only —
+  a label appears on the hovered/selected node — plus an **`index` node** at the
+  centre linked to every hub. `RUSH_DEMO_MEMORY` seeds a temp vault (never the
+  repo).
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen` / `agent_setup_step`): steps
   are ordered **Code map → Conversation memory → Tools & MCP** (tools always

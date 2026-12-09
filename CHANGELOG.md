@@ -4,6 +4,19 @@
 
 ### Fixed
 
+- **Editor line numbers drifted down long files** — the custom editor's gutter
+  placed numbers at `row * line_height`, which slowly diverges from the galley's
+  real row height after ~50 lines (each number drifting toward the gap between
+  two rows). The gutter now reads each laid-out row's actual top (`Row::min_y`),
+  so the numbers stay locked to their text, and the faint caret-line band was
+  removed.
+- **Composer spilled out of the chat panel at small widths** — the model label
+  is now truncated to the room left after the effort label and send button, and
+  the agent chat panel has a real minimum width (`CHAT_PANEL_MIN_WIDTH`, 320 px)
+  instead of shrinking to 260 and pushing the send button off the tray.
+- **Minimap painted the whole strip as "visible" for a short file** — the
+  viewport box is drawn only when the document actually overflows the editor;
+  a file that fits no longer fills the minimap with a full-height box.
 - **Integrations silently lost keys on a blank config** — a config whose
   `providers` list was empty (e.g. one persisted as `Config::default()` by an
   older build) gave the Integrations flow nothing to connect to, so a pasted key
@@ -17,6 +30,13 @@
 
 ### Added
 
+- **Memory tab: preview notes in place** — clicking a note row or a graph node
+  now opens a **preview strip at the bottom** (title, description and the note
+  body) instead of jumping to the editor and stealing focus; only the explicit
+  **Index** button opens a file. The graph also gains an **`index` node** at its
+  centre (linked to every hub) and no longer paints note titles on top of the
+  dots — a label appears only on the hovered or selected node, keeping the graph
+  readable.
 - **`RUSH_DEMO_FULL`: one-flag full UI tour** — seeds a real fake project on disk
   (Aurora: `Cargo.toml`, `src/agent.rs`, `src/tools.rs`, docs), a project memory
   vault, Home projects + a named session, a rich transcript (plan + tool cards),
