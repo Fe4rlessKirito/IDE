@@ -59,6 +59,23 @@ impl ProviderError {
     }
 }
 
+/// Shared HTTP client for provider calls: a bounded connect timeout and an idle
+/// read timeout so a stalled endpoint fails the turn instead of hanging it. The
+/// read timeout is per-read, so a long streaming response stays alive as long as
+/// bytes keep arriving.
+pub(crate) fn http_client() -> reqwest::Client {
+    http_client_with(std::time::Duration::from_secs(120))
+}
+
+/// Build the client with an explicit idle (read) timeout (used by tests).
+pub(crate) fn http_client_with(read_timeout: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(read_timeout)
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
@@ -132,5 +149,49 @@ pub fn default_base_url(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::OpenAiCompatible => "https://api.openai.com/v1",
         ProviderKind::Anthropic => "https://api.anthropic.com",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::time::Duration;
+
+    use super::{http_client, http_client_with};
+
+    #[test]
+    fn read_timeout_fires_on_a_stalled_server() {
+        // A server that accepts the connection and then never replies.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = listener.accept() {
+                // Read the request line so the client is mid-response, then hold.
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(700));
+            }
+        });
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(async {
+            let client = http_client_with(Duration::from_millis(150));
+            client.get(format!("http://{addr}/")).send().await
+        });
+        assert!(result.is_err(), "expected the stalled request to fail");
+        assert!(
+            result.unwrap_err().is_timeout(),
+            "expected a timeout error, not a connect/other error"
+        );
+        let _ = server.join();
+    }
+
+    #[test]
+    fn default_client_builds() {
+        // The production client (long idle timeout) must construct without panic.
+        let _ = http_client();
     }
 }

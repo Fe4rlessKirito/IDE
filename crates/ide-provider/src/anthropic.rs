@@ -21,7 +21,7 @@ impl AnthropicProvider {
         Self {
             id: id.into(),
             base_url: base_url.into(),
-            http: reqwest::Client::new(),
+            http: crate::provider::http_client(),
         }
     }
 

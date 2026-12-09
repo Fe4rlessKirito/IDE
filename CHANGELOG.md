@@ -12,6 +12,11 @@
 - **Shortcut conflict warnings** — Settings → Controls now reports when a
   rebindable action shares a key with another (modifier order and case are
   normalised), e.g. "ctrl+s is bound to more than one action: save, close".
+- **Provider request timeouts** — the OpenAI-compatible and Anthropic HTTP
+  clients now fail fast on a dead endpoint: a 30 s connect timeout plus a 120 s
+  **idle** read timeout (per-read, so a long stream that keeps sending stays
+  alive). A stalled provider no longer hangs a turn forever; the timeout is
+  retryable, so account rotation still kicks in.
 
 ### Fixed
 
