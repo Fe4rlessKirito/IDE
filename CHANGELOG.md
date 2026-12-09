@@ -36,6 +36,14 @@
   Prefixes are slash-normalised and matched at a path boundary (`src` covers
   `src/main.rs`, not `src2`). Parsed into `ToolContext::allowed_paths`; the
   sub-agent inherits them.
+- **Atomic multi-file apply + conflict detection** — the review now writes
+  through `review_apply::apply_many`: it **preflights** every file (if one
+  changed on disk since the review captured it, nothing is written and the
+  conflict is named) and **rolls back** files it already wrote if a later write
+  fails. A new **Apply all** button applies every reviewed file as one operation;
+  per-hunk toggles use the same path so an external edit is detected instead of
+  clobbered. Covered by five unit tests (clean apply, conflict abort, missing
+  file, new file, rollback).
 
 ### Fixed
 

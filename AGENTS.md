@@ -393,7 +393,13 @@ CI's perf gate is the authoritative check.
 - **Review diff** has a **Side by side / Unified** toggle
   (`review_side_by_side`). Side-by-side uses
   `ide_core::diff::render_hunk_side_by_side` (left = removed, right = added,
-  equal rows = context) rendered in two `ui.columns`.
+  equal rows = context) rendered in two `ui.columns`. Writes go through
+  `crates/ide-gui/src/review_apply.rs` (`apply_many`): every file is
+  **preflighted** against its captured content (`ReviewFile::captured`) so a file
+  edited on disk since review blocks the write with a named conflict, and files
+  already written are **rolled back** if a later write fails. The **Apply all**
+  button applies every reviewed file as one operation; per-hunk toggles use the
+  same path.
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
   scrolling, its own line-number/diagnostic gutter with a faint current-line

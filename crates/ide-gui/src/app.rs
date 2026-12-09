@@ -332,6 +332,9 @@ struct ReviewFile {
     before: Option<String>,
     hunks: Vec<Hunk>,
     accepted: Vec<bool>,
+    /// The file's content when the review captured it (what we last wrote or
+    /// saw on disk). Used to detect external edits before overwriting.
+    captured: String,
 }
 
 impl ReviewFile {
@@ -4852,6 +4855,7 @@ impl RushApp {
                 before: change.before.clone(),
                 accepted: vec![true; hunks.len()],
                 hunks,
+                captured: after,
             });
         }
         review
@@ -4892,15 +4896,40 @@ impl RushApp {
     }
 
     /// Write a review entry's accepted set back to disk and refresh its tab.
+    /// Uses the atomic applier so an external edit is detected instead of
+    /// silently clobbered.
     fn write_review_file(&mut self, index: usize) {
         let Some(entry) = self.review.get(index) else {
             return;
         };
         let content = entry.current();
         let path = entry.path.clone();
-        if let Err(err) = std::fs::write(&path, &content) {
-            self.report_error(format!("write failed: {err}"));
-            return;
+        let display = entry.display.clone();
+        let write = crate::review_apply::PendingWrite {
+            existed: path.exists(),
+            expected: entry.captured.clone(),
+            desired: content.clone(),
+            path: path.clone(),
+        };
+        match crate::review_apply::apply_many(&[write]) {
+            Ok(_) => {}
+            Err(err) if !err.conflicts.is_empty() => {
+                self.report_error(format!(
+                    "{display} changed on disk since review — reopen Review to refresh"
+                ));
+                return;
+            }
+            Err(err) => {
+                let reason = err
+                    .write_error
+                    .map(|(_, error)| error.to_string())
+                    .unwrap_or_default();
+                self.report_error(format!("write failed: {reason}"));
+                return;
+            }
+        }
+        if let Some(entry) = self.review.get_mut(index) {
+            entry.captured = content.clone();
         }
         for file in &mut self.files {
             if file.path == path {
@@ -4909,6 +4938,53 @@ impl RushApp {
             }
         }
         self.refresh_git();
+    }
+
+    /// Write every review file in one atomic operation: preflight for conflicts,
+    /// then apply all, rolling back on a write failure.
+    fn review_apply_all(&mut self) {
+        if self.review.is_empty() {
+            return;
+        }
+        let writes: Vec<crate::review_apply::PendingWrite> = self
+            .review
+            .iter()
+            .map(|entry| crate::review_apply::PendingWrite {
+                existed: entry.path.exists(),
+                expected: entry.captured.clone(),
+                desired: entry.current(),
+                path: entry.path.clone(),
+            })
+            .collect();
+        match crate::review_apply::apply_many(&writes) {
+            Ok(outcome) => {
+                for entry in &mut self.review {
+                    let content = entry.current();
+                    entry.captured = content;
+                }
+                self.reload_changed();
+                self.refresh_git();
+                self.status = format!("applied {} file(s)", outcome.written);
+            }
+            Err(err) if !err.conflicts.is_empty() => {
+                let names: Vec<String> = err
+                    .conflicts
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect();
+                self.report_error(format!(
+                    "apply blocked — changed on disk: {}",
+                    names.join(", ")
+                ));
+            }
+            Err(err) => {
+                let reason = err
+                    .write_error
+                    .map(|(_, error)| error.to_string())
+                    .unwrap_or_default();
+                self.report_error(format!("apply failed: {reason}"));
+            }
+        }
     }
 
     fn review_toggle_hunk(&mut self, file: usize, hunk: usize) {
@@ -5083,6 +5159,7 @@ impl RushApp {
             return;
         }
         let mut keep_all = false;
+        let mut apply_all = false;
         let mut revert_all = false;
         let mut keep_file = None;
         let mut revert_file = None;
@@ -5119,6 +5196,12 @@ impl RushApp {
                 }
                 if ui.button("Keep all").clicked() {
                     keep_all = true;
+                }
+                if theme::ghost_button(ui, "Apply all")
+                    .on_hover_text("Write every reviewed file (conflict-checked)")
+                    .clicked()
+                {
+                    apply_all = true;
                 }
                 if theme::ghost_button(ui, "Revert all").clicked() {
                     revert_all = true;
@@ -5300,6 +5383,9 @@ impl RushApp {
             self.review.clear();
             self.show_review = false;
             self.status = "all changes kept".into();
+        }
+        if apply_all {
+            self.review_apply_all();
         }
         if let Some(index) = keep_file {
             self.review_keep_file(index);
@@ -5883,6 +5969,7 @@ impl RushApp {
             before: Some(base.to_string()),
             accepted: vec![true; hunks.len()],
             hunks,
+            captured: after.to_string(),
         });
 
         let base2 = "fn one() {}\nfn two() {}\nfn three() {}\n";
@@ -5895,6 +5982,7 @@ impl RushApp {
             before: Some(base2.to_string()),
             accepted: vec![false; hunks2.len()],
             hunks: hunks2,
+            captured: after2.to_string(),
         });
         self.show_review = true;
     }

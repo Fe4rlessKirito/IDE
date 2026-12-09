@@ -11,6 +11,7 @@ mod lsp;
 mod markdown;
 mod memory_view;
 mod onboarding;
+mod review_apply;
 mod theme;
 
 use app::RushApp;

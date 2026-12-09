@@ -170,8 +170,9 @@ milestone is done only when those are met and tests cover them.
 - **Structured edits + review:** agent proposes multiple file changes shown as a
   review with **per-hunk accept/reject** (extend the existing review), applied
   atomically; conflict detection against on-disk state. *(Review + per-hunk
-  accept/reject and per-file revert already exist; atomic multi-file apply and
-  conflict detection still to do.)*
+  accept/reject and per-file revert exist; ✅ **atomic multi-file apply** via
+  `review_apply::apply_many` (preflight + rollback) and ✅ **conflict detection**
+  against on-disk state — a changed file blocks the apply with a clear error.)*
 - **Checkpoints & revert:** ✅ snapshot before each turn (the `ChangeLedger`
   records pre-turn content) and ✅ **Review → Revert all** / palette "Revert
   agent changes" restores it. *(A per-turn history stack is future work.)*
