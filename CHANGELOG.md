@@ -17,6 +17,11 @@
 
 ### Added
 
+- **`RUSH_DEMO_FULL`: one-flag full UI tour** — seeds a real fake project on disk
+  (Aurora: `Cargo.toml`, `src/agent.rs`, `src/tools.rs`, docs), a project memory
+  vault, Home projects + a named session, a rich transcript (plan + tool cards),
+  an open file in the editor and the Review tools panel — so every surface can be
+  shown at once. Writes only to temp/config dirs.
 - **Editor polish** — the custom editor now highlights the **matching bracket**
   next to the caret, selects the whole line on **triple-click** (double-click
   still selects a word), and draws a **draggable vertical scrollbar** on the

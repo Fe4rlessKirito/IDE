@@ -1776,6 +1776,12 @@ impl RushApp {
         if std::env::var_os("RUSH_DEMO_SAMPLE").is_some() {
             app.open_sample_project();
         }
+        // One flag that fills every surface at once: a fake project on disk,
+        // projects + sessions on Home, a rich transcript, a project memory vault,
+        // an open file, a review and the tools panel.
+        if std::env::var_os("RUSH_DEMO_FULL").is_some() {
+            app.seed_demo_full();
+        }
         // If a turn survived a previous GUI, attach to it instead of starting
         // fresh: closing and reopening the window must not lose an in-flight
         // turn.
@@ -5933,6 +5939,59 @@ impl RushApp {
         let (path, line) = (hit.path.clone(), hit.line);
         self.pending_goto_line = Some(line);
         self.open_file(path);
+    }
+
+    /// `RUSH_DEMO_FULL`: fill every surface from one flag — a real temp project on
+    /// disk, Home projects + sessions, a rich transcript, a project memory vault,
+    /// an open file, a seeded review, and the tools panel open on Review. Writes
+    /// only to temp/config dirs, never the repo.
+    fn seed_demo_full(&mut self) {
+        let root = std::env::temp_dir().join(format!("rush-demo-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_demo_project(&root);
+        write_demo_memory(
+            &ide_agent::memory::project_vault_dir(&root),
+            &ide_agent::memory::app_vault_dir(&ide_core::config::Config::dir()),
+        );
+
+        // Home's Projects rail gets a few entries.
+        for name in ["Aurora", "Tide", "Lumen"] {
+            let id = self
+                .core
+                .config_mut()
+                .remember_project(format!("C:/demo/{name}"));
+            self.core.config_mut().set_project_name(id, name);
+        }
+
+        // The active project is the real temp tree, with a named session.
+        let id = self.core.config_mut().remember_project(root.clone());
+        self.core.config_mut().set_project_name(id, "Aurora");
+        self.active_project = Some(id);
+        self.show_home = false;
+        self.core.load_sessions(id);
+        let session = self
+            .core
+            .create_session(id, "Add a stale-rlib guard to the release build");
+        self.session_id = Some(session.id);
+        self.open_chats.clear();
+        self.open_chats.push(session.id);
+
+        self.chat = demo_transcript();
+        self.last_usage = Some(TokenUsage {
+            input_tokens: 1240,
+            output_tokens: 318,
+            ..Default::default()
+        });
+
+        // Read the Memory tab from the project's real vault, not a temp override.
+        self.memory_demo_dirs = None;
+        self.memory_view.invalidate();
+
+        // A file in the editor, a review in the tools panel.
+        self.open_file(root.join("src/agent.rs"));
+        self.seed_demo_review();
+        self.show_review = false;
+        self.open_tool_tab(SidebarTab::Review);
     }
 
     /// Seed a synthetic memory vault so the Memory tab's list and graph can be
@@ -13426,6 +13485,48 @@ fn write_demo_memory(project: &Path, app: &Path) {
     }
 }
 
+/// Write a small, representative project tree for `RUSH_DEMO_FULL` into `root`
+/// (files only — the memory vault is written separately). Never touches the repo.
+fn write_demo_project(root: &Path) {
+    let files: [(&str, &str); 7] = [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"aurora\"\nversion = \"0.3.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\ntokio = { version = \"1\", features = [\"full\"] }\n",
+        ),
+        (
+            "README.md",
+            "# Aurora\n\nA tiny demo workspace seeded by `RUSH_DEMO_FULL` so the explorer,\neditor, agent transcript, review and memory surfaces all have real content.\n\n## Layout\n\n- `src/agent.rs` - the run loop\n- `src/tools.rs` - the tool registry\n- `docs/notes.md` - scratch notes\n",
+        ),
+        (
+            "src/main.rs",
+            "mod agent;\nmod tools;\n\nfn main() {\n    let plan = agent::Plan::new(\"ship v0.3\");\n    agent::run(plan, &tools::registry());\n}\n",
+        ),
+        (
+            "src/lib.rs",
+            "pub mod agent;\npub mod tools;\n\n/// Roughly four characters per token.\npub fn estimate_tokens(text: &str) -> usize {\n    text.len().div_ceil(4)\n}\n",
+        ),
+        (
+            "src/agent.rs",
+            "use std::sync::atomic::{AtomicBool, Ordering};\n\n/// One unit of work the agent will attempt.\npub struct Plan {\n    pub goal: String,\n    steps: Vec<String>,\n}\n\nimpl Plan {\n    pub fn new(goal: impl Into<String>) -> Self {\n        Self { goal: goal.into(), steps: Vec::new() }\n    }\n\n    pub fn push(&mut self, step: impl Into<String>) {\n        self.steps.push(step.into());\n    }\n}\n\n/// Run the tool loop until the plan is exhausted or the user stops it.\npub fn run(mut plan: Plan, tools: &[String]) {\n    let cancel = AtomicBool::new(false);\n    while !cancel.load(Ordering::SeqCst) {\n        let Some(step) = plan.steps.pop() else { break };\n        tracing::info!(goal = %plan.goal, step, ?tools, \"running step\");\n    }\n}\n",
+        ),
+        (
+            "src/tools.rs",
+            "/// The built-in tool names, in stable order.\npub fn registry() -> Vec<String> {\n    [\"read_file\", \"write_file\", \"list_dir\", \"search_symbols\"]\n        .iter()\n        .map(|name| name.to_string())\n        .collect()\n}\n",
+        ),
+        (
+            "docs/notes.md",
+            "# Notes\n\n- Keep the release loop fast: `cargo build --release -p app`.\n- Clear stale rlibs before packaging.\n- The agent is Ask by default; approvals gate mutations.\n",
+        ),
+    ];
+    for (relative, body) in files {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&path, body);
+    }
+}
+
 /// Compact token count for the agent header ("1.2k", "842").
 fn fmt_tokens(n: u64) -> String {
     if n >= 1000 {
@@ -14923,6 +15024,31 @@ mod tests {
         assert!(!project_vault.index_block().is_empty());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn demo_full_project_has_a_real_tree_and_vault() {
+        let root = std::env::temp_dir().join(format!("rush-demo-full-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write_demo_project(&root);
+        write_demo_memory(
+            &ide_agent::memory::project_vault_dir(&root),
+            &ide_agent::memory::app_vault_dir(&root.join("app")),
+        );
+
+        // The files the editor/explorer will show actually exist.
+        for rel in ["Cargo.toml", "README.md", "src/agent.rs", "src/tools.rs"] {
+            assert!(root.join(rel).is_file(), "missing {rel}");
+        }
+        let agent = std::fs::read_to_string(root.join("src/agent.rs")).unwrap();
+        assert!(agent.contains("pub struct Plan"), "{agent}");
+
+        // The project memory vault is navigable from its index.
+        let vault = ide_agent::memory::Vault::new(ide_agent::memory::project_vault_dir(&root));
+        assert!(vault.get("build").is_some());
+        assert!(!vault.index_block().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
