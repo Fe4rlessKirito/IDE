@@ -214,7 +214,9 @@ impl TurnManager {
         }
     }
 
-    /// Ask the running turn to stop at its next checkpoint.
+    /// Ask the running turn to stop. The agent checks the flag between steps
+    /// *and* while a tool runs, so a long tool or a pending approval is aborted
+    /// too.
     pub fn stop(&self) {
         self.cancel.store(true, Ordering::SeqCst);
     }

@@ -25,6 +25,11 @@
 - **Export logs** — the logs modal (palette → "Show logs") has an **Export logs**
   button that writes the current buffer to `<config>/logs/rush-logs-<ts>.log`, so
   a user can attach it to a bug report. Sharing stays opt-in.
+- **Stop cancels mid-tool** — pressing Stop (Esc / the composer stop) now aborts
+  the **tool currently running**, not just between steps: each tool executes
+  under a select that races it against the cancel flag, so a slow file write, an
+  MCP/network call, or a pending approval is dropped promptly. Works for both
+  in-process and daemon (`agent_stop`) turns.
 
 ### Fixed
 

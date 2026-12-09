@@ -19,6 +19,9 @@ pub enum ToolError {
     Io(#[from] std::io::Error),
     #[error("{0}")]
     Failed(String),
+    /// The user stopped the turn while this tool was running.
+    #[error("cancelled")]
+    Cancelled,
 }
 
 pub type ToolOutput = Result<String, ToolError>;

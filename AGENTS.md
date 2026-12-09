@@ -508,6 +508,14 @@ CI's perf gate is the authoritative check.
   never prompt again. **`Config::tool_permissions`** (name → `allow`/`ask`/`deny`,
   set by the onboarding tool list) is applied after that and wins, so a tool can
   be forced back to Ask or Deny.
+- **Stop cancels mid-tool.** `Agent::with_cancel` sets an `Arc<AtomicBool>`; the
+  loop checks it between steps, and each tool runs under
+  `call_tool_cancellable` (`tokio::select!` racing the tool against
+  `cancel_watch`, which polls every ~40 ms). So Stop (Esc / the composer stop →
+  in-process flag, or daemon `agent_stop` → `TurnManager::stop` → the same flag)
+  aborts a slow file write, an MCP/network call, or a **pending approval**, not
+  just the gap between steps. A cancelled tool returns `ToolError::Cancelled`,
+  which ends the turn as "stopped by user" (tested in `agent.rs`).
 - **Path sandbox + agent revert.** Every file tool resolves its path through
   `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
   (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. It then

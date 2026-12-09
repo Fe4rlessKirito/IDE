@@ -10,7 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::archive::Archive;
 use crate::symbols::SymbolIndex;
-use crate::tools::{PermissionMode, SkillRef, ToolContext, ToolRegistry};
+use crate::tools::{PermissionMode, SkillRef, ToolContext, ToolError, ToolOutput, ToolRegistry};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
@@ -432,7 +432,21 @@ impl Agent {
 
             let mut results = Vec::new();
             for (id, name, input) in calls {
-                let outcome = self.registry.call(&self.context, &name, input).await;
+                let outcome = call_tool_cancellable(
+                    &self.registry,
+                    &self.context,
+                    &name,
+                    input,
+                    self.cancel.clone(),
+                )
+                .await;
+                // A stop that landed mid-tool ends the turn cleanly, like a stop
+                // between steps.
+                if matches!(&outcome, Err(ToolError::Cancelled)) {
+                    let message = "stopped by user".to_string();
+                    emit(&tx, AgentEvent::Error(message.clone()));
+                    return Err(AgentError::Other(message));
+                }
                 let (output, is_error) = match outcome {
                     Ok(output) => (output, false),
                     Err(err) => (err.to_string(), true),
@@ -571,6 +585,35 @@ impl RequestEstimate {
 
     pub fn total(&self) -> u64 {
         self.system + self.conversation + self.tools
+    }
+}
+
+/// Resolve once the cancel flag flips. Polls every ~40 ms so an in-flight tool
+/// (a slow file write, an MCP/network call, or a pending approval) can be
+/// aborted. Never resolves when no flag is configured.
+async fn cancel_watch(cancel: Option<Arc<AtomicBool>>) {
+    let flag = match cancel {
+        Some(flag) => flag,
+        None => std::future::pending::<Arc<AtomicBool>>().await,
+    };
+    while !flag.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    }
+}
+
+/// Run one tool, aborting it (dropping its future) if the turn is stopped while
+/// it runs. Returns [`ToolError::Cancelled`] when that happens.
+async fn call_tool_cancellable(
+    registry: &ToolRegistry,
+    context: &ToolContext,
+    name: &str,
+    input: serde_json::Value,
+    cancel: Option<Arc<AtomicBool>>,
+) -> ToolOutput {
+    tokio::select! {
+        biased;
+        _ = cancel_watch(cancel) => Err(ToolError::Cancelled),
+        outcome = registry.call(context, name, input) => outcome,
     }
 }
 
@@ -742,6 +785,88 @@ mod tests {
             }
             other => panic!("expected Estimate, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn cancelling_aborts_an_in_flight_tool() {
+        use crate::tools::Tool;
+
+        struct SlowTool;
+        #[async_trait::async_trait]
+        impl Tool for SlowTool {
+            fn schema(&self) -> ide_provider::ToolSchema {
+                ide_provider::ToolSchema {
+                    name: "slow".into(),
+                    description: "sleeps".into(),
+                    input_schema: serde_json::json!({ "type": "object" }),
+                }
+            }
+            async fn run(&self, _ctx: &ToolContext, _input: serde_json::Value) -> ToolOutput {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                Ok("finished".into())
+            }
+        }
+
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(SlowTool));
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let outcome = runtime.block_on(async move {
+            // Flip the stop flag shortly after the tool starts running.
+            let flip = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                flag.store(true, Ordering::SeqCst);
+            });
+            let ctx = ToolContext::default();
+            let result =
+                call_tool_cancellable(&registry, &ctx, "slow", serde_json::json!({}), Some(cancel))
+                    .await;
+            let _ = flip.await;
+            result
+        });
+        assert!(
+            matches!(outcome, Err(ToolError::Cancelled)),
+            "expected an aborted tool, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn an_unstopped_tool_runs_to_completion() {
+        use crate::tools::Tool;
+
+        struct FastTool;
+        #[async_trait::async_trait]
+        impl Tool for FastTool {
+            fn schema(&self) -> ide_provider::ToolSchema {
+                ide_provider::ToolSchema {
+                    name: "fast".into(),
+                    description: "returns at once".into(),
+                    input_schema: serde_json::json!({ "type": "object" }),
+                }
+            }
+            async fn run(&self, _ctx: &ToolContext, _input: serde_json::Value) -> ToolOutput {
+                Ok("done".into())
+            }
+        }
+
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(FastTool));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let outcome = runtime.block_on(async move {
+            let ctx = ToolContext::default();
+            call_tool_cancellable(&registry, &ctx, "fast", serde_json::json!({}), Some(cancel))
+                .await
+        });
+        assert_eq!(outcome.unwrap(), "done");
     }
 
     #[test]

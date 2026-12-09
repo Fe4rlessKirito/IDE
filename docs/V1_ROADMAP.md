@@ -186,7 +186,9 @@ milestone is done only when those are met and tests cover them.
   project vault, searchable app vault) with `remember`/`forget`/`read_note`/
   `search_memory`; ✅ injected prompt block; ✅ Memory tab with list + graph.
   Remaining: opt-in live eval tuning (`agent-test/`). See `docs/MEMORY.md`.
-- **Robustness:** cancel mid-tool; ✅ **per-request timeouts** (30 s connect +
+- **Robustness:** ✅ **cancel mid-tool** (a running tool is raced against the
+  cancel flag, so Stop aborts a slow tool or pending approval, not just between
+  steps); ✅ **per-request timeouts** (30 s connect +
   120 s idle read on both providers, so a stalled endpoint fails and rotates);
   retry/failover UX; resume streaming after reconnect (daemon already buffers).
 - **Approvals:** "always allow" scoped per tool + path, persisted. *(Per-*tool*
