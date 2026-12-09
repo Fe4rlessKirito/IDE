@@ -6,7 +6,7 @@ Working notes for any agent (human or model) editing **Rush IDE**. This file is 
 them. If a change alters a decision below, edit the relevant section in the same
 commit.
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-09.
 
 ---
 
