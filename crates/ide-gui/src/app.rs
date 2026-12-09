@@ -5206,32 +5206,59 @@ impl RushApp {
                         self.open_github(url);
                     }
                 }
-                if ui.button("Keep all").clicked() {
-                    keep_all = true;
-                }
-                if theme::ghost_button(ui, "Apply all")
-                    .on_hover_text("Write every reviewed file (conflict-checked)")
-                    .clicked()
-                {
-                    apply_all = true;
-                }
-                if theme::ghost_button(ui, "Revert all").clicked() {
-                    revert_all = true;
-                }
-                let label = if self.review_side_by_side {
-                    "Unified"
-                } else {
-                    "Side by side"
-                };
-                if ui.button(label).clicked() {
-                    self.review_side_by_side = !self.review_side_by_side;
-                }
             });
         });
         if let Some(repo) = &repo {
             ui.label(egui::RichText::new(repo).color(theme::MUTED).size(10.5));
         }
-        ui.separator();
+
+        // The actions live in a footer pinned to the bottom of the panel, so the
+        // diff list gets the full height above them.
+        egui::TopBottomPanel::bottom("review-actions")
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                left: 0,
+                right: 0,
+                top: 6,
+                bottom: 0,
+            }))
+            .show_inside(ui, |ui| {
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let label = if self.review_side_by_side {
+                        "Unified"
+                    } else {
+                        "Side by side"
+                    };
+                    if ui
+                        .button(label)
+                        .on_hover_text("Toggle between side-by-side and unified")
+                        .clicked()
+                    {
+                        self.review_side_by_side = !self.review_side_by_side;
+                    }
+                    if theme::ghost_button(ui, "Revert all")
+                        .on_hover_text("Discard every change in this review")
+                        .clicked()
+                    {
+                        revert_all = true;
+                    }
+                    if theme::ghost_button(ui, "Apply all")
+                        .on_hover_text("Write every reviewed file (conflict-checked)")
+                        .clicked()
+                    {
+                        apply_all = true;
+                    }
+                    if ui
+                        .button("Keep all")
+                        .on_hover_text("Accept every change and clear the review")
+                        .clicked()
+                    {
+                        keep_all = true;
+                    }
+                });
+            });
+        ui.add_space(4.0);
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

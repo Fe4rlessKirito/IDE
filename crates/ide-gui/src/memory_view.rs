@@ -5,6 +5,7 @@
 //! hubs, angular sector per hub), so the graph never jitters and can be snapshot
 //! tested.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,14 @@ pub struct MemoryPanel {
     index_body: Option<String>,
     dir: Option<PathBuf>,
     scanned: Option<Instant>,
+    /// View-only drag offsets per note slug. Never written to disk — moving a
+    /// node only affects this panel's drawing.
+    offsets: HashMap<String, Vec2>,
+    /// View-only pan and zoom of the whole graph.
+    pan: Vec2,
+    zoom: f32,
+    /// The slug (or `"index"`) currently being dragged, if any.
+    dragging: Option<String>,
 }
 
 impl Default for MemoryPanel {
@@ -66,6 +75,10 @@ impl Default for MemoryPanel {
             index_body: None,
             dir: None,
             scanned: None,
+            offsets: HashMap::new(),
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+            dragging: None,
         }
     }
 }
@@ -145,6 +158,9 @@ impl MemoryPanel {
                     self.scope = scope;
                     self.dir = None;
                     self.selected = None;
+                    self.offsets.clear();
+                    self.pan = Vec2::ZERO;
+                    self.zoom = 1.0;
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -154,6 +170,18 @@ impl MemoryPanel {
                         .clicked()
                 {
                     open_index = true;
+                }
+                // Only shown once the user has moved nodes or panned/zoomed.
+                if ((self.zoom - 1.0).abs() > 0.01
+                    || self.pan != Vec2::ZERO
+                    || !self.offsets.is_empty())
+                    && theme::ghost_button(ui, "Reset")
+                        .on_hover_text("Reset the graph layout (does not touch the notes)")
+                        .clicked()
+                {
+                    self.offsets.clear();
+                    self.pan = Vec2::ZERO;
+                    self.zoom = 1.0;
                 }
             });
         });
@@ -289,130 +317,288 @@ impl MemoryPanel {
             ui.available_width().max(240.0),
             ui.available_height().max(220.0),
         );
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let positions = layout(&self.entries, rect);
-        let index_pos = rect.center();
+        // One interactive surface: we hit-test nodes ourselves so dragging a
+        // node and panning the background never fight over the same gesture.
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+
+        // Zoom with the wheel while the pointer is over the graph.
+        if ui.rect_contains_pointer(rect) {
+            let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                self.zoom = (self.zoom * (1.0 + scroll * 0.0015)).clamp(0.4, 3.0);
+                ui.ctx().request_repaint();
+            }
+        }
+
+        let base = layout(&self.entries, rect);
+        let positions = self.node_positions(rect, &base);
+        let index_pos = self.index_position(rect);
+
+        // The node under the pointer (if any), used for hover + drag target.
+        // Captures only locals, so the panel can be mutated below without a
+        // borrow conflict.
+        let slugs: Vec<String> = self.entries.iter().map(|e| e.slug.clone()).collect();
+        let hit = |point: Pos2| -> Option<String> {
+            if has_index && point.distance(index_pos) < 12.0 {
+                return Some("index".to_string());
+            }
+            for (i, position) in positions.iter().enumerate() {
+                if point.distance(*position) < 12.0 {
+                    return Some(slugs[i].clone());
+                }
+            }
+            None
+        };
+
+        let mut clicked = None;
+
+        // Begin a drag: remember whether it grabbed a node or the background.
+        if resp.drag_started() {
+            self.dragging = resp.interact_pointer_pos().and_then(&hit);
+        }
+        if resp.dragged() {
+            let delta = resp.drag_delta() / self.zoom;
+            match self.dragging.clone() {
+                Some(target) => *self.offsets.entry(target).or_insert(Vec2::ZERO) += delta,
+                None => self.pan += resp.drag_delta(),
+            }
+        }
+        if resp.drag_stopped() {
+            self.dragging = None;
+        }
+
+        if resp.clicked() {
+            match resp.interact_pointer_pos().and_then(&hit) {
+                Some(slug) => clicked = Some(slug),
+                None => self.selected = None,
+            }
+        }
+        if resp.double_clicked() {
+            // Double-click empty space resets the view.
+            self.offsets.clear();
+            self.pan = Vec2::ZERO;
+            self.zoom = 1.0;
+            self.dragging = None;
+        }
+
+        // Recompute after any drag moved a node or the canvas.
+        let positions = self.node_positions(rect, &base);
+        let index_pos = self.index_position(rect);
+        let focus = resp.hover_pos().and_then(|pointer| {
+            if has_index && pointer.distance(index_pos) < 12.0 {
+                Some("index".to_string())
+            } else {
+                positions
+                    .iter()
+                    .enumerate()
+                    .find(|(_, position)| pointer.distance(**position) < 12.0)
+                    .map(|(i, _)| self.entries[i].slug.clone())
+            }
+        });
+        let focus_index = focus.as_deref() == Some("index");
+        let focus_idx = focus
+            .as_deref()
+            .and_then(|slug| self.entries.iter().position(|entry| entry.slug == slug));
+        let focused = focus.is_some();
+        let neighbours: Vec<usize> = match focus_idx {
+            Some(f) => (0..self.entries.len())
+                .filter(|&j| j != f && self.adjacent(f, j))
+                .collect(),
+            None => Vec::new(),
+        };
 
         let painter = ui.painter_at(rect);
-        let hover = response.hover_pos();
+        let paint_edge = |a: Pos2, b: Pos2, hot: bool, faded: bool, base: Color32| {
+            let color = if hot {
+                theme::ACCENT
+            } else if faded {
+                base.gamma_multiply(0.35)
+            } else {
+                base
+            };
+            let width = if hot { 1.8_f32 } else { 1.0_f32 };
+            painter.line_segment([a, b], Stroke::new(width, color));
+        };
 
         // Edges first, so nodes sit on top. Membership is solid, references are
         // faint chords, and the index links to every hub.
-        for (index, entry) in self.entries.iter().enumerate() {
+        for (i, entry) in self.entries.iter().enumerate() {
             for hub in &entry.hubs {
-                if let Some(target) = self
+                if let Some(t) = self
                     .entries
                     .iter()
-                    .position(|candidate| candidate.slug.eq_ignore_ascii_case(hub))
+                    .position(|c| c.slug.eq_ignore_ascii_case(hub))
                 {
-                    painter.line_segment(
-                        [positions[target], positions[index]],
-                        Stroke::new(1.0_f32, theme::BORDER),
+                    let hot = focus_idx.is_some_and(|f| f == i || f == t);
+                    paint_edge(
+                        positions[t],
+                        positions[i],
+                        hot,
+                        focused && !hot,
+                        theme::BORDER,
                     );
                 }
             }
         }
-        for (index, entry) in self.entries.iter().enumerate() {
+        for (i, entry) in self.entries.iter().enumerate() {
             for reference in &entry.refs {
-                if let Some(target) = self
+                if let Some(t) = self
                     .entries
                     .iter()
-                    .position(|candidate| candidate.slug.eq_ignore_ascii_case(reference))
+                    .position(|c| c.slug.eq_ignore_ascii_case(reference))
                 {
-                    if target != index {
-                        painter.line_segment(
-                            [positions[index], positions[target]],
-                            Stroke::new(1.0_f32, Color32::from_rgb(52, 48, 43)),
+                    if t != i {
+                        let hot = focus_idx.is_some_and(|f| f == i || f == t);
+                        paint_edge(
+                            positions[i],
+                            positions[t],
+                            hot,
+                            focused && !hot,
+                            Color32::from_rgb(52, 48, 43),
                         );
                     }
                 }
             }
         }
         if has_index {
-            for (index, entry) in self.entries.iter().enumerate() {
+            for (i, entry) in self.entries.iter().enumerate() {
                 if entry.is_hub() {
-                    painter.line_segment(
-                        [index_pos, positions[index]],
-                        Stroke::new(1.0_f32, Color32::from_rgb(70, 64, 56)),
+                    paint_edge(
+                        index_pos,
+                        positions[i],
+                        focus_index,
+                        focused && !focus_index,
+                        Color32::from_rgb(70, 64, 56),
                     );
                 }
             }
         }
 
-        let mut clicked = None;
-
         // The generated index sits at the centre, linked to the hubs.
         if has_index {
-            let near = hover.is_some_and(|pointer| pointer.distance(index_pos) < 11.0);
             let selected = self.selected.as_deref() == Some("index");
+            let hot = focus_index || selected;
+            if focus_index {
+                painter.circle_filled(index_pos, 12.0, Color32::from_white_alpha(12));
+            }
             painter.circle_filled(
                 index_pos,
-                6.5,
-                if near || selected {
-                    theme::ACCENT
-                } else {
-                    theme::TEXT
-                },
+                if focus_index { 8.0 } else { 6.5 },
+                if hot { theme::ACCENT } else { theme::TEXT },
             );
-            if near || selected {
-                painter.circle_stroke(index_pos, 9.0, Stroke::new(1.0_f32, theme::ACCENT));
+            if hot {
+                painter.circle_stroke(index_pos, 10.0, Stroke::new(1.0_f32, theme::ACCENT));
             }
             painter.text(
-                index_pos + Vec2::new(8.0, -7.0),
+                index_pos + Vec2::new(9.0, -7.0),
                 Align2::LEFT_TOP,
                 "index",
                 FontId::proportional(11.0),
-                if near || selected {
-                    theme::TEXT
-                } else {
-                    theme::MUTED
-                },
+                if hot { theme::TEXT } else { theme::MUTED },
             );
-            if near && response.clicked() {
-                clicked = Some("index".to_string());
-            }
         }
 
-        for (index, entry) in self.entries.iter().enumerate() {
-            let position = positions[index];
+        for (i, entry) in self.entries.iter().enumerate() {
+            let position = positions[i];
             let is_hub = entry.is_hub();
-            let near = hover.is_some_and(|pointer| pointer.distance(position) < 10.0);
             let selected = self.selected.as_deref() == Some(entry.slug.as_str());
-            let radius = if is_hub { 5.5 } else { 3.5 };
-            let color = if near || selected {
-                theme::ACCENT
+            let is_focus = focus_idx == Some(i);
+            let is_neighbour = neighbours.contains(&i);
+            let radius = if is_focus {
+                if is_hub {
+                    8.0
+                } else {
+                    6.0
+                }
             } else if is_hub {
-                theme::TEXT
+                5.5
             } else {
-                theme::MUTED
+                3.5
             };
+            let base_color = if is_hub { theme::TEXT } else { theme::MUTED };
+            let color = if is_focus || selected {
+                theme::ACCENT
+            } else if focused && !is_neighbour {
+                base_color.gamma_multiply(0.45)
+            } else {
+                base_color
+            };
+            if is_focus {
+                painter.circle_filled(position, radius + 4.0, Color32::from_white_alpha(10));
+            }
             painter.circle_filled(position, radius, color);
-            // Only label the hovered or selected node — the graph stays clean and
-            // the full note text lives in the preview below.
-            if near || selected {
+            if is_focus || selected {
+                painter.circle_stroke(position, radius + 3.0, Stroke::new(1.0_f32, theme::ACCENT));
+            }
+            // Only label the focused, neighbouring or selected node — the graph
+            // stays clean and the full note text lives in the preview below.
+            if is_focus || is_neighbour || selected {
                 painter.text(
                     position + Vec2::new(7.0, -6.0),
                     Align2::LEFT_TOP,
                     &entry.title,
                     FontId::proportional(11.0),
-                    theme::TEXT,
+                    if is_focus || selected {
+                        theme::TEXT
+                    } else {
+                        theme::MUTED
+                    },
                 );
-            }
-            if near && response.clicked() {
-                clicked = Some(entry.slug.clone());
             }
         }
 
-        if self.selected.is_none() {
+        if !focused {
             painter.text(
                 rect.left_bottom() + Vec2::new(6.0, -6.0),
                 Align2::LEFT_BOTTOM,
-                "click a node to preview its note",
+                "drag nodes · scroll to zoom · drag to pan · click to preview",
                 FontId::proportional(10.0),
                 theme::MUTED,
             );
         }
         clicked
+    }
+
+    /// World position → screen, applying the current pan and zoom around the
+    /// graph's centre.
+    fn project(&self, centre: Pos2, world: Pos2) -> Pos2 {
+        centre + (world - centre) * self.zoom + self.pan
+    }
+
+    /// Screen position of the generated index node (draggable like the rest).
+    fn index_position(&self, rect: Rect) -> Pos2 {
+        let offset = self.offsets.get("index").copied().unwrap_or(Vec2::ZERO);
+        self.project(rect.center(), rect.center() + offset)
+    }
+
+    /// Screen positions for every note, shifted by their drag offsets.
+    fn node_positions(&self, rect: Rect, base: &[Pos2]) -> Vec<Pos2> {
+        base.iter()
+            .enumerate()
+            .map(|(i, point)| {
+                let offset = self
+                    .offsets
+                    .get(&self.entries[i].slug)
+                    .copied()
+                    .unwrap_or(Vec2::ZERO);
+                self.project(rect.center(), *point + offset)
+            })
+            .collect()
+    }
+
+    /// Whether note `a` is directly linked to note `b` (hub membership or a
+    /// `[[link]]` in either direction), used to keep a hovered node's
+    /// neighbours bright.
+    fn adjacent(&self, a: usize, b: usize) -> bool {
+        let linked = |from: usize, to: usize| {
+            let slug = &self.entries[to].slug;
+            self.entries[from]
+                .hubs
+                .iter()
+                .chain(self.entries[from].refs.iter())
+                .any(|h| h.eq_ignore_ascii_case(slug))
+        };
+        linked(a, b) || linked(b, a)
     }
 
     /// Force a rescan (after the agent wrote a note, or on tab activation).
@@ -519,6 +705,52 @@ mod tests {
         assert_eq!(first, second, "same vault, same layout");
         for position in &first {
             assert!(rect.contains(*position), "{position:?} escaped {rect:?}");
+        }
+    }
+
+    #[test]
+    fn dragging_a_node_only_moves_the_view() {
+        let items = vec![entry("a", &[]), entry("b", &["a"])];
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+        let base = layout(&items, rect);
+
+        let mut panel = MemoryPanel {
+            entries: items.clone(),
+            ..Default::default()
+        };
+        let before = panel.node_positions(rect, &base);
+
+        // Move node "a" by a view-only offset.
+        panel.offsets.insert("a".to_string(), Vec2::new(24.0, 12.0));
+        let after = panel.node_positions(rect, &base);
+
+        assert_eq!(before[1], after[1], "non-dragged nodes stay put");
+        assert!(
+            (after[0] - before[0]).length() > 20.0,
+            "the dragged node moved"
+        );
+        // The deterministic layout and the note data are untouched: moving is
+        // purely visual.
+        assert_eq!(base, layout(&items, rect));
+        assert!(panel.offsets.contains_key("a"));
+    }
+
+    #[test]
+    fn zoom_scales_positions_around_the_centre() {
+        let items = vec![entry("a", &[]), entry("b", &["a"])];
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+        let base = layout(&items, rect);
+        let mut panel = MemoryPanel {
+            entries: items.clone(),
+            ..Default::default()
+        };
+        let before = panel.node_positions(rect, &base);
+        panel.zoom = 2.0;
+        let after = panel.node_positions(rect, &base);
+        // Every point moves away from the centre by the zoom factor.
+        for (b, a) in before.iter().zip(after.iter()) {
+            let want = rect.center() + (*b - rect.center()) * 2.0;
+            assert!((*a - want).length() < 0.01, "{a:?} vs {want:?}");
         }
     }
 
@@ -654,7 +886,7 @@ mod tests {
 
         let mut panel = MemoryPanel::default();
         let texts = render(&mut panel, &project, &app).join("\n");
-        assert!(texts.contains("click a node"), "{texts}");
+        assert!(texts.contains("click to preview"), "{texts}");
 
         // Selecting a note labels its node and shows the note in the preview.
         panel.selected = Some("leaf".to_string());

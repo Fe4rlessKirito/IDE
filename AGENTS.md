@@ -402,7 +402,10 @@ CI's perf gate is the authoritative check.
   edited on disk since review blocks the write with a named conflict, and files
   already written are **rolled back** if a later write fails. The **Apply all**
   button applies every reviewed file as one operation; per-hunk toggles use the
-  same path.
+  same path. The **Side by side / Unified**, **Revert all**, **Apply all** and
+  **Keep all** controls live in a **footer pinned to the bottom** of the Review
+  panel (`TopBottomPanel::bottom("review-actions")`), so the diff list fills the
+  height above them.
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
   scrolling, its own line-number/diagnostic gutter (numbers aligned to each
@@ -615,8 +618,11 @@ CI's perf gate is the authoritative check.
   **selects** it and shows a **preview strip at the bottom** (title, description,
   body) instead of opening the file; only the **Index** button opens a file. The
   graph draws dots only — a label appears on the hovered/selected node — plus an
-  **`index` node** at the centre linked to every hub. `RUSH_DEMO_MEMORY` seeds a
-  temp vault (never the repo).
+  **`index` node** at the centre linked to every hub. It is **interactive and
+  view-only**: nodes can be dragged, the wheel zooms, dragging empty space pans,
+  double-click or the **Reset** button restores the deterministic layout; none of
+  this touches the Markdown. Hovering a node highlights its edges and neighbours.
+  `RUSH_DEMO_MEMORY` seeds a temp vault (never the repo).
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen` / `agent_setup_step`): steps
   are ordered **Code map → Conversation memory → Tools & MCP** (tools always

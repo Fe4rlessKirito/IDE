@@ -38,6 +38,15 @@
   **`index` node** at its centre (linked to every hub) and no longer paints note
   titles on top of the dots — a label appears only on the hovered or selected
   node, keeping the graph readable.
+- **The Memory graph is interactive** — nodes can be **dragged** (purely visual:
+  positions live in the panel, never written to the notes), the wheel **zooms**,
+  dragging empty space **pans**, and double-click (or the **Reset** button that
+  appears once the view moves) restores the deterministic layout. Hovering a node
+  grows it, highlights its edges to related notes, and labels its neighbours; the
+  rest dims so connections stand out. Background click clears the preview.
+- **Review actions moved to a footer** — *Side by side / Unified*, *Revert all*,
+  *Apply all* and *Keep all* now sit in a bar pinned to the bottom of the Review
+  panel, so the diff list gets the full height above them.
 - **`RUSH_DEMO_FULL`: one-flag full UI tour** — seeds a real fake project on disk
   (Aurora: `Cargo.toml`, `src/agent.rs`, `src/tools.rs`, docs), a project memory
   vault, Home projects + a named session, a rich transcript (plan + tool cards),
