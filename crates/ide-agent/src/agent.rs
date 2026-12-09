@@ -42,6 +42,9 @@ pub enum AgentEvent {
     },
     /// Provider-reported token usage for one request (there is one per step).
     Usage(TokenUsage),
+    /// Rough composition of the request just sent (system / conversation /
+    /// tools), so the UI can show what is filling the context window.
+    Estimate(RequestEstimate),
     TurnDone,
     Error(String),
 }
@@ -281,6 +284,7 @@ impl Agent {
             };
 
             let estimate = RequestEstimate::of(&request);
+            emit(&tx, AgentEvent::Estimate(estimate));
             tracing::debug!(
                 system_tokens = estimate.system,
                 conversation_tokens = estimate.conversation,
@@ -545,7 +549,7 @@ fn emit(tx: &Option<UnboundedSender<AgentEvent>>, event: AgentEvent) {
 /// Rough size of one request, split by source (~4 chars per token). Used to
 /// compare composition — e.g. to decide whether tool schemas are a meaningful
 /// share of the input, which gates the per-server discovery work.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct RequestEstimate {
     pub system: u64,
     pub conversation: u64,
@@ -717,6 +721,26 @@ mod tests {
         match &message.content[0] {
             ContentBlock::ToolResult { content, .. } => content,
             _ => panic!("expected a tool result"),
+        }
+    }
+
+    #[test]
+    fn estimate_event_round_trips_for_the_daemon() {
+        let event = AgentEvent::Estimate(RequestEstimate {
+            system: 120,
+            conversation: 900,
+            tools: 40,
+        });
+        let json = serde_json::to_string(&event).expect("serialize");
+        let back: AgentEvent = serde_json::from_str(&json).expect("deserialize");
+        match back {
+            AgentEvent::Estimate(est) => {
+                assert_eq!(est.system, 120);
+                assert_eq!(est.conversation, 900);
+                assert_eq!(est.tools, 40);
+                assert_eq!(est.total(), 1_060);
+            }
+            other => panic!("expected Estimate, got {other:?}"),
         }
     }
 

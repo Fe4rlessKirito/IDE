@@ -103,7 +103,7 @@ attached image, its full-screen preview, and a sent turn with an image),
 `RUSH_DEMO_FOCUS_COMPOSER` (focused composer, no outline), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
 mode), `RUSH_DEMO_MULTIROOT` (an extra workspace root in the explorer),
 `RUSH_DEMO_PALETTE` + `RUSH_PALETTE_QUERY` (palette open with a query),
-`RUSH_DEMO_LOGS` (the logs modal), `RUSH_DEMO_AGENT_SETUP` (the agent setup
+`RUSH_DEMO_LOGS` (the logs modal), `RUSH_DEMO_CONTEXT` (the context-budget modal), `RUSH_DEMO_AGENT_SETUP` (the agent setup
 wizard; `RUSH_SETUP_STEP=0|1|2` picks a page and `RUSH_SETUP_TOOLS=1` opens the
 tool list), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
 `RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a

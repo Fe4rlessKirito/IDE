@@ -132,6 +132,10 @@ async fn main() {
                 ),
                 AgentEvent::TurnDone => println!("\n[turn done]"),
                 AgentEvent::Error(err) => println!("\n[error: {err}]"),
+                AgentEvent::Estimate(estimate) => println!(
+                    "\n[estimate: {} system / {} conversation / {} tools]",
+                    estimate.system, estimate.conversation, estimate.tools
+                ),
             }
         }
         out

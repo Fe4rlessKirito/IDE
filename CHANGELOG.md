@@ -17,6 +17,14 @@
   **idle** read timeout (per-read, so a long stream that keeps sending stays
   alive). A stalled provider no longer hangs a turn forever; the timeout is
   retryable, so account rotation still kicks in.
+- **Context-budget panel** — the agent now reports each request's rough
+  composition (system prompt / conversation / tool schemas) as an `Estimate`
+  event; the palette's **Context budget** opens a modal showing that split
+  against the effective input budget, so you can see what is filling the context
+  window. `RUSH_DEMO_CONTEXT` seeds it for screenshots.
+- **Export logs** — the logs modal (palette → "Show logs") has an **Export logs**
+  button that writes the current buffer to `<config>/logs/rush-logs-<ts>.log`, so
+  a user can attach it to a bug report. Sharing stays opt-in.
 
 ### Fixed
 

@@ -47,6 +47,24 @@ impl LogBuffer {
     }
 }
 
+/// Write `lines` to a new timestamped file under `dir` (created if missing) so a
+/// user can attach logs to a bug report. Returns the written path.
+pub fn export(dir: &std::path::Path, lines: &[String]) -> std::io::Result<std::path::PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("rush-logs-{stamp}.log"));
+    let mut file = std::fs::File::create(&path)?;
+    writeln!(file, "# Rush IDE logs ({} lines)", lines.len())?;
+    for line in lines {
+        writeln!(file, "{line}")?;
+    }
+    file.flush()?;
+    Ok(path)
+}
+
 static GLOBAL: OnceLock<Arc<LogBuffer>> = OnceLock::new();
 
 /// Install the global log buffer (once). Safe to call repeatedly.
@@ -144,5 +162,18 @@ mod tests {
         let buffer = LogBuffer::new(4);
         assert!(buffer.is_empty());
         assert_eq!(buffer.snapshot().len(), 0);
+    }
+
+    #[test]
+    fn export_writes_a_readable_log_file() {
+        let dir = std::env::temp_dir().join(format!("rush-log-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lines = vec!["first line".to_string(), "second line".to_string()];
+        let path = export(&dir, &lines).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("Rush IDE logs"), "{text}");
+        assert!(text.contains("first line"), "{text}");
+        assert!(text.contains("second line"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

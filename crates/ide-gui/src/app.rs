@@ -734,6 +734,8 @@ pub struct RushApp {
     /// row count bounded with very large histories).
     home_extra: usize,
     show_help: bool,
+    /// The context-budget viewer (palette → "Context budget").
+    show_context: bool,
     /// First-run "Agent setup" panel (indexing, tools, memory folding).
     show_agent_setup: bool,
     /// Current page of the agent setup wizard (0..=2).
@@ -765,6 +767,9 @@ pub struct RushApp {
     turn_usage: TokenUsage,
     /// Token usage from the last finished turn, shown in the agent header.
     last_usage: Option<TokenUsage>,
+    /// Composition of the most recent request (system / conversation / tools),
+    /// shown in the context-budget panel.
+    last_estimate: Option<ide_agent::RequestEstimate>,
     mode: AgentMode,
     effort: Effort,
     cancel: Arc<AtomicBool>,
@@ -1106,6 +1111,7 @@ impl RushApp {
             home_query: String::new(),
             home_extra: 0,
             show_help: false,
+            show_context: false,
             show_agent_setup: false,
             agent_setup_step: 0,
             setup_tools_open: false,
@@ -1126,6 +1132,7 @@ impl RushApp {
             turn_started: None,
             turn_usage: TokenUsage::default(),
             last_usage: None,
+            last_estimate: None,
             mode: AgentMode::Ask,
             effort: Effort::Medium,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -1524,6 +1531,14 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_LOGS").is_some() {
             app.logs_open = true;
+        }
+        if std::env::var_os("RUSH_DEMO_CONTEXT").is_some() {
+            app.last_estimate = Some(ide_agent::RequestEstimate {
+                system: 2_400,
+                conversation: 9_800,
+                tools: 5_100,
+            });
+            app.show_context = true;
         }
         if std::env::var_os("RUSH_DEMO_AGENT_SETUP").is_some() {
             app.show_agent_setup = true;
@@ -3890,6 +3905,7 @@ impl RushApp {
         self.reasoning.clear();
         self.activity.clear();
         self.turn_usage = TokenUsage::default();
+        self.last_estimate = None;
         self.turn_started = Some(Instant::now());
         self.busy = true;
         self.status = format!("running · {} mode", self.mode.label());
@@ -3953,6 +3969,7 @@ impl RushApp {
         self.reasoning.clear();
         self.activity.clear();
         self.turn_usage = TokenUsage::default();
+        self.last_estimate = None;
         self.turn_started = Some(Instant::now());
         self.busy = true;
         self.status = format!("running · {} mode · daemon", self.mode.label());
@@ -3977,6 +3994,7 @@ impl RushApp {
         self.reasoning.clear();
         self.activity.clear();
         self.turn_usage = TokenUsage::default();
+        self.last_estimate = None;
         self.turn_started = Some(Instant::now());
         self.busy = true;
         self.status = "reattached to a running turn".into();
@@ -4202,6 +4220,9 @@ impl RushApp {
                         self.turn_usage.output_tokens += usage.output_tokens;
                         self.turn_usage.cache_read_tokens += usage.cache_read_tokens;
                         self.turn_usage.cache_write_tokens += usage.cache_write_tokens;
+                    }
+                    AgentEvent::Estimate(estimate) => {
+                        self.last_estimate = Some(estimate);
                     }
                     AgentEvent::TurnDone => {}
                     AgentEvent::Error(err) => self.report_error(format!("agent error: {err}")),
@@ -5893,6 +5914,7 @@ impl RushApp {
             "Open settings",
             "Agent setup",
             "Show logs",
+            "Context budget",
             "Check for updates",
             "Quit",
         ]
@@ -5976,6 +5998,7 @@ impl RushApp {
                 self.agent_setup_step = self.core.config().ui.agent_setup_step.min(2) as usize;
             }
             "Show logs" => self.logs_open = true,
+            "Context budget" => self.show_context = true,
             "Check for updates" => self.check_for_updates(),
             "Quit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             _ => {}
@@ -9734,12 +9757,23 @@ impl RushApp {
             return;
         }
         let lines = crate::logbuf::buffer().snapshot();
+        let mut export = false;
         let close = modal(ctx, "logs", "Logs", 820.0, |ui| {
-            ui.label(
-                egui::RichText::new(format!("{} line(s), oldest first", lines.len()))
-                    .color(theme::MUTED)
-                    .size(11.0),
-            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{} line(s), oldest first", lines.len()))
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::ghost_button(ui, "Export logs")
+                        .on_hover_text("Save these logs to a file you can share")
+                        .clicked()
+                    {
+                        export = true;
+                    }
+                });
+            });
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
                 .max_height(420.0)
@@ -9755,8 +9789,40 @@ impl RushApp {
                     }
                 });
         });
+        if export {
+            let dir = ide_core::config::Config::dir().join("logs");
+            match crate::logbuf::export(&dir, &lines) {
+                Ok(path) => self.report_success(format!(
+                    "Exported logs to {}",
+                    path.file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string())
+                )),
+                Err(err) => self.report_error(format!("log export failed: {err}")),
+            }
+        }
         if close {
             self.logs_open = false;
+        }
+    }
+
+    /// The context-budget viewer (palette → "Context budget"): what the agent
+    /// last sent, split by source, against the effective input budget.
+    fn context_window(&mut self, ctx: &egui::Context) {
+        if !self.show_context {
+            return;
+        }
+        let prefs_budget = self.core.config().ui.input_budget_tokens;
+        let effective =
+            self.core
+                .config()
+                .usable_input_tokens(&self.provider_id, &self.model, prefs_budget);
+        let estimate = self.last_estimate;
+        let close = modal(ctx, "context-budget", "Context budget", 560.0, |ui| {
+            context_body(ui, estimate, effective);
+        });
+        if close {
+            self.show_context = false;
         }
     }
 
@@ -10712,6 +10778,7 @@ impl eframe::App for RushApp {
             self.agent_setup_step = self.core.config().ui.agent_setup_step.min(2) as usize;
         }
         self.logs_window(ctx);
+        self.context_window(ctx);
         self.palette(ctx);
         self.model_menu(ctx);
         self.effort_menu(ctx);
@@ -14440,6 +14507,82 @@ fn format_tokens(tokens: u32) -> String {
     }
 }
 
+/// The labelled rows of the context-budget panel (deterministic order).
+fn context_breakdown(estimate: &ide_agent::RequestEstimate) -> [(&'static str, u64); 3] {
+    [
+        ("System prompt", estimate.system),
+        ("Conversation", estimate.conversation),
+        ("Tool schemas", estimate.tools),
+    ]
+}
+
+/// `used` as a whole-number percent of `budget` (0 when the budget is unset),
+/// clamped to 0..=100 so the bar never overflows.
+fn budget_percent(used: u64, budget: u64) -> u32 {
+    used.saturating_mul(100)
+        .checked_div(budget)
+        .map(|pct| pct.min(100) as u32)
+        .unwrap_or(0)
+}
+
+/// The context-budget panel body (split out so it can be snapshot-tested).
+fn context_body(ui: &mut egui::Ui, estimate: Option<ide_agent::RequestEstimate>, effective: u64) {
+    let used = estimate.map(|est| est.total()).unwrap_or(0);
+    ui.label(
+        egui::RichText::new(format!(
+            "{} / {}k effective input · {}%",
+            format_tokens(used.min(u32::MAX as u64) as u32),
+            effective / 1000,
+            budget_percent(used, effective)
+        ))
+        .color(theme::MUTED)
+        .size(11.5),
+    );
+    ui.add_space(8.0);
+    match estimate {
+        None => {
+            ui.label(
+                egui::RichText::new("No request yet — send a message and the split appears here.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+        }
+        Some(est) => {
+            for (label, tokens) in context_breakdown(&est) {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(label)
+                            .color(theme::TEXT)
+                            .size(12.0)
+                            .strong(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} · {}%",
+                                tokens,
+                                budget_percent(tokens, effective)
+                            ))
+                            .color(theme::MUTED)
+                            .size(11.5),
+                        );
+                    });
+                });
+                ui.add_space(4.0);
+            }
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(
+                    "Rough estimate (~4 chars/token). The budget auto-derives from the model's \
+                     context window; set a cap in Settings → General.",
+                )
+                .color(theme::MUTED)
+                .size(11.0),
+            );
+        }
+    }
+}
+
 /// Order projects most-recently-opened first (Home's Projects rail).
 fn sort_recent(projects: &mut [ide_core::project::Project]) {
     projects.sort_by_key(|project| std::cmp::Reverse(project.last_opened_ms));
@@ -14655,8 +14798,55 @@ mod tests {
     }
 
     #[test]
+    fn context_breakdown_and_budget_percent() {
+        let estimate = ide_agent::RequestEstimate {
+            system: 1_000,
+            conversation: 3_000,
+            tools: 6_000,
+        };
+        let rows = context_breakdown(&estimate);
+        assert_eq!(
+            rows,
+            [
+                ("System prompt", 1_000),
+                ("Conversation", 3_000),
+                ("Tool schemas", 6_000),
+            ]
+        );
+        assert_eq!(estimate.total(), 10_000);
+
+        // Percentages are whole numbers, clamped, and 0 when unset.
+        assert_eq!(budget_percent(5_000, 10_000), 50);
+        assert_eq!(budget_percent(10_000, 10_000), 100);
+        assert_eq!(budget_percent(20_000, 10_000), 100);
+        assert_eq!(budget_percent(1_000, 0), 0);
+    }
+
+    #[test]
+    fn context_panel_paints_the_breakdown() {
+        let estimate = Some(ide_agent::RequestEstimate {
+            system: 1_000,
+            conversation: 3_000,
+            tools: 6_000,
+        });
+        let (texts, shapes) = render_once("ctx-test", |ui| context_body(ui, estimate, 12_000));
+        assert!(shapes > 0);
+        let all = texts.join("\n");
+        assert!(all.contains("System prompt"), "{all}");
+        assert!(all.contains("Conversation"), "{all}");
+        assert!(all.contains("Tool schemas"), "{all}");
+        assert!(all.contains("effective input"), "{all}");
+    }
+
+    #[test]
+    fn context_panel_shows_an_empty_state_before_a_request() {
+        let (texts, _) = render_once("ctx-empty", |ui| context_body(ui, None, 48_000));
+        let all = texts.join("\n");
+        assert!(all.contains("No request yet"), "{all}");
+    }
+
+    #[test]
     fn keybinding_conflicts_are_detected() {
-        // Distinct specs -> no conflicts; case doesn't matter.
         let distinct = [("save", "ctrl+s"), ("close", "Ctrl+W")];
         assert!(keybinding_conflicts(&distinct).is_empty());
 

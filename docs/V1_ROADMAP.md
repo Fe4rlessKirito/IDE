@@ -178,9 +178,10 @@ milestone is done only when those are met and tests cover them.
 - **Context control:** ✅ folding + searchable archive (`search_archive` /
   `read_archive`; trigger/target/kept-groups in Settings), ✅ auto budget from
   the model's context window, ✅ symbol index (`search_symbols` / `read_symbol`)
-  so the agent reads one definition instead of whole files. Remaining: a
-  context-budget panel showing what is sent per request; pin files/symbols;
-  `@file`/`@symbol` mentions in the composer.
+  so the agent reads one definition instead of whole files. ✅ **context-budget
+  panel** (palette → "Context budget") shows each request's system / conversation
+  / tool-schema split against the effective budget. Remaining: pin
+  files/symbols; `@file`/`@symbol` mentions in the composer.
 - **Agent memory:** ✅ durable notes in three stores (preferences, committed
   project vault, searchable app vault) with `remember`/`forget`/`read_note`/
   `search_memory`; ✅ injected prompt block; ✅ Memory tab with list + graph.
@@ -239,7 +240,8 @@ milestone is done only when those are met and tests cover them.
   `set_config`.
 - **Crash handling:** ✅ local crash dump (panic hook → `<config>/crashes/`).
   ✅ structured **log viewer** (tracing teed into a bounded ring, palette →
-  "Show logs"). Remaining: opt-in log sharing.
+  "Show logs"). ✅ **opt-in log sharing** (the viewer's "Export logs" writes a
+  timestamped file to `<config>/logs/`).
 - **Auto-update:** ✅ `scripts/update.ps1 -Repo -Version` downloads a release,
   verifies SHA-256, and replaces the binaries (`-DryRun` verifies only).
   ✅ in-app **Check for updates** (Settings → About / palette): queries the GitHub
