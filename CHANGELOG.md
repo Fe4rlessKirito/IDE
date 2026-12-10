@@ -10,9 +10,21 @@
   transcript's bottom padding grows with it, so recent history stays reachable.
   Clicking the strip opens a **floating popup** with the full step list (like the
   model picker).
-- **Collapsible headers with the caret at the end** — `Thought …` and
-  `Used N  Read, Edit` now draw the disclosure triangle at the **end** of the
-  header (egui's default is the start) via `collapsible_row`.
+- **Collapsible headers with the caret after the text** — `Thought …` and
+  `Used N  Read, Edit` now draw the disclosure triangle **immediately after the
+  label text** (egui's default is a leading icon) via `collapsible_row`.
+- **One footer per turn** — the `model · time · tok/s` line is no longer printed
+  under every tool-loop step; it appears **only on the turn's final assistant
+  message**, so the intermediate "working" steps stay clean.
+- **Tool-row file targets open in the editor** — clicking the path in a
+  `read_file` / `write_file` / `replace_in_file` row opens that file in the
+  editor (resolved against the active project); it stays muted until hover.
+- **Context ring + cost in the agent header** — the old `1.2k in · 318 out`
+  line is replaced by a **context ring** that fills with how full the model's
+  context window is (amber past 85%), beside a compact `used · $cost` label.
+  Cost is estimated from the conversation's input/output tokens and the model's
+  prices (OpenRouter's catalogue, matched by exact `provider/model` then
+  normalized name, with a small built-in family table as a fallback).
 - **Editor line numbers match the code** — the gutter numbers are painted at the
   **same monospace size** as the code and vertically centred on each row, so they
   no longer sit high or drift relative to the text.

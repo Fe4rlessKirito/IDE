@@ -368,6 +368,13 @@ pub struct ModelMeta {
     pub tools: bool,
     #[serde(default)]
     pub reasoning: bool,
+    /// USD per **input** token, when the provider catalogue reports it
+    /// (OpenRouter `/pricing/prompt`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_price: Option<f64>,
+    /// USD per **output** token (`/pricing/completion`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_price: Option<f64>,
 }
 
 impl ModelMeta {
@@ -386,8 +393,44 @@ impl ModelMeta {
         if !other.output.is_empty() {
             self.output = other.output.clone();
         }
+        if other.prompt_price.is_some() {
+            self.prompt_price = other.prompt_price;
+        }
+        if other.completion_price.is_some() {
+            self.completion_price = other.completion_price;
+        }
         self.tools |= other.tools;
         self.reasoning |= other.reasoning;
+    }
+}
+
+/// Rough USD-per-token `(input, output)` for well-known models, used only when no
+/// catalogue price is available. Deliberately approximate — the tooltip labels
+/// it an estimate. Values are per **1M** tokens, divided down here.
+pub fn estimated_price(model: &str) -> Option<(f64, f64)> {
+    let lower = model.to_ascii_lowercase();
+    let per_m = |input: f64, output: f64| Some((input / 1_000_000.0, output / 1_000_000.0));
+    if lower.contains("opus") {
+        per_m(15.0, 75.0)
+    } else if lower.contains("sonnet") {
+        per_m(3.0, 15.0)
+    } else if lower.contains("haiku") {
+        per_m(0.8, 4.0)
+    } else if lower.contains("gpt-4o-mini") {
+        per_m(0.15, 0.6)
+    } else if lower.contains("gpt-4o") || lower.contains("gpt-4.1") || lower.contains("gpt-4-turbo")
+    {
+        per_m(2.5, 10.0)
+    } else if lower.contains("gpt-3.5") {
+        per_m(0.5, 1.5)
+    } else if lower.contains("gemini") && lower.contains("flash") {
+        per_m(0.3, 2.5)
+    } else if lower.contains("gemini") {
+        per_m(1.25, 5.0)
+    } else if lower.contains("grok") {
+        per_m(3.0, 15.0)
+    } else {
+        None
     }
 }
 
@@ -663,6 +706,32 @@ impl Config {
         }
     }
 
+    /// Estimated `(input, output)` USD per token for a model: an exact
+    /// `provider/model` catalogue entry wins, then a normalized-name match
+    /// (OpenRouter list prices apply to the same model id), then a small
+    /// built-in table for well-known families.
+    pub fn model_price(&self, provider_id: &str, model: &str) -> Option<(f64, f64)> {
+        if !model.is_empty() {
+            if let Some(meta) = self.model_meta.get(&format!("{provider_id}/{model}")) {
+                if let (Some(i), Some(o)) = (meta.prompt_price, meta.completion_price) {
+                    return Some((i, o));
+                }
+            }
+            if let Some(meta) = self
+                .model_meta
+                .get(&format!("model/{}", normalize_model(model)))
+            {
+                if let (Some(i), Some(o)) = (meta.prompt_price, meta.completion_price) {
+                    return Some((i, o));
+                }
+            }
+            if let Some(price) = estimated_price(model) {
+                return Some(price);
+            }
+        }
+        None
+    }
+
     /// The agent's input budget: the model's context window minus a reply reserve
     /// (plus 5% for token-estimate error). `configured` caps it; `0` means
     /// "auto" (use the whole usable window).
@@ -879,6 +948,47 @@ mod tests {
         assert_eq!(
             config.context_tokens("openrouter", "claude-sonnet-4-5"),
             100_000
+        );
+    }
+
+    #[test]
+    fn model_price_prefers_catalogue_then_estimates() {
+        // No data → a known family still gets a rough estimate.
+        let config = Config::default();
+        let (opus_in, opus_out) = estimated_price("claude-opus-4").unwrap();
+        assert!((opus_in - 15e-6).abs() < 1e-12 && (opus_out - 75e-6).abs() < 1e-12);
+        let (input, output) = config
+            .model_price("anthropic", "claude-sonnet-4-5")
+            .unwrap();
+        assert!((input - 3e-6).abs() < 1e-12 && (output - 15e-6).abs() < 1e-12);
+        assert_eq!(config.model_price("anthropic", "some-unknown-model"), None);
+
+        // A catalogue entry (exact or normalized) overrides the estimate.
+        let mut config = config;
+        config.model_meta.insert(
+            "openrouter/vendor/claude-sonnet-4.5".into(),
+            ModelMeta {
+                prompt_price: Some(1e-6),
+                completion_price: Some(2e-6),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            config.model_price("openrouter", "vendor/claude-sonnet-4.5"),
+            Some((1e-6, 2e-6))
+        );
+        // Normalized cross-provider match is used when there is no exact entry.
+        config.model_meta.insert(
+            "model/someunknownmodel".into(),
+            ModelMeta {
+                prompt_price: Some(4e-7),
+                completion_price: Some(8e-7),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            config.model_price("anthropic", "some-unknown-model"),
+            Some((4e-7, 8e-7))
         );
     }
 

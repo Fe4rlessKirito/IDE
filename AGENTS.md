@@ -231,11 +231,14 @@ CI's perf gate is the authoritative check.
   (the model's reasoning, `MessageMeta::reasoning`), the Markdown text, one
   **`Used N  Read, Edit`** collapsible grouping that step's tool calls (each row:
   icon, verb, target, and `+A -R` for `write_file`/`replace_in_file` from their
-  input; result on hover), and a **`model · time · tok/s`** footer. Both the
+  input; result on hover), and a **`model · time · tok/s`** footer. A file
+  tool's **target is clickable** and opens that file in the editor (project-relative).
+  The footer appears **only on the turn's final assistant message** — the
+  intermediate steps of the tool loop stay clean. Both the
   `Message` and the assistant step carry `MessageMeta` (model, reasoning,
   `elapsed_ms`, `output_tokens`) so the footer persists in the saved session.
   Both collapsibles (`Thought`, `Used`) use `collapsible_row`, which puts the
-  **disclosure caret at the end** of the header (egui's default is the left).
+  **disclosure caret just after the label text** (egui's default is a left icon).
   The live block shows a **live `tok/s`** estimate under the streaming text.
 - **Extras panel card fills the full window height.**
 - **Rounded window.** The borderless window is rounded on Windows 11 via DWM
@@ -290,7 +293,8 @@ CI's perf gate is the authoritative check.
   connected providers.
 - **Model metadata**: opening Manage models (or connecting) also fetches the
   public **OpenRouter catalogue** (`/api/v1/models`, no key needed) for context
-  windows, input/output modalities, `tools`/`reasoning` support and max output.
+  windows, input/output modalities, `tools`/`reasoning` support and max output,
+  plus **pricing** (`ModelMeta::prompt_price` / `completion_price`, USD per token).
   Entries are cached in `Config::model_meta` under `openrouter/<id>` and
   `model/<normalized>`; direct providers match by normalized model name for
   modalities/capabilities, while a model's **context window** only comes from an
@@ -577,10 +581,17 @@ CI's perf gate is the authoritative check.
   ride in the same user `Message` as text; `message_tokens` charges a fixed ~1k
   per image instead of counting base64 bytes, and the archive/transcript writers
   render them as `[image]` / `*image*`.
-- **Token usage**: the agent emits `AgentEvent::Usage(TokenUsage)` per request
-  (was dropped); the GUI accumulates it into `turn_usage` and shows a compact
-  `1.2k in · 318 out` line in the agent header (`last_usage`, reset on chat
-  switch). `RequestEstimate::of` logs a rough system/conversation/tool-schema
+- **Token usage + cost**: the agent emits `AgentEvent::Usage(TokenUsage)` per
+  request (was dropped); the GUI accumulates it into `turn_usage` and, at turn
+  end, folds the turn's estimated cost into `session_cost` (per chat). The agent
+  header shows a **context ring** (`draw_context_ring`) — the accent arc fills
+  with `context_used / Config::context_tokens` (amber past 85%) — beside a
+  compact `used · $cost` label (`context_used` is the latest request's input
+  tokens; `last_usage` is the fallback). Prices come from the model metadata
+  (`ModelMeta::prompt_price` / `completion_price`, parsed from OpenRouter's
+  `/pricing`, exact `provider/model` then normalized-name match) with a small
+  built-in family table (`estimated_price`) as a last resort; the tooltip labels
+  it an estimate. `RequestEstimate::of` logs a rough system/conversation/tool-schema
   split at debug — the baseline for deciding whether discovery (M9 step 5) is
   worth it. Oversized tool results are capped (`MAX_TOOL_RESULT_CHARS`, 24k) in
   `request_messages` **only** — the saved history keeps the full text, so the

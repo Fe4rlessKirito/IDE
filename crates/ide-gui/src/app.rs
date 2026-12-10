@@ -267,6 +267,10 @@ struct ChatWorkspace {
     terminal_scroll: usize,
     /// The agent's task plan for this chat (from `todo_write`).
     plan: Vec<TodoItem>,
+    /// Estimated cost (USD) accumulated for this conversation.
+    session_cost: f64,
+    /// Input tokens of this conversation's most recent request (context ring).
+    context_used: u64,
 }
 
 impl ChatWorkspace {
@@ -286,6 +290,8 @@ impl ChatWorkspace {
             search_results: Vec::new(),
             terminal_scroll: 0,
             plan: Vec::new(),
+            session_cost: 0.0,
+            context_used: 0,
         }
     }
 }
@@ -776,6 +782,12 @@ pub struct RushApp {
     turn_usage: TokenUsage,
     /// Token usage from the last finished turn, shown in the agent header.
     last_usage: Option<TokenUsage>,
+    /// Input tokens of the **most recent** request — the size of the context the
+    /// model is holding; drives the header's context ring.
+    context_used: u64,
+    /// Accumulated estimated cost (USD) for this conversation, shown in the
+    /// header next to the context ring.
+    session_cost: f64,
     /// Composition of the most recent request (system / conversation / tools),
     /// shown in the context-budget panel.
     last_estimate: Option<ide_agent::RequestEstimate>,
@@ -1143,6 +1155,8 @@ impl RushApp {
             turn_started: None,
             turn_usage: TokenUsage::default(),
             last_usage: None,
+            context_used: 0,
+            session_cost: 0.0,
             last_estimate: None,
             mode: AgentMode::Ask,
             effort: Effort::Medium,
@@ -4242,6 +4256,11 @@ impl RushApp {
                         self.turn_usage.output_tokens += usage.output_tokens;
                         self.turn_usage.cache_read_tokens += usage.cache_read_tokens;
                         self.turn_usage.cache_write_tokens += usage.cache_write_tokens;
+                        // Each `Usage` is one request; the latest one is the
+                        // context the model is currently holding.
+                        if usage.input_tokens > 0 {
+                            self.context_used = usage.input_tokens;
+                        }
                     }
                     AgentEvent::Estimate(estimate) => {
                         self.last_estimate = Some(estimate);
@@ -4272,6 +4291,15 @@ impl RushApp {
                     self.activity.clear();
                     self.turn_started = None;
                     self.last_usage = Some(self.turn_usage);
+                    // Fold this turn's usage into the running cost estimate.
+                    if let Some((price_in, price_out)) = self
+                        .core
+                        .config()
+                        .model_price(&self.provider_id, &self.model)
+                    {
+                        self.session_cost += self.turn_usage.input_tokens as f64 * price_in
+                            + self.turn_usage.output_tokens as f64 * price_out;
+                    }
 
                     let stopped = matches!(&result, Err(err) if err.contains("stopped"));
 
@@ -6040,6 +6068,9 @@ impl RushApp {
             output_tokens: 318,
             ..Default::default()
         });
+        // The header's context ring + cost estimate.
+        self.context_used = 152_000;
+        self.session_cost = 0.05;
 
         // Read the Memory tab from the project's real vault, not a temp override.
         self.memory_demo_dirs = None;
@@ -7803,31 +7834,7 @@ impl RushApp {
                 if self.busy {
                     theme::pill(ui, "working", theme::ACCENT, theme::ACCENT_DIM);
                 }
-                if let Some(usage) = self.last_usage {
-                    if usage.input_tokens + usage.output_tokens > 0 {
-                        let reply = ui.label(
-                            egui::RichText::new(format!(
-                                "{} in · {} out",
-                                fmt_tokens(usage.input_tokens),
-                                fmt_tokens(usage.output_tokens)
-                            ))
-                            .color(theme::MUTED)
-                            .size(10.5),
-                        );
-                        let mut tip = format!(
-                            "{} input · {} output tokens this turn",
-                            usage.input_tokens, usage.output_tokens
-                        );
-                        if usage.cache_read_tokens > 0 {
-                            tip.push_str(&format!(
-                                "\n{} cached input tokens",
-                                usage.cache_read_tokens
-                            ));
-                        }
-                        reply.on_hover_text(tip);
-                        ui.add_space(4.0);
-                    }
-                }
+                self.context_indicator(ui);
             });
         });
         ui.add_space(2.0);
@@ -7843,6 +7850,7 @@ impl RushApp {
         let busy = self.busy;
         let model_name = self.model.clone();
         let mut empty_action: Option<EmptyChoice> = None;
+        let mut open_request: Option<String> = None;
         // Whether the active provider has a usable key (drives the onboarding CTA).
         // Reads config/env only, so it works with a thin core.
         let provider_ready = self.core.provider_has_key(&self.provider_id);
@@ -7864,9 +7872,17 @@ impl RushApp {
                         }
                         // The conversation is the one place text is selectable.
                         ui.style_mut().interaction.selectable_labels = true;
-                        if let Some(image) = render_chat(ui, &history, &mut self.transcript_images)
-                        {
+                        let mut clicked_file: Option<String> = None;
+                        if let Some(image) = render_chat(
+                            ui,
+                            &history,
+                            &mut self.transcript_images,
+                            &mut clicked_file,
+                        ) {
                             self.preview = Some(image);
+                        }
+                        if clicked_file.is_some() {
+                            open_request = clicked_file;
                         }
                         if busy || !streaming.is_empty() {
                             render_live(
@@ -7897,6 +7913,78 @@ impl RushApp {
             }
             None => {}
         }
+        // A click on a tool row's file path opens it in the editor.
+        if let Some(target) = open_request {
+            let path = self.active_project_path().join(&target);
+            if path.is_file() {
+                self.open_file(path);
+            } else {
+                self.report_error(format!("can't open {target}"));
+            }
+        }
+    }
+
+    /// The header's context ring and `used · $cost` label. The ring fills with
+    /// how full the model's context window is; the label shows the tokens the
+    /// model is currently holding and the estimated cost of the conversation.
+    fn context_indicator(&self, ui: &mut egui::Ui) {
+        let limit = self
+            .core
+            .config()
+            .context_tokens(&self.provider_id, &self.model) as u64;
+        // Prefer the live request size; fall back to the last turn's input when a
+        // provider doesn't stream per-request usage.
+        let used = if self.context_used > 0 {
+            self.context_used
+        } else {
+            self.last_usage.map(|usage| usage.input_tokens).unwrap_or(0)
+        };
+        if used == 0 && self.session_cost <= 0.0 {
+            return;
+        }
+        let price = self
+            .core
+            .config()
+            .model_price(&self.provider_id, &self.model);
+        let fraction = if limit > 0 {
+            (used as f32 / limit as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mut label = fmt_tokens(used);
+        if self.session_cost > 0.0 {
+            label.push_str(&format!(" · {}", fmt_cost(self.session_cost)));
+        }
+        let mut tip = if limit > 0 {
+            format!(
+                "{} of {} context tokens ({:.0}%)",
+                used,
+                limit,
+                fraction * 100.0
+            )
+        } else {
+            format!("{used} tokens in context")
+        };
+        if let Some((price_in, price_out)) = price {
+            tip.push_str(&format!(
+                "\n~${:.2}/M input · ~${:.2}/M output",
+                price_in * 1_000_000.0,
+                price_out * 1_000_000.0
+            ));
+        }
+        if self.session_cost > 0.0 {
+            tip.push_str(&format!(
+                "\n~{} estimated for this conversation",
+                fmt_cost(self.session_cost)
+            ));
+        }
+        // Right-to-left layout: the label is added first (rightmost); the ring
+        // then sits to its left.
+        ui.label(egui::RichText::new(label).color(theme::MUTED).size(10.5))
+            .on_hover_text(tip);
+        ui.add_space(4.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(13.0, 13.0), egui::Sense::hover());
+        draw_context_ring(ui.painter(), rect, fraction);
     }
 
     /// The composer's floating tray: a rounded, opaque panel pinned to the
@@ -8003,12 +8091,16 @@ impl RushApp {
             egui::FontId::proportional(11.5),
             color,
         );
-        ui.painter().text(
-            rect.right_center() - egui::vec2(10.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            if self.plan_open { "▾" } else { "▸" },
-            egui::FontId::proportional(11.0),
+        icons::paint(
+            ui.painter(),
+            rect.right_center() - egui::vec2(12.0, 0.0),
+            13.0,
             color,
+            if self.plan_open {
+                icons::Icon::ChevronDown
+            } else {
+                icons::Icon::ChevronRight
+            },
         );
         if response.clicked() {
             self.plan_open = !self.plan_open;
@@ -8924,6 +9016,8 @@ impl RushApp {
             search_results: self.search_results.clone(),
             terminal_scroll: self.terminal_scroll,
             plan: self.plan.clone(),
+            session_cost: self.session_cost,
+            context_used: self.context_used,
         }
     }
 
@@ -8941,6 +9035,8 @@ impl RushApp {
         self.search_results = workspace.search_results;
         self.terminal_scroll = workspace.terminal_scroll;
         self.plan = workspace.plan;
+        self.session_cost = workspace.session_cost;
+        self.context_used = workspace.context_used;
     }
 
     /// The kind of the active tools tab, if any.
@@ -12558,17 +12654,18 @@ fn collapsible_row(
     } else {
         theme::MUTED
     };
-    ui.painter().text(
-        rect.left_center() + egui::vec2(2.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        text,
-        egui::FontId::proportional(size),
-        color,
-    );
-    // The disclosure caret, at the end of the row.
+    let text_left = rect.left_center() + egui::vec2(2.0, 0.0);
+    let font = egui::FontId::proportional(size);
+    let text_width = ui
+        .fonts(|fonts| fonts.layout_no_wrap(text.to_owned(), font.clone(), color))
+        .size()
+        .x;
+    ui.painter()
+        .text(text_left, egui::Align2::LEFT_CENTER, text, font, color);
+    // The disclosure caret, right after the label text (not the row edge).
     let icon_rect = egui::Rect::from_center_size(
-        rect.right_center() - egui::vec2(8.0, 0.0),
-        egui::vec2(14.0, 14.0),
+        egui::pos2(text_left.x + text_width + 9.0, rect.center().y),
+        egui::vec2(12.0, 12.0),
     );
     let icon_response = response.clone().with_new_rect(icon_rect);
     egui::collapsing_header::paint_default_icon(ui, openness, &icon_response);
@@ -12612,6 +12709,7 @@ fn render_chat(
     ui: &mut egui::Ui,
     messages: &[Message],
     images: &mut HashMap<u64, ImageAttachment>,
+    open: &mut Option<String>,
 ) -> Option<ImageAttachment> {
     let mut results: HashMap<String, (String, bool)> = HashMap::new();
     for message in messages {
@@ -12627,6 +12725,23 @@ fn render_chat(
         }
     }
 
+    // Only the **last** assistant message of each turn shows the model/tok/s
+    // footer; the intermediate steps of the tool loop stay clean.
+    let mut turn_end = vec![false; messages.len()];
+    {
+        let mut seen = false;
+        for i in (0..messages.len()).rev() {
+            match messages[i].role {
+                Role::User => seen = false,
+                Role::Assistant if !seen => {
+                    turn_end[i] = true;
+                    seen = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
     let mut opened = None;
     for (index, message) in messages.iter().enumerate() {
         match message.role {
@@ -12635,7 +12750,9 @@ fn render_chat(
                     opened = Some(image);
                 }
             }
-            Role::Assistant => render_assistant_message(ui, index, message, &results),
+            Role::Assistant => {
+                render_assistant_message(ui, index, message, &results, turn_end[index], open);
+            }
             Role::Tool | Role::System => {}
         }
     }
@@ -12750,6 +12867,8 @@ fn render_assistant_message(
     index: usize,
     message: &Message,
     results: &HashMap<String, (String, bool)>,
+    show_footer: bool,
+    open: &mut Option<String>,
 ) {
     let text = message.text_content();
     let meta = message.meta.as_ref();
@@ -12792,12 +12911,14 @@ fn render_assistant_message(
         })
         .collect();
     if !tools.is_empty() {
-        render_tool_group(ui, index, &tools, results);
+        render_tool_group(ui, index, &tools, results, open);
     }
 
-    if let Some(footer) = meta.and_then(message_footer) {
-        ui.add_space(2.0);
-        ui.label(egui::RichText::new(footer).color(theme::MUTED).size(10.5));
+    if show_footer {
+        if let Some(footer) = meta.and_then(message_footer) {
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(footer).color(theme::MUTED).size(10.5));
+        }
     }
     ui.add_space(12.0);
 }
@@ -12808,6 +12929,7 @@ fn render_tool_group(
     index: usize,
     tools: &[(&str, &str, &serde_json::Value)],
     results: &HashMap<String, (String, bool)>,
+    open: &mut Option<String>,
 ) {
     let mut kinds: Vec<String> = Vec::new();
     for (_, name, _) in tools {
@@ -12819,7 +12941,7 @@ fn render_tool_group(
     let header = format!("Used {}  {}", tools.len(), kinds.join(", "));
     collapsible_row(ui, ("tool-group", index), &header, 12.0, |ui| {
         for (id, name, input) in tools {
-            tool_row(ui, id, name, input, results);
+            tool_row(ui, id, name, input, results, open);
         }
     });
     ui.add_space(4.0);
@@ -12833,10 +12955,17 @@ fn tool_row(
     name: &str,
     input: &serde_json::Value,
     results: &HashMap<String, (String, bool)>,
+    open: &mut Option<String>,
 ) {
     let (verb, target) = describe_tool(name, input);
     let icon = icons::Icon::for_file(&target);
     let stats = tool_file_stats(name, input);
+    // File-touching tools let the target be clicked to open it in the editor.
+    let is_file = matches!(
+        name,
+        "read_file" | "write_file" | "replace_in_file" | "read_symbol"
+    ) && !target.is_empty()
+        && target != ".";
     let response = ui
         .horizontal(|ui| {
             icons::icon(ui, icon, 13.0, theme::MUTED);
@@ -12847,11 +12976,33 @@ fn tool_row(
                     .color(theme::TEXT),
             );
             if !target.is_empty() {
-                ui.label(
-                    egui::RichText::new(truncate_chars(&target, 60))
-                        .color(theme::MUTED)
-                        .size(11.0),
-                );
+                let text = truncate_chars(&target, 60);
+                if is_file {
+                    // A hand-painted click target so it stays muted until hover
+                    // (a `Label` with a click sense would paint at full contrast).
+                    let font = egui::FontId::proportional(11.0);
+                    let size = ui
+                        .fonts(|fonts| {
+                            fonts.layout_no_wrap(text.clone(), font.clone(), theme::MUTED)
+                        })
+                        .size();
+                    let (rect, label) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let color = if label.hovered() {
+                        theme::TEXT
+                    } else {
+                        theme::MUTED
+                    };
+                    let galley = ui.fonts(|fonts| fonts.layout_no_wrap(text, font, color));
+                    ui.painter().galley(rect.left_top(), galley, color);
+                    if label.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if label.on_hover_text("Open in editor").clicked() {
+                        *open = Some(target.clone());
+                    }
+                } else {
+                    ui.label(egui::RichText::new(text).color(theme::MUTED).size(11.0));
+                }
             }
             if let Some((added, removed)) = stats {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -13126,6 +13277,13 @@ fn parse_openrouter_models(value: &serde_json::Value) -> Vec<(String, ModelMeta)
             .and_then(serde_json::Value::as_array)
             .map(|items| items.iter().filter_map(serde_json::Value::as_str).collect())
             .unwrap_or_default();
+        // Prices are USD-per-token strings; `-1` means "unknown".
+        let price = |key: &str| -> Option<f64> {
+            item.pointer(&format!("/pricing/{key}"))
+                .and_then(serde_json::Value::as_str)
+                .and_then(|value| value.trim().parse::<f64>().ok())
+                .filter(|price| *price >= 0.0)
+        };
         let meta = ModelMeta {
             context_tokens: context,
             max_output_tokens: max_output,
@@ -13133,6 +13291,8 @@ fn parse_openrouter_models(value: &serde_json::Value) -> Vec<(String, ModelMeta)
             output,
             tools: params.contains(&"tools"),
             reasoning: params.contains(&"reasoning") || params.contains(&"include_reasoning"),
+            prompt_price: price("prompt"),
+            completion_price: price("completion"),
         };
         out.push((format!("openrouter/{id}"), meta.clone()));
         out.push((format!("model/{}", normalize_model(id)), meta));
@@ -13912,6 +14072,47 @@ fn fmt_tokens(n: u64) -> String {
     } else {
         n.to_string()
     }
+}
+
+/// Compact USD estimate for the agent header ("$0.05", "<$0.01").
+fn fmt_cost(usd: f64) -> String {
+    if usd <= 0.0 {
+        "$0.00".into()
+    } else if usd < 0.01 {
+        "<$0.01".into()
+    } else if usd < 100.0 {
+        format!("${usd:.2}")
+    } else {
+        format!("${usd:.0}")
+    }
+}
+
+/// The header's context ring: a faint track with an accent arc for the filled
+/// fraction (turning amber when the window is nearly full). No dependency on a
+/// widget — it paints into whatever rect it is given.
+fn draw_context_ring(painter: &egui::Painter, rect: egui::Rect, fraction: f32) {
+    let center = rect.center();
+    let radius = rect.width() * 0.5 - 1.0;
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.4_f32, theme::BORDER));
+    let fraction = fraction.clamp(0.0, 1.0);
+    if fraction <= 0.001 {
+        return;
+    }
+    let color = if fraction >= 0.85 {
+        theme::WARN
+    } else {
+        theme::ACCENT
+    };
+    let start = -std::f32::consts::FRAC_PI_2;
+    let sweep = fraction * std::f32::consts::TAU;
+    let steps = ((sweep / 0.25).ceil() as usize).max(2);
+    let points: Vec<egui::Pos2> = (0..=steps)
+        .map(|i| {
+            let angle = start + sweep * (i as f32 / steps as f32);
+            center + radius * egui::vec2(angle.cos(), angle.sin())
+        })
+        .collect();
+    painter.add(egui::Shape::line(points, egui::Stroke::new(1.4_f32, color)));
 }
 
 /// Char index for a 1-based (line, column) cursor.
@@ -15718,7 +15919,8 @@ mod tests {
                             egui::Layout::top_down(egui::Align::Min),
                             |ui| {
                                 let mut images = std::collections::HashMap::new();
-                                render_chat(ui, &chat, &mut images);
+                                let mut open = None;
+                                render_chat(ui, &chat, &mut images, &mut open);
                                 ui.min_rect()
                             },
                         )
@@ -15734,6 +15936,46 @@ mod tests {
             rect.left() >= 7.5,
             "transcript shifted off the left edge: {rect:?}"
         );
+    }
+
+    #[test]
+    fn transcript_shows_one_footer_per_turn() {
+        // Intermediate tool-loop steps must not carry the model/tok-per-second
+        // footer; only the turn's final assistant message does.
+        let chat = demo_transcript();
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut output = ctx.run(input.clone(), |_| {});
+        for _ in 0..3 {
+            output = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(600.0, 800.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            let mut images = std::collections::HashMap::new();
+                            let mut open = None;
+                            render_chat(ui, &chat, &mut images, &mut open);
+                        },
+                    );
+                });
+            });
+        }
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            painted_text(&clipped.shape, &mut texts);
+        }
+        let footers: Vec<&String> = texts.iter().filter(|text| text.contains("tok/s")).collect();
+        assert_eq!(
+            footers.len(),
+            1,
+            "expected a single turn footer, got {footers:?}"
+        );
+        assert!(footers[0].contains("claude-sonnet-4-5"), "{:?}", footers[0]);
     }
 
     #[test]
