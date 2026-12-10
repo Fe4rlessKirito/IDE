@@ -234,6 +234,8 @@ CI's perf gate is the authoritative check.
   input; result on hover), and a **`model · time · tok/s`** footer. Both the
   `Message` and the assistant step carry `MessageMeta` (model, reasoning,
   `elapsed_ms`, `output_tokens`) so the footer persists in the saved session.
+  Both collapsibles (`Thought`, `Used`) use `collapsible_row`, which puts the
+  **disclosure caret at the end** of the header (egui's default is the left).
   The live block shows a **live `tok/s`** estimate under the streaming text.
 - **Extras panel card fills the full window height.**
 - **Rounded window.** The borderless window is rounded on Windows 11 via DWM
@@ -301,9 +303,14 @@ CI's perf gate is the authoritative check.
 - **Task plans**: the agent maintains a plan with the `todo_write` tool (full
   list each call; statuses pending / in_progress / completed; optional
   `active_form`). `ide-agent::plan` owns the types and parsing; the GUI shows a
-  **Plan** card at the top of the transcript (done/total, struck-through
-  completed steps, accented running step) and never lists `todo_write` as a tool
-  row. The plan is per chat and rebuilt from history on resume.
+  **collapsed plan strip above the composer** (`plan_strip`) — `Plan  done/total ·
+  <running step>` on a `PANEL_ALT` pill — that is part of the composer tray, so
+  the tray height (and thus the transcript's bottom padding) grows with it and
+  recent history stays reachable. Clicking it expands a **floating plan popup**
+  (`plan_popup`, anchored above the strip like the model picker) with the full
+  list (struck-through completed steps, accented running step). `todo_write` is
+  never listed as a tool row. The plan is per chat and rebuilt from history on
+  resume.
 - **Sub-agents**: the `task` tool runs a nested `Agent` (fresh history, ≤12
   steps, same root/approval gate/ledger/mode). `Core::agent` clones the base
   tool registry, registers `TaskTool` for the top level only, hands the *base*
@@ -426,9 +433,10 @@ CI's perf gate is the authoritative check.
   normal foreground colour — the line is coloured, not the glyphs (`diff_line`).
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
-  scrolling, its own line-number/diagnostic gutter (numbers aligned to each
-  laid-out galley row's real top, so they never drift down long files; there is
-  no caret-line band),
+  scrolling, its own line-number/diagnostic gutter (numbers use the **same
+  monospace size as the code** and are vertically centred on each laid-out galley
+  row, so they never drift or sit high down long files; there is no caret-line
+  band),
   multiple carets/selections,
   and edits at every caret. **Open files are stored in a rope-backed
   `ide_editor::TextBuffer`** (`OpenFile.buffer`); the editor edits it via
@@ -640,7 +648,9 @@ CI's perf gate is the authoritative check.
   view-only**: nodes can be dragged, the wheel zooms, dragging empty space pans,
   double-click or the **Reset** button restores the deterministic layout; none of
   this touches the Markdown. Hovering a node highlights its edges and neighbours.
-  `RUSH_DEMO_MEMORY` seeds a temp vault (never the repo).
+  A **new note pops in** — `refresh` records each slug's first-seen time and the
+  node scales/fades in over `POP_SECS` (0.4 s), so notes the agent writes appear
+  with a short animation. `RUSH_DEMO_MEMORY` seeds a temp vault (never the repo).
 - **Agent setup onboarding**: a skippable **full-page wizard**
   (`agent_setup_page`, `UiPrefs::agent_setup_seen` / `agent_setup_step`): steps
   are ordered **Code map → Conversation memory → Tools & MCP** (tools always

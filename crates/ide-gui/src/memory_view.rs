@@ -15,6 +15,9 @@ use ide_agent::memory::{self, Vault};
 
 use crate::{icons, theme};
 
+/// How long a newly appeared note "pops" in the graph.
+const POP_SECS: f32 = 0.4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Project,
@@ -64,6 +67,8 @@ pub struct MemoryPanel {
     zoom: f32,
     /// The slug (or `"index"`) currently being dragged, if any.
     dragging: Option<String>,
+    /// When each note first appeared, for a short "pop" when new notes land.
+    appeared: HashMap<String, Instant>,
 }
 
 impl Default for MemoryPanel {
@@ -79,6 +84,7 @@ impl Default for MemoryPanel {
             pan: Vec2::ZERO,
             zoom: 1.0,
             dragging: None,
+            appeared: HashMap::new(),
         }
     }
 }
@@ -118,6 +124,14 @@ impl MemoryPanel {
         }
         self.dir = Some(dir.to_path_buf());
         self.scanned = Some(Instant::now());
+
+        // Record when each note first appeared so a brand-new node can "pop".
+        let now = Instant::now();
+        self.appeared
+            .retain(|slug, _| self.entries.iter().any(|entry| &entry.slug == slug));
+        for entry in &self.entries {
+            self.appeared.entry(entry.slug.clone()).or_insert(now);
+        }
     }
 
     /// The `index.md` path for the current scope (the vault's entry point).
@@ -498,13 +512,28 @@ impl MemoryPanel {
             );
         }
 
+        let now = Instant::now();
+        let mut animating = false;
         for (i, entry) in self.entries.iter().enumerate() {
             let position = positions[i];
             let is_hub = entry.is_hub();
             let selected = self.selected.as_deref() == Some(entry.slug.as_str());
             let is_focus = focus_idx == Some(i);
             let is_neighbour = neighbours.contains(&i);
-            let radius = if is_focus {
+            // A just-appeared note pops: its dot grows in over `POP_SECS`.
+            let pop = match self.appeared.get(&entry.slug) {
+                Some(at) => {
+                    let age = now.duration_since(*at).as_secs_f32();
+                    if age < POP_SECS {
+                        animating = true;
+                        1.0 - (1.0 - age / POP_SECS).powi(3)
+                    } else {
+                        1.0
+                    }
+                }
+                None => 1.0,
+            };
+            let base_radius = if is_focus {
                 if is_hub {
                     8.0
                 } else {
@@ -515,13 +544,14 @@ impl MemoryPanel {
             } else {
                 3.5
             };
+            let radius = base_radius * (0.3 + 0.7 * pop);
             let base_color = if is_hub { theme::TEXT } else { theme::MUTED };
             let color = if is_focus || selected {
                 theme::ACCENT
             } else if focused && !is_neighbour {
                 base_color.gamma_multiply(0.45)
             } else {
-                base_color
+                base_color.gamma_multiply(0.4 + 0.6 * pop)
             };
             if is_focus {
                 painter.circle_filled(position, radius + 4.0, Color32::from_white_alpha(10));
@@ -547,6 +577,9 @@ impl MemoryPanel {
             }
         }
 
+        if animating {
+            ui.ctx().request_repaint();
+        }
         if !focused {
             painter.text(
                 rect.left_bottom() + Vec2::new(6.0, -6.0),

@@ -982,10 +982,10 @@ pub fn show(
             None
         };
         painter.text(
-            Pos2::new(origin.x - 10.0, y),
-            egui::Align2::RIGHT_TOP,
+            Pos2::new(origin.x - 10.0, y + row_h * 0.5),
+            egui::Align2::RIGHT_CENTER,
             (line + 1).to_string(),
-            FontId::monospace(10.5),
+            font.clone(),
             problem.unwrap_or(theme::MUTED),
         );
         if let Some(color) = problem {

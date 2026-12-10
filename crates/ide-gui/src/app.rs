@@ -882,6 +882,8 @@ pub struct RushApp {
     terminal_scroll: usize,
     /// The agent's task plan for the active chat (from `todo_write`).
     plan: Vec<TodoItem>,
+    /// Whether the plan popup above the composer is expanded.
+    plan_open: bool,
     /// The Memory tools tab (project + app vault, list or graph).
     memory_view: crate::memory_view::MemoryPanel,
     /// Where the memory tab reads from when `RUSH_DEMO_MEMORY` seeds sample
@@ -1207,6 +1209,7 @@ impl RushApp {
             show_extras: true,
             terminal_scroll: 0,
             plan: Vec::new(),
+            plan_open: false,
             memory_view: crate::memory_view::MemoryPanel::default(),
             memory_demo_dirs: None,
             panel_anim: 1.0,
@@ -6022,6 +6025,16 @@ impl RushApp {
         self.open_chats.push(session.id);
 
         self.chat = demo_transcript();
+        self.plan = vec![
+            TodoItem::new("Read the provider config", TaskStatus::Completed),
+            TodoItem::new("Add a stale-rlib guard", TaskStatus::Completed),
+            TodoItem {
+                content: "Wire the release build check".into(),
+                status: TaskStatus::InProgress,
+                active_form: Some("Wiring the release build check".into()),
+            },
+            TodoItem::new("Run the workspace tests", TaskStatus::Pending),
+        ];
         self.last_usage = Some(TokenUsage {
             input_tokens: 1240,
             output_tokens: 318,
@@ -7827,7 +7840,6 @@ impl RushApp {
         let activity = std::mem::take(&mut self.activity);
         let streaming = std::mem::take(&mut self.streaming);
         let reasoning = std::mem::take(&mut self.reasoning);
-        let plan = self.plan.clone();
         let busy = self.busy;
         let model_name = self.model.clone();
         let mut empty_action: Option<EmptyChoice> = None;
@@ -7852,9 +7864,6 @@ impl RushApp {
                         }
                         // The conversation is the one place text is selectable.
                         ui.style_mut().interaction.selectable_labels = true;
-                        if !plan.is_empty() {
-                            render_plan(ui, &plan);
-                        }
                         if let Some(image) = render_chat(ui, &history, &mut self.transcript_images)
                         {
                             self.preview = Some(image);
@@ -7895,6 +7904,7 @@ impl RushApp {
     /// Returns its measured height so the transcript can pad for it.
     fn composer_tray(&mut self, ctx: &egui::Context, area: egui::Rect) -> f32 {
         let width = area.width();
+        let mut plan_rect: Option<egui::Rect> = None;
         let response = egui::Area::new(egui::Id::new("agent-composer-tray"))
             .order(egui::Order::Foreground)
             .movable(false)
@@ -7934,10 +7944,96 @@ impl RushApp {
                         if let Some(index) = remove_queue {
                             self.queued.remove(index);
                         }
+                        // The task plan sits above the composer, collapsed to one
+                        // row; the tray height includes it, so the transcript
+                        // reserves room and recent history stays reachable.
+                        if !self.plan.is_empty() {
+                            plan_rect = Some(self.plan_strip(ui));
+                            ui.add_space(6.0);
+                        }
                         self.composer(ui, true);
                     });
             });
+        if self.plan_open {
+            if let Some(rect) = plan_rect {
+                self.plan_popup(ctx, rect, width);
+            }
+        }
         response.response.rect.height()
+    }
+
+    /// The collapsed plan row drawn above the composer. Returns its rect so the
+    /// expanded popup can be anchored to it.
+    fn plan_strip(&mut self, ui: &mut egui::Ui) -> egui::Rect {
+        let done = self
+            .plan
+            .iter()
+            .filter(|item| item.status == TaskStatus::Completed)
+            .count();
+        let total = self.plan.len();
+        let running = self
+            .plan
+            .iter()
+            .find(|item| item.status == TaskStatus::InProgress)
+            .map(|item| item.display().to_string());
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(8), theme::PANEL_ALT);
+        let color = if response.hovered() || self.plan_open {
+            theme::TEXT
+        } else {
+            theme::MUTED
+        };
+        icons::paint(
+            ui.painter(),
+            egui::pos2(rect.left() + 14.0, rect.center().y),
+            13.0,
+            color,
+            icons::Icon::List,
+        );
+        let label = match running {
+            Some(step) => format!("Plan  {done}/{total} · {}", truncate_chars(&step, 44)),
+            None => format!("Plan  {done}/{total}"),
+        };
+        ui.painter().text(
+            egui::pos2(rect.left() + 26.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(11.5),
+            color,
+        );
+        ui.painter().text(
+            rect.right_center() - egui::vec2(10.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            if self.plan_open { "▾" } else { "▸" },
+            egui::FontId::proportional(11.0),
+            color,
+        );
+        if response.clicked() {
+            self.plan_open = !self.plan_open;
+        }
+        rect
+    }
+
+    /// The expanded plan, floating above the strip like the model picker.
+    fn plan_popup(&mut self, ctx: &egui::Context, above: egui::Rect, width: f32) {
+        egui::Area::new(egui::Id::new("plan-popup"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(above.left_top() - egui::vec2(0.0, 6.0))
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_max_width((width - 28.0).max(160.0));
+                        render_plan(ui, &self.plan);
+                    });
+            });
     }
 
     /// A conversation with no file open: centred column, Claude-style.
@@ -12438,8 +12534,51 @@ fn render_plan(ui: &mut egui::Ui, plan: &[TodoItem]) {
     ui.add_space(5.0);
 }
 
-/// One diff line: a full-width background highlight for adds/removes, with the
-/// text left in the normal foreground colour (the line is coloured, not the
+/// A collapsible row whose disclosure caret sits at the **end** of the label
+/// (egui's built-in `CollapsingHeader` puts it on the left). The open/closed
+/// state persists by `id_salt`.
+fn collapsible_row(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    text: &str,
+    size: f32,
+    add_body: impl FnOnce(&mut egui::Ui),
+) {
+    let id = ui.make_persistent_id(id_salt);
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), egui::Sense::click());
+    if response.clicked() {
+        state.toggle(ui);
+    }
+    let openness = state.openness(ui.ctx());
+    let color = if response.hovered() {
+        theme::TEXT
+    } else {
+        theme::MUTED
+    };
+    ui.painter().text(
+        rect.left_center() + egui::vec2(2.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        text,
+        egui::FontId::proportional(size),
+        color,
+    );
+    // The disclosure caret, at the end of the row.
+    let icon_rect = egui::Rect::from_center_size(
+        rect.right_center() - egui::vec2(8.0, 0.0),
+        egui::vec2(14.0, 14.0),
+    );
+    let icon_response = response.clone().with_new_rect(icon_rect);
+    egui::collapsing_header::paint_default_icon(ui, openness, &icon_response);
+    if state.is_open() {
+        state.show_body_indented(&response, ui, |ui| add_body(ui));
+    }
+    state.store(ui.ctx());
+}
+
+/// One diff line: a full-width background highlight for adds/removes, with the/// text left in the normal foreground colour (the line is coloured, not the
 /// glyphs). Wraps like the rest of the panel.
 fn diff_line(
     ui: &mut egui::Ui,
@@ -12619,20 +12758,20 @@ fn render_assistant_message(
     if let Some(reasoning) = meta.and_then(|meta| meta.reasoning.as_deref()) {
         if !reasoning.trim().is_empty() {
             let secs = meta.map(|meta| meta.elapsed_ms / 1000).unwrap_or(0);
-            egui::CollapsingHeader::new(
-                egui::RichText::new(format!("Thought  {secs}s"))
-                    .color(theme::MUTED)
-                    .size(11.5),
-            )
-            .id_salt(("thought", index))
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new(reasoning)
-                        .italics()
-                        .size(11.5)
-                        .color(theme::MUTED),
-                );
-            });
+            collapsible_row(
+                ui,
+                ("thought", index),
+                &format!("Thought  {secs}s"),
+                11.5,
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(reasoning)
+                            .italics()
+                            .size(11.5)
+                            .color(theme::MUTED),
+                    );
+                },
+            );
             ui.add_space(4.0);
         }
     }
@@ -12678,13 +12817,11 @@ fn render_tool_group(
         }
     }
     let header = format!("Used {}  {}", tools.len(), kinds.join(", "));
-    egui::CollapsingHeader::new(egui::RichText::new(header).color(theme::MUTED).size(12.0))
-        .id_salt(("tool-group", index))
-        .show(ui, |ui| {
-            for (id, name, input) in tools {
-                tool_row(ui, id, name, input, results);
-            }
-        });
+    collapsible_row(ui, ("tool-group", index), &header, 12.0, |ui| {
+        for (id, name, input) in tools {
+            tool_row(ui, id, name, input, results);
+        }
+    });
     ui.add_space(4.0);
 }
 
@@ -12817,20 +12954,20 @@ fn render_live(
     model: &str,
 ) {
     if !reasoning.trim().is_empty() {
-        egui::CollapsingHeader::new(
-            egui::RichText::new(format!("Thought  {elapsed}s"))
-                .color(theme::MUTED)
-                .size(11.5),
-        )
-        .id_salt("live-thought")
-        .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(truncate(reasoning, 4000))
-                    .italics()
-                    .size(11.5)
-                    .color(theme::MUTED),
-            );
-        });
+        collapsible_row(
+            ui,
+            "live-thought",
+            &format!("Thought  {elapsed}s"),
+            11.5,
+            |ui| {
+                ui.label(
+                    egui::RichText::new(truncate(reasoning, 4000))
+                        .italics()
+                        .size(11.5)
+                        .color(theme::MUTED),
+                );
+            },
+        );
         ui.add_space(4.0);
     }
 

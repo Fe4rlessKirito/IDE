@@ -4,6 +4,20 @@
 
 ### Changed
 
+- **Plan moved above the composer** — the task plan is now a **collapsed strip
+  above the composer** (`Plan 2/4 · <running step>` on a soft pill) instead of a
+  card at the top of the transcript. Because it lives in the composer tray, the
+  transcript's bottom padding grows with it, so recent history stays reachable.
+  Clicking the strip opens a **floating popup** with the full step list (like the
+  model picker).
+- **Collapsible headers with the caret at the end** — `Thought …` and
+  `Used N  Read, Edit` now draw the disclosure triangle at the **end** of the
+  header (egui's default is the start) via `collapsible_row`.
+- **Editor line numbers match the code** — the gutter numbers are painted at the
+  **same monospace size** as the code and vertically centred on each row, so they
+  no longer sit high or drift relative to the text.
+- **New graph notes pop in** — when the agent writes a memory note, its graph dot
+  scales and fades in over ~0.4 s.
 - **Chat transcript redesigned** — no more per-message cards: turns **float** on
   the panel. The `You`/`Assistant` labels and dots are gone; a **user turn is
   right-aligned with a soft highlight**, an assistant turn is plain and
