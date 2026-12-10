@@ -59,6 +59,10 @@ cargo build --release -p ide-gui           # fast UI iteration build
 cargo test --workspace                     # 36 suites; must stay green
 cargo check --workspace                    # type-check everything
 
+rush-demo.bat                              # launch the release build with RUSH_DEMO_FULL
+                                           # (throwaway config dir); `rush-demo.bat memory`
+                                           # picks one demo instead of the full tour
+
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # all visual shots (~2 min)
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -List           # shot names + groups
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -Only images    # just one group

@@ -113,6 +113,12 @@
 
 ### Tooling
 
+- **`rush-demo.bat`** — one double-clickable launcher at the repo root that runs
+  the release build with the demo flags and a throwaway config dir
+  (`RUSH_CONFIG_DIR=%TEMP%\rush-demo-config`). No argument gives the full tour
+  (`RUSH_DEMO_FULL=1`); a single argument selects one demo, e.g.
+  `rush-demo.bat memory` → `RUSH_DEMO_MEMORY=1`. It falls back to the debug build
+  if the release one is missing and says how to build when neither exists.
 - **Selective screenshots** - `scripts/look-shot.ps1` now takes `-List` (names and
   group aliases) and `-Only <name|group>[,...]` (e.g. `-Only images,composer`), so
   a visual check no longer has to capture all 24 shots. It also waits for the
