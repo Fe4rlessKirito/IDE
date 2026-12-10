@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Changed
+
+- **Chat transcript redesigned** — no more per-message cards: turns **float** on
+  the panel. The `You`/`Assistant` labels and dots are gone; a **user turn is
+  right-aligned with a soft highlight**, an assistant turn is plain and
+  left-aligned. An assistant turn now shows a collapsible **`Thought <t>s`**
+  reasoning block, the Markdown, a single **`Used N  Read, Edit`** collapsible
+  grouping that step's tool calls (per-row icon/verb/target, `+A -R` for file
+  edits, result on hover), and a **`model · time · tok/s`** footer. The live
+  block shows a **live tokens/sec** estimate under the streaming text. The
+  `idle` pill in the agent header is gone (only `working` shows mid-turn).
+- **Diff lines are highlighted, not coloured** — accepted adds/removes now paint
+  a full-width green/red **background** with the text left in the normal colour
+  (unified and side-by-side both).
+- **Per-message metadata** — `ide_core::Message` gains an optional
+  `MessageMeta { model, reasoning, elapsed_ms, output_tokens }` (serde-default,
+  so old sessions still load). The agent records the model, step duration, output
+  tokens and reasoning on each assistant message, which is what drives the
+  footer and the `Thought` block, and it persists in the session store.
+
 ### Fixed
 
 - **Editor line numbers drifted down long files** — the custom editor's gutter

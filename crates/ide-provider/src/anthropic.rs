@@ -393,6 +393,7 @@ mod tests {
                     data: "BBBB".into(),
                 },
             ],
+            meta: None,
         };
         let mapped = anthropic_messages(&[message]);
         let parts = mapped[0]["content"].as_array().expect("content array");

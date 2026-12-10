@@ -15,6 +15,37 @@ pub enum Role {
 pub struct Message {
     pub role: Role,
     pub content: Vec<ContentBlock>,
+    /// Per-message metadata the UI shows under the message (model, timing,
+    /// token count, reasoning). Absent on user/system/tool messages and on
+    /// messages loaded from older sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<MessageMeta>,
+}
+
+/// Metadata attached to an assistant message: which model produced it, how long
+/// the step took, how many output tokens it used, and the model's reasoning.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MessageMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
+    /// Wall-clock time the model spent generating this step.
+    #[serde(default)]
+    pub elapsed_ms: u64,
+    /// Provider-reported output tokens for this step.
+    #[serde(default)]
+    pub output_tokens: u64,
+}
+
+impl MessageMeta {
+    /// Output tokens per second for this step, if both are known.
+    pub fn tokens_per_second(&self) -> Option<f64> {
+        if self.output_tokens == 0 || self.elapsed_ms == 0 {
+            return None;
+        }
+        Some(self.output_tokens as f64 / (self.elapsed_ms as f64 / 1000.0))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +77,7 @@ impl Message {
         Self {
             role,
             content: vec![ContentBlock::Text { text: text.into() }],
+            meta: None,
         }
     }
 
@@ -55,6 +87,12 @@ impl Message {
 
     pub fn assistant(text: impl Into<String>) -> Self {
         Self::text(Role::Assistant, text)
+    }
+
+    /// Attach UI metadata (model, timing, token count, reasoning).
+    pub fn with_meta(mut self, meta: MessageMeta) -> Self {
+        self.meta = Some(meta);
+        self
     }
 
     /// Concatenated text of every `Text` block, joined by newlines.

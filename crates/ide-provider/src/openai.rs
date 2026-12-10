@@ -430,6 +430,7 @@ mod tests {
                     input: json!({ "path": "a" }),
                 },
             ],
+            meta: None,
         };
 
         let mapped = openai_messages(&message);
@@ -446,6 +447,7 @@ mod tests {
                 content: "file contents".into(),
                 is_error: false,
             }],
+            meta: None,
         };
 
         let mapped = openai_messages(&message);
@@ -466,6 +468,7 @@ mod tests {
                     data: "AAAA".into(),
                 },
             ],
+            meta: None,
         };
         let mapped = openai_messages(&message);
         let parts = mapped[0]["content"].as_array().expect("content array");

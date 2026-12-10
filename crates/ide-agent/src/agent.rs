@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use futures::StreamExt;
-use ide_core::message::{ContentBlock, Message, Role};
+use ide_core::message::{ContentBlock, Message, MessageMeta, Role};
 use ide_core::ToolCallId;
 use ide_provider::{ChatEvent, ChatRequest, ProviderError, RotatingProvider, TokenUsage};
 use tokio::sync::mpsc::UnboundedSender;
@@ -301,7 +301,10 @@ impl Agent {
             );
 
             let mut events = self.provider.stream_chat(request);
+            let step_start = std::time::Instant::now();
             let mut text = String::new();
+            let mut reasoning = String::new();
+            let mut step_usage = TokenUsage::default();
             let mut calls: Vec<(String, String, serde_json::Value)> = Vec::new();
             let mut pending: HashMap<String, PendingCall> = HashMap::new();
             let mut order: Vec<String> = Vec::new();
@@ -330,6 +333,7 @@ impl Agent {
                 match event {
                     ChatEvent::Restart { reason } => {
                         text.clear();
+                        reasoning.clear();
                         calls.clear();
                         pending.clear();
                         order.clear();
@@ -340,6 +344,7 @@ impl Agent {
                         emit(&tx, AgentEvent::TextDelta(delta));
                     }
                     ChatEvent::ReasoningDelta(delta) => {
+                        reasoning.push_str(&delta);
                         emit(&tx, AgentEvent::ReasoningDelta(delta));
                     }
                     ChatEvent::ToolCallStart { id, name } => {
@@ -383,6 +388,7 @@ impl Agent {
                             "provider usage"
                         );
                         emit(&tx, AgentEvent::Usage(usage));
+                        step_usage = usage;
                     }
                     ChatEvent::Done { .. } => {}
                 }
@@ -421,9 +427,16 @@ impl Agent {
                     input: input.clone(),
                 });
             }
+            let reasoning = reasoning.trim().to_string();
             messages.push(Message {
                 role: Role::Assistant,
                 content: assistant,
+                meta: Some(MessageMeta {
+                    model: Some(self.model.clone()),
+                    reasoning: (!reasoning.is_empty()).then_some(reasoning),
+                    elapsed_ms: step_start.elapsed().as_millis() as u64,
+                    output_tokens: step_usage.output_tokens,
+                }),
             });
 
             if calls.is_empty() {
@@ -477,6 +490,7 @@ impl Agent {
             messages.push(Message {
                 role: Role::Tool,
                 content: results,
+                meta: None,
             });
         }
 
@@ -641,6 +655,7 @@ fn request_messages(messages: &[Message]) -> Vec<Message> {
         .iter()
         .map(|message| Message {
             role: message.role,
+            meta: message.meta.clone(),
             content: message
                 .content
                 .iter()
@@ -765,6 +780,7 @@ mod tests {
                 content: content.to_string(),
                 is_error: false,
             }],
+            meta: None,
         }
     }
 
@@ -955,6 +971,7 @@ mod tests {
                     data: "A".repeat(200_000),
                 },
             ],
+            meta: None,
         };
         let tokens = message_tokens(&message);
         assert!(

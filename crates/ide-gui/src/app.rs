@@ -19,7 +19,7 @@ use ide_core::config::{
 };
 use ide_core::diff::{apply, diff_hunks, render_hunk, render_hunk_side_by_side, DiffLine, Hunk};
 use ide_core::ids::{ProjectId, SessionId};
-use ide_core::message::{ContentBlock, Message, Role};
+use ide_core::message::{ContentBlock, Message, MessageMeta, Role};
 
 use crate::highlight::{self, Language};
 use crate::icons;
@@ -1728,6 +1728,7 @@ impl RushApp {
                         data: image.data.clone(),
                     },
                 ],
+                meta: None,
             });
         }
         // Open a synthetic large file to exercise large-file mode.
@@ -3577,6 +3578,7 @@ impl RushApp {
             self.queued.push(Message {
                 role: Role::User,
                 content,
+                meta: None,
             });
             self.input.clear();
             self.status = format!("queued · {} waiting", self.queued.len());
@@ -3914,6 +3916,7 @@ impl RushApp {
         self.chat.push(Message {
             role: Role::User,
             content,
+            meta: None,
         });
         self.input.clear();
         self.streaming.clear();
@@ -3978,6 +3981,7 @@ impl RushApp {
         self.chat.push(Message {
             role: Role::User,
             content,
+            meta: None,
         });
         self.input.clear();
         self.streaming.clear();
@@ -5318,6 +5322,18 @@ impl RushApp {
                                     .color(theme::MUTED),
                                 );
                             });
+                            let add_tint = egui::Color32::from_rgba_unmultiplied(
+                                theme::SYN_STRING.r(),
+                                theme::SYN_STRING.g(),
+                                theme::SYN_STRING.b(),
+                                30,
+                            );
+                            let del_tint = egui::Color32::from_rgba_unmultiplied(
+                                theme::DANGER.r(),
+                                theme::DANGER.g(),
+                                theme::DANGER.b(),
+                                34,
+                            );
                             if self.review_side_by_side {
                                 let rows = render_hunk_side_by_side(file.base(), hunk, 3);
                                 egui::Frame::NONE
@@ -5327,48 +5343,44 @@ impl RushApp {
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.columns(2, |cols| {
+                                            cols[0].spacing_mut().item_spacing.y = 0.0;
+                                            cols[1].spacing_mut().item_spacing.y = 0.0;
                                             for (left, right) in &rows {
                                                 let context = left == right;
-                                                let (left_text, left_color) = match left {
+                                                let (lp, lt, lbg, lc) = match left {
                                                     Some(text) if context => {
-                                                        (format!("  {text}"), theme::MUTED)
+                                                        (' ', text.as_str(), None, theme::MUTED)
                                                     }
                                                     Some(text) => (
-                                                        format!("- {text}"),
+                                                        '-',
+                                                        text.as_str(),
+                                                        accepted.then_some(del_tint),
                                                         if accepted {
-                                                            theme::DANGER
+                                                            theme::TEXT
                                                         } else {
                                                             theme::MUTED
                                                         },
                                                     ),
-                                                    None => (String::new(), theme::MUTED),
+                                                    None => (' ', "", None, theme::MUTED),
                                                 };
-                                                let (right_text, right_color) = match right {
+                                                let (rp, rt, rbg, rc) = match right {
                                                     Some(text) if context => {
-                                                        (format!("  {text}"), theme::MUTED)
+                                                        (' ', text.as_str(), None, theme::MUTED)
                                                     }
                                                     Some(text) => (
-                                                        format!("+ {text}"),
+                                                        '+',
+                                                        text.as_str(),
+                                                        accepted.then_some(add_tint),
                                                         if accepted {
-                                                            theme::SYN_STRING
+                                                            theme::TEXT
                                                         } else {
                                                             theme::MUTED
                                                         },
                                                     ),
-                                                    None => (String::new(), theme::MUTED),
+                                                    None => (' ', "", None, theme::MUTED),
                                                 };
-                                                cols[0].label(
-                                                    egui::RichText::new(left_text)
-                                                        .monospace()
-                                                        .size(11.5)
-                                                        .color(left_color),
-                                                );
-                                                cols[1].label(
-                                                    egui::RichText::new(right_text)
-                                                        .monospace()
-                                                        .size(11.5)
-                                                        .color(right_color),
-                                                );
+                                                diff_line(&mut cols[0], lp, lt, lbg, lc);
+                                                diff_line(&mut cols[1], rp, rt, rbg, rc);
                                             }
                                         });
                                     });
@@ -5379,35 +5391,35 @@ impl RushApp {
                                     .inner_margin(egui::Margin::symmetric(8, 4))
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing.y = 0.0;
                                         for line in render_hunk(file.base(), hunk, 3) {
-                                            let (prefix, color, text) = match line {
-                                                DiffLine::Add(text) => (
+                                            match line {
+                                                DiffLine::Add(text) => diff_line(
+                                                    ui,
                                                     '+',
+                                                    &text,
+                                                    accepted.then_some(add_tint),
                                                     if accepted {
-                                                        theme::SYN_STRING
+                                                        theme::TEXT
                                                     } else {
                                                         theme::MUTED
                                                     },
-                                                    text,
                                                 ),
-                                                DiffLine::Remove(text) => {
-                                                    let color = if accepted {
-                                                        theme::DANGER
-                                                    } else {
+                                                DiffLine::Remove(text) => diff_line(
+                                                    ui,
+                                                    '-',
+                                                    &text,
+                                                    accepted.then_some(del_tint),
+                                                    if accepted {
                                                         theme::TEXT
-                                                    };
-                                                    ('-', color, text)
-                                                }
+                                                    } else {
+                                                        theme::MUTED
+                                                    },
+                                                ),
                                                 DiffLine::Context(text) => {
-                                                    (' ', theme::MUTED, text)
+                                                    diff_line(ui, ' ', &text, None, theme::MUTED)
                                                 }
-                                            };
-                                            ui.label(
-                                                egui::RichText::new(format!("{prefix} {text}"))
-                                                    .monospace()
-                                                    .size(11.5)
-                                                    .color(color),
-                                            );
+                                            }
                                         }
                                     });
                             }
@@ -7777,8 +7789,6 @@ impl RushApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.busy {
                     theme::pill(ui, "working", theme::ACCENT, theme::ACCENT_DIM);
-                } else {
-                    theme::pill(ui, "idle", theme::MUTED, theme::PANEL_ALT);
                 }
                 if let Some(usage) = self.last_usage {
                     if usage.input_tokens + usage.output_tokens > 0 {
@@ -7819,6 +7829,7 @@ impl RushApp {
         let reasoning = std::mem::take(&mut self.reasoning);
         let plan = self.plan.clone();
         let busy = self.busy;
+        let model_name = self.model.clone();
         let mut empty_action: Option<EmptyChoice> = None;
         // Whether the active provider has a usable key (drives the onboarding CTA).
         // Reads config/env only, so it works with a thin core.
@@ -7849,7 +7860,14 @@ impl RushApp {
                             self.preview = Some(image);
                         }
                         if busy || !streaming.is_empty() {
-                            render_live(ui, &reasoning, &streaming, &activity, elapsed);
+                            render_live(
+                                ui,
+                                &reasoning,
+                                &streaming,
+                                &activity,
+                                elapsed,
+                                &model_name,
+                            );
                         }
                         // Leave room so the last message can scroll clear of
                         // the tray instead of hiding behind it forever.
@@ -11173,11 +11191,6 @@ fn window_button(ui: &mut egui::Ui, icon: icons::Icon, is_close: bool) -> egui::
     response
 }
 
-fn dot(ui: &mut egui::Ui, color: egui::Color32) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), 3.5, color);
-}
-
 // ---------------------------------------------------------------------------
 // Integrations catalog & small manager widgets
 // ---------------------------------------------------------------------------
@@ -12425,16 +12438,43 @@ fn render_plan(ui: &mut egui::Ui, plan: &[TodoItem]) {
     ui.add_space(5.0);
 }
 
-/// Render the full conversation: user/assistant cards plus one collapsible
-/// tool-call card per tool invocation, paired with its result.
+/// One diff line: a full-width background highlight for adds/removes, with the
+/// text left in the normal foreground colour (the line is coloured, not the
+/// glyphs). Wraps like the rest of the panel.
+fn diff_line(
+    ui: &mut egui::Ui,
+    prefix: char,
+    text: &str,
+    bg: Option<egui::Color32>,
+    color: egui::Color32,
+) {
+    let available = ui.available_width().max(40.0);
+    let job = egui::text::LayoutJob::simple(
+        format!("{prefix} {text}"),
+        egui::FontId::monospace(11.5),
+        color,
+        available - 6.0,
+    );
+    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    let height = galley.size().y.max(17.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(available, height), egui::Sense::hover());
+    if let Some(fill) = bg {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(2), fill);
+    }
+    ui.painter()
+        .galley(rect.left_top() + egui::vec2(3.0, 0.0), galley, color);
+}
+
+/// Render the full conversation. User turns are right-aligned with a soft
+/// highlight; assistant turns are plain and left-aligned, with a collapsible
+/// `Thought` block, the step's grouped tool calls, and a metadata footer.
 fn render_chat(
     ui: &mut egui::Ui,
     messages: &[Message],
     images: &mut HashMap<u64, ImageAttachment>,
 ) -> Option<ImageAttachment> {
     let mut results: HashMap<String, (String, bool)> = HashMap::new();
-    let mut opened = None;
-
     for message in messages {
         for block in &message.content {
             if let ContentBlock::ToolResult {
@@ -12448,275 +12488,403 @@ fn render_chat(
         }
     }
 
-    for message in messages {
+    let mut opened = None;
+    for (index, message) in messages.iter().enumerate() {
         match message.role {
             Role::User => {
-                if let Some(image) = render_user_card(ui, message, images) {
+                if let Some(image) = render_user_message(ui, message, images) {
                     opened = Some(image);
                 }
             }
-            Role::Assistant => {
-                let text = message.text_content();
-                if !text.trim().is_empty() {
-                    theme::card(theme::PANEL).show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            dot(ui, theme::ACCENT);
-                            ui.label(
-                                egui::RichText::new("Assistant")
-                                    .strong()
-                                    .color(theme::ACCENT)
-                                    .size(11.5),
-                            );
-                        });
-                        ui.add_space(2.0);
-                        markdown::render(ui, &text);
-                    });
-                    ui.add_space(5.0);
-                }
-
-                for block in &message.content {
-                    if let ContentBlock::ToolUse { id, name, input } = block {
-                        // The plan has its own card; don't also list it as a tool row.
-                        if name == "todo_write" {
-                            continue;
-                        }
-                        let result = results
-                            .get(&id.0)
-                            .map(|(content, is_error)| (content.as_str(), *is_error));
-                        render_tool_card(ui, name, input, result);
-                    }
-                }
-            }
+            Role::Assistant => render_assistant_message(ui, index, message, &results),
             Role::Tool | Role::System => {}
         }
-    }
-
-    // Diff-first summary: lead with the footprint of the work.
-    let mut changed: Vec<String> = Vec::new();
-    for message in messages {
-        for block in &message.content {
-            if let ContentBlock::ToolUse { name, input, .. } = block {
-                if matches!(name.as_str(), "write_file" | "replace_in_file") {
-                    if let Some(path) = input.get("path").and_then(|v| v.as_str()) {
-                        changed.push(path.to_string());
-                    }
-                }
-            }
-        }
-    }
-    if !changed.is_empty() {
-        changed.sort();
-        changed.dedup();
-
-        theme::card(theme::PANEL_ALT).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(
-                egui::RichText::new(format!("Changed {} file(s)", changed.len()))
-                    .strong()
-                    .size(12.0)
-                    .color(theme::SYN_STRING),
-            );
-            for path in &changed {
-                ui.label(
-                    egui::RichText::new(format!("M  {path}"))
-                        .monospace()
-                        .size(11.0)
-                        .color(theme::MUTED),
-                );
-            }
-            ui.label(
-                egui::RichText::new("Review the diff in the Git panel.")
-                    .color(theme::MUTED)
-                    .size(10.5),
-            );
-        });
-        ui.add_space(5.0);
     }
     opened
 }
 
-fn render_user_card(
+/// A user turn: right-aligned, with a soft panel highlight and no role label.
+fn render_user_message(
     ui: &mut egui::Ui,
     message: &Message,
     images: &mut HashMap<u64, ImageAttachment>,
 ) -> Option<ImageAttachment> {
     let text = message.text_content();
     let mut opened = None;
-    theme::card(theme::PANEL_ALT).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            dot(ui, theme::INFO);
-            ui.label(
-                egui::RichText::new("You")
-                    .strong()
-                    .color(theme::INFO)
-                    .size(11.5),
-            );
-        });
-        ui.add_space(2.0);
-        if !text.trim().is_empty() {
-            ui.label(egui::RichText::new(&text).size(13.0).color(theme::TEXT));
-        }
-        let mut first = text.trim().is_empty();
-        for block in &message.content {
-            if let ContentBlock::Image { media_type, data } = block {
-                if !first {
-                    ui.add_space(6.0);
-                }
-                first = false;
-                let key = image_key(media_type, data);
-                if !images.contains_key(&key) {
-                    // Keep the cache bounded across long chats/session switches.
-                    if images.len() > 24 {
-                        images.clear();
-                    }
-                    images.insert(key, ImageAttachment::from_base64(media_type, data));
-                }
-                let Some(entry) = images.get_mut(&key) else {
-                    continue;
-                };
-                if entry.width == 0 || entry.height == 0 {
-                    continue;
-                }
-                let (width, height) = (entry.width as f32, entry.height as f32);
-                let scale = (300.0 / width).min(180.0 / height);
-                let size = egui::vec2(width * scale, height * scale);
-                if let Some(texture) = entry.texture(ui.ctx()).cloned() {
-                    let response = ui.add(
-                        egui::Image::new(&texture)
-                            .fit_to_exact_size(size)
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .sense(egui::Sense::click()),
-                    );
-                    if response.clicked() {
-                        opened = Some(entry.clone());
-                    }
-                    response.on_hover_text("Click to expand");
-                }
-            }
-        }
+    let full = ui.available_width();
+    let max_w = (full * 0.82).max(160.0);
+    // Measure the natural width so the bubble only takes as much as it needs.
+    let natural = if text.trim().is_empty() {
+        0.0
+    } else {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            &text,
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(13.5),
+                color: theme::TEXT,
+                ..Default::default()
+            },
+        );
+        job.wrap.max_width = f32::INFINITY;
+        ui.fonts(|fonts| fonts.layout_job(job)).size().x
+    };
+    let width = if message
+        .content
+        .iter()
+        .any(|block| matches!(block, ContentBlock::Image { .. }))
+    {
+        max_w
+    } else {
+        natural.min(max_w).max(120.0)
+    };
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+        egui::Frame::NONE
+            .fill(theme::PANEL_ALT)
+            .corner_radius(egui::CornerRadius::same(12))
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                // A definite-width, left-to-right child forces the text to wrap
+                // (the inherited right-to-left layout would not wrap a label).
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(width);
+                        if !text.trim().is_empty() {
+                            ui.label(egui::RichText::new(&text).size(13.5).color(theme::TEXT));
+                        }
+                        let mut first = text.trim().is_empty();
+                        for block in &message.content {
+                            if let ContentBlock::Image { media_type, data } = block {
+                                if !first {
+                                    ui.add_space(6.0);
+                                }
+                                first = false;
+                                let key = image_key(media_type, data);
+                                if !images.contains_key(&key) {
+                                    // Keep the cache bounded across long chats/session switches.
+                                    if images.len() > 24 {
+                                        images.clear();
+                                    }
+                                    images.insert(
+                                        key,
+                                        ImageAttachment::from_base64(media_type, data),
+                                    );
+                                }
+                                let Some(entry) = images.get_mut(&key) else {
+                                    continue;
+                                };
+                                if entry.width == 0 || entry.height == 0 {
+                                    continue;
+                                }
+                                let (width, height) = (entry.width as f32, entry.height as f32);
+                                let scale = (300.0 / width).min(180.0 / height);
+                                let size = egui::vec2(width * scale, height * scale);
+                                if let Some(texture) = entry.texture(ui.ctx()).cloned() {
+                                    let response = ui.add(
+                                        egui::Image::new(&texture)
+                                            .fit_to_exact_size(size)
+                                            .corner_radius(egui::CornerRadius::same(8))
+                                            .sense(egui::Sense::click()),
+                                    );
+                                    if response.clicked() {
+                                        opened = Some(entry.clone());
+                                    }
+                                    response.on_hover_text("Click to expand");
+                                }
+                            }
+                        }
+                    },
+                );
+            });
     });
-    ui.add_space(5.0);
+    ui.add_space(12.0);
     opened
 }
 
-fn render_tool_card(
+/// An assistant turn: a collapsible `Thought` block, the response text, the
+/// step's tool calls behind one header, and a `model · time · tok/s` footer.
+fn render_assistant_message(
     ui: &mut egui::Ui,
-    name: &str,
-    input: &serde_json::Value,
-    result: Option<(&str, bool)>,
+    index: usize,
+    message: &Message,
+    results: &HashMap<String, (String, bool)>,
 ) {
-    let (verb, target) = describe_tool(name, input);
-    let (status, color) = match result {
-        Some((_, true)) => (icons::Icon::Close, theme::DANGER),
-        Some((_, false)) => (icons::Icon::Check, theme::SYN_STRING),
-        None => (icons::Icon::Dot, theme::WARN),
-    };
+    let text = message.text_content();
+    let meta = message.meta.as_ref();
 
-    let id = egui::Id::new(("tool-card", name, input.to_string()));
-    ui.horizontal(|ui| {
-        icons::icon(ui, status, 12.0, color);
-        egui::CollapsingHeader::new(
-            egui::RichText::new(format!("{verb}  {target}"))
-                .size(12.0)
-                .color(theme::TEXT),
-        )
-        .id_salt(id)
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new("input").color(theme::MUTED).size(10.0));
-            ui.label(
-                egui::RichText::new(truncate(&input.to_string(), 800))
-                    .monospace()
-                    .size(11.0)
-                    .color(theme::MUTED),
-            );
-            if let Some((output, is_error)) = result {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("output").color(theme::MUTED).size(10.0));
-                let color = if is_error { theme::DANGER } else { theme::TEXT };
+    // Model reasoning, collapsed by default.
+    if let Some(reasoning) = meta.and_then(|meta| meta.reasoning.as_deref()) {
+        if !reasoning.trim().is_empty() {
+            let secs = meta.map(|meta| meta.elapsed_ms / 1000).unwrap_or(0);
+            egui::CollapsingHeader::new(
+                egui::RichText::new(format!("Thought  {secs}s"))
+                    .color(theme::MUTED)
+                    .size(11.5),
+            )
+            .id_salt(("thought", index))
+            .show(ui, |ui| {
                 ui.label(
-                    egui::RichText::new(truncate(output, 1500))
-                        .monospace()
-                        .size(11.0)
-                        .color(color),
+                    egui::RichText::new(reasoning)
+                        .italics()
+                        .size(11.5)
+                        .color(theme::MUTED),
                 );
+            });
+            ui.add_space(4.0);
+        }
+    }
+
+    if !text.trim().is_empty() {
+        markdown::render(ui, &text);
+        ui.add_space(4.0);
+    }
+
+    let tools: Vec<(&str, &str, &serde_json::Value)> = message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            ContentBlock::ToolUse { id, name, input } if name != "todo_write" => {
+                Some((id.0.as_str(), name.as_str(), input))
             }
-        });
-    });
+            _ => None,
+        })
+        .collect();
+    if !tools.is_empty() {
+        render_tool_group(ui, index, &tools, results);
+    }
+
+    if let Some(footer) = meta.and_then(message_footer) {
+        ui.add_space(2.0);
+        ui.label(egui::RichText::new(footer).color(theme::MUTED).size(10.5));
+    }
+    ui.add_space(12.0);
 }
 
+/// All tool calls from one assistant step, behind a single `Used N …` header.
+fn render_tool_group(
+    ui: &mut egui::Ui,
+    index: usize,
+    tools: &[(&str, &str, &serde_json::Value)],
+    results: &HashMap<String, (String, bool)>,
+) {
+    let mut kinds: Vec<String> = Vec::new();
+    for (_, name, _) in tools {
+        let kind = tool_group_kind(name);
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    let header = format!("Used {}  {}", tools.len(), kinds.join(", "));
+    egui::CollapsingHeader::new(egui::RichText::new(header).color(theme::MUTED).size(12.0))
+        .id_salt(("tool-group", index))
+        .show(ui, |ui| {
+            for (id, name, input) in tools {
+                tool_row(ui, id, name, input, results);
+            }
+        });
+    ui.add_space(4.0);
+}
+
+/// One summary row inside a tool group: icon, verb, target and (for file edits)
+/// the added/removed line counts. The result is shown on hover.
+fn tool_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    name: &str,
+    input: &serde_json::Value,
+    results: &HashMap<String, (String, bool)>,
+) {
+    let (verb, target) = describe_tool(name, input);
+    let icon = icons::Icon::for_file(&target);
+    let stats = tool_file_stats(name, input);
+    let response = ui
+        .horizontal(|ui| {
+            icons::icon(ui, icon, 13.0, theme::MUTED);
+            ui.label(
+                egui::RichText::new(&verb)
+                    .strong()
+                    .size(11.5)
+                    .color(theme::TEXT),
+            );
+            if !target.is_empty() {
+                ui.label(
+                    egui::RichText::new(truncate_chars(&target, 60))
+                        .color(theme::MUTED)
+                        .size(11.0),
+                );
+            }
+            if let Some((added, removed)) = stats {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("-{removed}"))
+                            .color(theme::DANGER)
+                            .size(11.0),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("+{added}"))
+                            .color(theme::SYN_STRING)
+                            .size(11.0),
+                    );
+                });
+            }
+        })
+        .response;
+    if let Some((content, is_error)) = results.get(id) {
+        let prefix = if *is_error { "error: " } else { "" };
+        response.on_hover_text(truncate(&format!("{prefix}{content}"), 1500));
+    }
+}
+
+/// `(added, removed)` line counts for file-editing tools, from their input.
+fn tool_file_stats(name: &str, input: &serde_json::Value) -> Option<(usize, usize)> {
+    let lines = |text: &str| text.lines().count();
+    match name {
+        "write_file" => {
+            let content = input.get("content").and_then(|v| v.as_str())?;
+            Some((lines(content), 0))
+        }
+        "replace_in_file" => {
+            let old = input.get("old").and_then(|v| v.as_str())?;
+            let new = input.get("new").and_then(|v| v.as_str())?;
+            Some((lines(new), lines(old)))
+        }
+        _ => None,
+    }
+}
+
+/// A short, human label for the tool kind used in the `Used N …` header.
+fn tool_group_kind(name: &str) -> String {
+    match name {
+        "read_file" | "read_symbol" => "Read".into(),
+        "write_file" | "replace_in_file" => "Edit".into(),
+        "list_dir" | "find_files" => "List".into(),
+        "search_symbols" => "Search".into(),
+        "read_skill" => "Skill".into(),
+        "remember" | "forget" | "read_note" | "search_memory" => "Memory".into(),
+        "task" => "Task".into(),
+        "todo_write" => "Plan".into(),
+        other => other
+            .split_once("__")
+            .map(|(_, tool)| tool.to_string())
+            .unwrap_or_else(|| other.to_string()),
+    }
+}
+
+/// The `model · time · tok/s` line shown under an assistant turn.
+fn message_footer(meta: &MessageMeta) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(model) = &meta.model {
+        if !model.trim().is_empty() {
+            parts.push(short_model(model));
+        }
+    }
+    if meta.elapsed_ms > 0 {
+        parts.push(fmt_duration(meta.elapsed_ms));
+    }
+    if let Some(tps) = meta.tokens_per_second() {
+        parts.push(format!("{tps:.0} tok/s"));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" · "))
+    }
+}
+
+/// `4.2s` or `1m 05s`.
+fn fmt_duration(ms: u64) -> String {
+    let secs = ms as f64 / 1000.0;
+    if secs < 60.0 {
+        format!("{secs:.1}s")
+    } else {
+        let minutes = (secs / 60.0).floor() as u64;
+        let rest = (secs % 60.0).round() as u64;
+        format!("{minutes}m {rest:02}s")
+    }
+}
+
+/// The live "generating" block: reasoning, tool activity, streaming text and a
+/// live tokens-per-second estimate under it. No card; it floats like the rest.
 fn render_live(
     ui: &mut egui::Ui,
     reasoning: &str,
     streaming: &str,
     activity: &[Activity],
     elapsed: u64,
+    model: &str,
 ) {
-    theme::card(theme::PANEL).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            dot(ui, theme::ACCENT);
+    if !reasoning.trim().is_empty() {
+        egui::CollapsingHeader::new(
+            egui::RichText::new(format!("Thought  {elapsed}s"))
+                .color(theme::MUTED)
+                .size(11.5),
+        )
+        .id_salt("live-thought")
+        .show(ui, |ui| {
             ui.label(
-                egui::RichText::new("Assistant")
-                    .strong()
-                    .color(theme::ACCENT)
-                    .size(11.5),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!("{elapsed}s · esc to interrupt"))
-                        .color(theme::MUTED)
-                        .size(10.5),
-                );
-            });
-        });
-
-        if !reasoning.trim().is_empty() {
-            egui::CollapsingHeader::new(
-                egui::RichText::new(format!("Thought for {elapsed}s"))
-                    .color(theme::MUTED)
-                    .size(11.0),
-            )
-            .id_salt("live-reasoning")
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new(truncate(reasoning, 2000))
-                        .italics()
-                        .size(11.5)
-                        .color(theme::MUTED),
-                );
-            });
-        }
-
-        for row in activity {
-            let (status, color) = match row.done {
-                Some(true) => (icons::Icon::Check, theme::SYN_STRING),
-                Some(false) => (icons::Icon::Close, theme::DANGER),
-                None => (icons::Icon::Dot, theme::WARN),
-            };
-            ui.horizontal(|ui| {
-                icons::icon(ui, status, 12.0, color);
-                ui.label(
-                    egui::RichText::new(format!("{}  {}", row.verb, row.target))
-                        .size(11.5)
-                        .color(theme::TEXT),
-                );
-            });
-        }
-
-        ui.add_space(2.0);
-        if streaming.trim().is_empty() {
-            ui.label(
-                egui::RichText::new("thinking…")
-                    .color(theme::MUTED)
+                egui::RichText::new(truncate(reasoning, 4000))
                     .italics()
-                    .size(12.5),
+                    .size(11.5)
+                    .color(theme::MUTED),
             );
+        });
+        ui.add_space(4.0);
+    }
+
+    for row in activity {
+        let (status, color) = match row.done {
+            Some(true) => (icons::Icon::Check, theme::SYN_STRING),
+            Some(false) => (icons::Icon::Close, theme::DANGER),
+            None => (icons::Icon::Dot, theme::WARN),
+        };
+        ui.horizontal(|ui| {
+            icons::icon(ui, status, 13.0, color);
+            ui.label(
+                egui::RichText::new(format!("{}  {}", row.verb, row.target))
+                    .size(11.5)
+                    .color(theme::TEXT),
+            );
+        });
+    }
+
+    ui.add_space(2.0);
+    if streaming.trim().is_empty() {
+        ui.label(
+            egui::RichText::new("thinking…")
+                .color(theme::MUTED)
+                .italics()
+                .size(13.0),
+        );
+    } else {
+        markdown::render(ui, streaming);
+        // A live estimate: ~4 chars per token over the elapsed time.
+        let tps = if elapsed > 0 {
+            (streaming.chars().count() as f64 / 4.0) / elapsed as f64
         } else {
-            ui.label(egui::RichText::new(streaming).monospace().size(12.5));
-        }
-    });
-    ui.add_space(5.0);
+            0.0
+        };
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(format!("{tps:.0} tok/s"))
+                .color(theme::MUTED)
+                .size(10.5),
+        );
+    }
+
+    ui.add_space(4.0);
+    let mut footer = String::new();
+    if !model.trim().is_empty() {
+        footer.push_str(&short_model(model));
+    }
+    if !footer.is_empty() {
+        footer.push_str(" · ");
+    }
+    footer.push_str(&format!("{elapsed}s · esc to interrupt"));
+    ui.label(egui::RichText::new(footer).color(theme::MUTED).size(10.5));
+    ui.add_space(12.0);
 }
 
 /// What the user chose on the empty chat screen.
@@ -14603,6 +14771,7 @@ fn demo_transcript() -> Vec<Message> {
             content: body.to_string(),
             is_error: false,
         }],
+        meta: None,
     };
 
     vec![
@@ -14615,6 +14784,15 @@ fn demo_transcript() -> Vec<Message> {
                 },
                 call("read_file", "crates/ide-gui/src/theme.rs"),
             ],
+            meta: Some(MessageMeta {
+                model: Some("claude-sonnet-4-5".into()),
+                reasoning: Some(
+                    "The header needs a plan. I'll read the theme first, then restyle the tabs."
+                        .into(),
+                ),
+                elapsed_ms: 4_200,
+                output_tokens: 182,
+            }),
         },
         result("read_file", "pub const ACCENT: Color32 = Color32::from_rgb(94, 234, 212);"),
         Message {
@@ -14625,12 +14803,24 @@ fn demo_transcript() -> Vec<Message> {
                 },
                 call("replace_in_file", "crates/ide-gui/src/theme.rs"),
             ],
+            meta: Some(MessageMeta {
+                model: Some("claude-sonnet-4-5".into()),
+                reasoning: None,
+                elapsed_ms: 2_600,
+                output_tokens: 96,
+            }),
         },
         result("replace_in_file", "replaced 3 occurrence(s) in crates/ide-gui/src/theme.rs"),
         Message::text(
             Role::Assistant,
             "Done. Restyled the theme, tabs, status bar, and the agent panel; approval and mode controls are wired.",
-        ),
+        )
+        .with_meta(MessageMeta {
+            model: Some("claude-sonnet-4-5".into()),
+            reasoning: None,
+            elapsed_ms: 3_100,
+            output_tokens: 64,
+        }),
     ]
 }
 
@@ -15370,6 +15560,43 @@ mod tests {
     fn message_text_content_joins_text_blocks() {
         let message = Message::user("hello world");
         assert!(message.text_content().contains("hello world"));
+    }
+
+    #[test]
+    fn transcript_fits_a_narrow_column() {
+        let chat = demo_transcript();
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            ..Default::default()
+        };
+        let mut rect = egui::Rect::NOTHING;
+        for _ in 0..4 {
+            let _ = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    rect = ui
+                        .allocate_ui_with_layout(
+                            egui::vec2(360.0, 700.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                let mut images = std::collections::HashMap::new();
+                                render_chat(ui, &chat, &mut images);
+                                ui.min_rect()
+                            },
+                        )
+                        .inner;
+                });
+            });
+        }
+        assert!(
+            rect.width() <= 360.5,
+            "transcript overflowed its column: {rect:?}"
+        );
+        assert!(
+            rect.left() >= 7.5,
+            "transcript shifted off the left edge: {rect:?}"
+        );
     }
 
     #[test]

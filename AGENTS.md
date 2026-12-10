@@ -222,7 +222,19 @@ CI's perf gate is the authoritative check.
   to its bottom (the same colour, so it reads as the card continuing) and the
   transcript scrolls **behind** it, with bottom padding so the last message
   clears it. The composer itself is `PANEL_ALT` on top. Same card + tray on the
-  welcome screen. The agent header ("Agent" / idle pill) lives inside the card.
+  welcome screen. The agent header ("Agent" label + a `working` pill only while a
+  turn runs; the idle pill is gone) lives inside the card.
+- **The transcript has no message cards.** Messages float directly on the panel.
+  There are **no role labels/avatars**: a user turn is a **right-aligned** bubble
+  with a soft `PANEL_ALT` highlight, an assistant turn is plain and left-aligned.
+  An assistant turn renders, in order: a collapsible **`Thought <t>s`** block
+  (the model's reasoning, `MessageMeta::reasoning`), the Markdown text, one
+  **`Used N  Read, Edit`** collapsible grouping that step's tool calls (each row:
+  icon, verb, target, and `+A -R` for `write_file`/`replace_in_file` from their
+  input; result on hover), and a **`model · time · tok/s`** footer. Both the
+  `Message` and the assistant step carry `MessageMeta` (model, reasoning,
+  `elapsed_ms`, `output_tokens`) so the footer persists in the saved session.
+  The live block shows a **live `tok/s`** estimate under the streaming text.
 - **Extras panel card fills the full window height.**
 - **Rounded window.** The borderless window is rounded on Windows 11 via DWM
   (`DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND`, set once in `RushApp::new`
@@ -409,7 +421,9 @@ CI's perf gate is the authoritative check.
   same path. The **Side by side / Unified**, **Revert all**, **Apply all** and
   **Keep all** controls live in a **footer pinned to the bottom** of the Review
   panel (`TopBottomPanel::bottom("review-actions")`), so the diff list fills the
-  height above them.
+  height above them. Diff lines are highlighted by **background** (a green/red
+  tint over the whole line for accepted adds/removes) with the text left in the
+  normal foreground colour — the line is coloured, not the glyphs (`diff_line`).
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
   scrolling, its own line-number/diagnostic gutter (numbers aligned to each
