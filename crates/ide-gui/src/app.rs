@@ -1687,7 +1687,7 @@ impl RushApp {
         // Open a file with unsaved edits and show the close-confirmation dialog.
         if std::env::var_os("RUSH_DEMO_UNSAVED").is_some() {
             let root = std::env::current_dir().unwrap_or_default();
-            let file = root.join("crates/ide-gui/src/theme.rs");
+            let file = root.join("src/theme.rs");
             if file.is_file() {
                 app.open_file(file);
             }
@@ -1699,7 +1699,7 @@ impl RushApp {
         // Open the find bar with a query and highlighted matches.
         if std::env::var_os("RUSH_DEMO_FIND").is_some() {
             let root = std::env::current_dir().unwrap_or_default();
-            let file = root.join("crates/ide-gui/src/theme.rs");
+            let file = root.join("src/theme.rs");
             if file.is_file() {
                 app.open_file(file);
             }
@@ -1711,7 +1711,7 @@ impl RushApp {
         // Attach the active file to the composer as context.
         if std::env::var_os("RUSH_DEMO_ATTACH").is_some() {
             let root = std::env::current_dir().unwrap_or_default();
-            let file = root.join("crates/ide-gui/src/theme.rs");
+            let file = root.join("src/theme.rs");
             if file.is_file() {
                 app.open_file(file);
             }
@@ -6071,6 +6071,12 @@ impl RushApp {
         // The header's context ring + cost estimate.
         self.context_used = 152_000;
         self.session_cost = 0.05;
+        // What the context is spent on, for the ring's hover panel.
+        self.last_estimate = Some(ide_agent::RequestEstimate {
+            system: 12_400,
+            conversation: 118_000,
+            tools: 21_600,
+        });
 
         // Read the Memory tab from the project's real vault, not a temp override.
         self.memory_demo_dirs = None;
@@ -7955,36 +7961,140 @@ impl RushApp {
         if self.session_cost > 0.0 {
             label.push_str(&format!(" · {}", fmt_cost(self.session_cost)));
         }
-        let mut tip = if limit > 0 {
-            format!(
-                "{} of {} context tokens ({:.0}%)",
-                used,
-                limit,
-                fraction * 100.0
-            )
-        } else {
-            format!("{used} tokens in context")
-        };
-        if let Some((price_in, price_out)) = price {
-            tip.push_str(&format!(
-                "\n~${:.2}/M input · ~${:.2}/M output",
-                price_in * 1_000_000.0,
-                price_out * 1_000_000.0
-            ));
-        }
-        if self.session_cost > 0.0 {
-            tip.push_str(&format!(
-                "\n~{} estimated for this conversation",
-                fmt_cost(self.session_cost)
-            ));
-        }
         // Right-to-left layout: the label is added first (rightmost); the ring
         // then sits to its left.
-        ui.label(egui::RichText::new(label).color(theme::MUTED).size(10.5))
-            .on_hover_text(tip);
+        let label_response = ui.label(egui::RichText::new(label).color(theme::MUTED).size(10.5));
         ui.add_space(4.0);
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(13.0, 13.0), egui::Sense::hover());
+        let (rect, ring_response) =
+            ui.allocate_exact_size(egui::vec2(13.0, 13.0), egui::Sense::hover());
         draw_context_ring(ui.painter(), rect, fraction);
+        // Hovering the label or the ring opens the breakdown panel; keeping the
+        // pointer over the panel holds it open (via the panel rect from the last
+        // frame).
+        let id = egui::Id::new("context-panel-rect");
+        let previous = ui
+            .ctx()
+            .memory(|memory| memory.data.get_temp::<egui::Rect>(id))
+            .unwrap_or(egui::Rect::NOTHING);
+        let keeping_open = previous != egui::Rect::NOTHING
+            && ui.ctx().input(|input| {
+                input
+                    .pointer
+                    .hover_pos()
+                    .is_some_and(|pos| previous.expand(6.0).contains(pos))
+            });
+        if label_response.hovered() || ring_response.hovered() || keeping_open {
+            let response = self.context_panel(ui, rect, used, limit, fraction, price);
+            ui.ctx()
+                .memory_mut(|memory| memory.data.insert_temp(id, response.rect));
+        } else if previous != egui::Rect::NOTHING {
+            ui.ctx()
+                .memory_mut(|memory| memory.data.insert_temp(id, egui::Rect::NOTHING));
+        }
+    }
+
+    /// The floating panel shown when the header's context ring is hovered: how
+    /// full the window is, what the context is spent on (system / conversation /
+    /// tool schemas), and the cost estimate.
+    fn context_panel(
+        &self,
+        ui: &egui::Ui,
+        anchor: egui::Rect,
+        used: u64,
+        limit: u64,
+        fraction: f32,
+        price: Option<(f64, f64)>,
+    ) -> egui::Response {
+        egui::Area::new(egui::Id::new("context-panel"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(anchor.right_bottom() + egui::vec2(0.0, 6.0))
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(280.0);
+                        ui.label(
+                            egui::RichText::new("Context")
+                                .strong()
+                                .color(theme::TEXT)
+                                .size(12.0),
+                        );
+                        ui.add_space(3.0);
+                        let head = if limit > 0 {
+                            format!(
+                                "{} of {} tokens · {}% full",
+                                fmt_tokens(used),
+                                fmt_tokens(limit),
+                                (fraction * 100.0).round() as u32
+                            )
+                        } else {
+                            format!("{} tokens in context", fmt_tokens(used))
+                        };
+                        ui.label(egui::RichText::new(head).color(theme::MUTED).size(11.0));
+                        ui.add_space(5.0);
+                        context_bar(ui, fraction, 240.0);
+                        if let Some(estimate) = self.last_estimate {
+                            ui.add_space(9.0);
+                            ui.label(
+                                egui::RichText::new("What it is spent on")
+                                    .color(theme::MUTED)
+                                    .size(10.5),
+                            );
+                            ui.add_space(3.0);
+                            let total = estimate.total().max(1);
+                            for (name, tokens) in context_breakdown(&estimate) {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(name).color(theme::TEXT).size(11.5),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{} · {}%",
+                                                    fmt_tokens(tokens),
+                                                    tokens * 100 / total
+                                                ))
+                                                .color(theme::MUTED)
+                                                .size(11.0),
+                                            );
+                                        },
+                                    );
+                                });
+                            }
+                        }
+                        ui.add_space(9.0);
+                        let mut cost = if self.session_cost > 0.0 {
+                            format!("~{} this conversation", fmt_cost(self.session_cost))
+                        } else {
+                            "cost estimate appears after the first turn".to_string()
+                        };
+                        if let Some((price_in, price_out)) = price {
+                            cost.push_str(&format!(
+                                " · ${:.2}/M in · ${:.2}/M out",
+                                price_in * 1_000_000.0,
+                                price_out * 1_000_000.0
+                            ));
+                        }
+                        ui.label(egui::RichText::new(cost).color(theme::MUTED).size(10.5));
+                        ui.add_space(3.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Rough estimate — the token split assumes ~4 chars/token and \
+                                 prices are list estimates.",
+                            )
+                            .color(theme::MUTED)
+                            .size(10.0),
+                        );
+                    });
+            })
+            .response
     }
 
     /// The composer's floating tray: a rounded, opaque panel pinned to the
@@ -14026,7 +14136,7 @@ fn write_demo_memory(project: &Path, app: &Path) {
 /// Write a small, representative project tree for `RUSH_DEMO_FULL` into `root`
 /// (files only — the memory vault is written separately). Never touches the repo.
 fn write_demo_project(root: &Path) {
-    let files: [(&str, &str); 7] = [
+    let files: [(&str, &str); 8] = [
         (
             "Cargo.toml",
             "[package]\nname = \"aurora\"\nversion = \"0.3.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\ntokio = { version = \"1\", features = [\"full\"] }\n",
@@ -14042,6 +14152,10 @@ fn write_demo_project(root: &Path) {
         (
             "src/lib.rs",
             "pub mod agent;\npub mod tools;\n\n/// Roughly four characters per token.\npub fn estimate_tokens(text: &str) -> usize {\n    text.len().div_ceil(4)\n}\n",
+        ),
+        (
+            "src/theme.rs",
+            "//! Palette and surface colours for the demo app.\n\npub const ACCENT: u32 = 0x5EEAD4;\npub const PANEL: u32 = 0x171614;\npub const TEXT: u32 = 0xEDEAE6;\n\n/// Apply the palette; `highlight` raises the contrast of the strokes.\npub fn apply(highlight: bool) {\n    let _ = (ACCENT, PANEL, TEXT, highlight);\n}\n",
         ),
         (
             "src/agent.rs",
@@ -14113,6 +14227,26 @@ fn draw_context_ring(painter: &egui::Painter, rect: egui::Rect, fraction: f32) {
         })
         .collect();
     painter.add(egui::Shape::line(points, egui::Stroke::new(1.4_f32, color)));
+}
+
+/// A thin progress bar for the context panel.
+fn context_bar(ui: &mut egui::Ui, fraction: f32, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 6.0), egui::Sense::hover());
+    let radius = egui::CornerRadius::same(3);
+    ui.painter().rect_filled(rect, radius, theme::PANEL_ALT);
+    let fraction = fraction.clamp(0.0, 1.0);
+    if fraction > 0.0 {
+        let fill = egui::Rect::from_min_size(
+            rect.left_top(),
+            egui::vec2(rect.width() * fraction, rect.height()),
+        );
+        let color = if fraction >= 0.85 {
+            theme::WARN
+        } else {
+            theme::ACCENT
+        };
+        ui.painter().rect_filled(fill, radius, color);
+    }
 }
 
 /// Char index for a 1-based (line, column) cursor.
@@ -15120,7 +15254,7 @@ fn demo_transcript() -> Vec<Message> {
                 ContentBlock::Text {
                     text: "## Plan\n\n- add a brand mark and mode chip\n- restyle tabs as raised pills\n- render tool calls as collapsible cards\n\n```rust\nlet fill = theme::ELEVATED;\n```".into(),
                 },
-                call("read_file", "crates/ide-gui/src/theme.rs"),
+                call("read_file", "src/theme.rs"),
             ],
             meta: Some(MessageMeta {
                 model: Some("claude-sonnet-4-5".into()),
@@ -15139,7 +15273,7 @@ fn demo_transcript() -> Vec<Message> {
                 ContentBlock::Text {
                     text: "Applied the palette and radii.".into(),
                 },
-                call("replace_in_file", "crates/ide-gui/src/theme.rs"),
+                call("replace_in_file", "src/theme.rs"),
             ],
             meta: Some(MessageMeta {
                 model: Some("claude-sonnet-4-5".into()),
@@ -15148,7 +15282,7 @@ fn demo_transcript() -> Vec<Message> {
                 output_tokens: 96,
             }),
         },
-        result("replace_in_file", "replaced 3 occurrence(s) in crates/ide-gui/src/theme.rs"),
+        result("replace_in_file", "replaced 3 occurrence(s) in src/theme.rs"),
         Message::text(
             Role::Assistant,
             "Done. Restyled the theme, tabs, status bar, and the agent panel; approval and mode controls are wired.",

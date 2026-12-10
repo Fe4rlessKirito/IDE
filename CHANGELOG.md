@@ -25,6 +25,10 @@
   Cost is estimated from the conversation's input/output tokens and the model's
   prices (OpenRouter's catalogue, matched by exact `provider/model` then
   normalized name, with a small built-in family table as a fallback).
+- **Context hover panel** — hovering the ring (or the `used · $cost` label)
+  opens a floating panel that splits the context into **System prompt /
+  Conversation / Tool schemas** with a fill bar, and shows the cost estimate and
+  per-million rates. It stays open while the pointer is over it.
 - **Editor line numbers match the code** — the gutter numbers are painted at the
   **same monospace size** as the code and vertically centred on each row, so they
   no longer sit high or drift relative to the text.
@@ -50,6 +54,11 @@
 
 ### Fixed
 
+- **Demo tool-row links pointed at a file the demo project didn't have** — the
+  `RUSH_DEMO_FULL` transcript's `Read`/`Edited` rows referenced
+  `crates/ide-gui/src/theme.rs`, so clicking them reported `can't open …`. The
+  seeded project now includes `src/theme.rs` and the transcript points at it, so
+  the click opens the file in the editor.
 - **Editor line numbers drifted down long files** — the custom editor's gutter
   placed numbers at `row * line_height`, which slowly diverges from the galley's
   real row height after ~50 lines (each number drifting toward the gap between
