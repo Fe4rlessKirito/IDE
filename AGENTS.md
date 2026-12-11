@@ -592,8 +592,8 @@ CI's perf gate is the authoritative check.
   with `context_used / Config::context_tokens` (amber past 85%) — beside a
   compact `used · $cost` label (`context_used` is the latest request's input
   tokens; `last_usage` is the fallback). **Hovering the ring or the label** opens
-  a floating **context panel** (`context_panel`) — centred in the window under
-  the header — that splits the context by
+  a floating **context panel** (`context_panel`) — dropping under the indicator
+  and filling the chat column — that splits the context by
   `last_estimate` (`RequestEstimate` → System prompt / Conversation / Tool
   schemas) with a fill bar, and lists the cost. Prices come from the model metadata
   (`ModelMeta::prompt_price` / `completion_price`, parsed from OpenRouter's

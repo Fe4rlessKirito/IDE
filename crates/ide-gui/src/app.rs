@@ -7835,13 +7835,14 @@ impl RushApp {
 
     /// The agent surface: status row, transcript, docked composer.
     fn agent_body(&mut self, ui: &mut egui::Ui) {
+        let panel_rect = ui.max_rect();
         ui.horizontal(|ui| {
             theme::section_label(ui, "Agent");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.busy {
                     theme::pill(ui, "working", theme::ACCENT, theme::ACCENT_DIM);
                 }
-                self.context_indicator(ui);
+                self.context_indicator(ui, panel_rect);
             });
         });
         ui.add_space(2.0);
@@ -7934,30 +7935,11 @@ impl RushApp {
     /// The header's context ring and `used · $cost` label. The ring fills with
     /// how full the model's context window is; the label shows the tokens the
     /// model is currently holding and the estimated cost of the conversation.
-    fn context_indicator(&self, ui: &mut egui::Ui) {
-        let limit = self
-            .core
-            .config()
-            .context_tokens(&self.provider_id, &self.model) as u64;
-        // Prefer the live request size; fall back to the last turn's input when a
-        // provider doesn't stream per-request usage.
-        let used = if self.context_used > 0 {
-            self.context_used
-        } else {
-            self.last_usage.map(|usage| usage.input_tokens).unwrap_or(0)
-        };
+    fn context_indicator(&self, ui: &mut egui::Ui, panel_rect: egui::Rect) {
+        let (used, _, fraction, _) = self.context_usage();
         if used == 0 && self.session_cost <= 0.0 {
             return;
         }
-        let price = self
-            .core
-            .config()
-            .model_price(&self.provider_id, &self.model);
-        let fraction = if limit > 0 {
-            (used as f32 / limit as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
         let mut label = fmt_tokens(used);
         if self.session_cost > 0.0 {
             label.push_str(&format!(" · {}", fmt_cost(self.session_cost)));
@@ -7985,7 +7967,7 @@ impl RushApp {
                     .is_some_and(|pos| previous.expand(6.0).contains(pos))
             });
         if label_response.hovered() || ring_response.hovered() || keeping_open {
-            let response = self.context_panel(ui, rect, used, limit, fraction, price);
+            let response = self.context_panel(ui.ctx(), panel_rect, rect.bottom());
             ui.ctx()
                 .memory_mut(|memory| memory.data.insert_temp(id, response.rect));
         } else if previous != egui::Rect::NOTHING {
@@ -7994,34 +7976,59 @@ impl RushApp {
         }
     }
 
-    /// The floating panel shown when the header's context ring is hovered: how
-    /// full the window is, what the context is spent on (system / conversation /
-    /// tool schemas), and the cost estimate.
+    /// `(used, limit, fraction, price)` for the header's context ring — the
+    /// latest request's input size against the model's window, plus its price.
+    fn context_usage(&self) -> (u64, u64, f32, Option<(f64, f64)>) {
+        let limit = self
+            .core
+            .config()
+            .context_tokens(&self.provider_id, &self.model) as u64;
+        // Prefer the live request size; fall back to the last turn's input when a
+        // provider doesn't stream per-request usage.
+        let used = if self.context_used > 0 {
+            self.context_used
+        } else {
+            self.last_usage.map(|usage| usage.input_tokens).unwrap_or(0)
+        };
+        let fraction = if limit > 0 {
+            (used as f32 / limit as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let price = self
+            .core
+            .config()
+            .model_price(&self.provider_id, &self.model);
+        (used, limit, fraction, price)
+    }
+
+    /// The panel shown when the header's context ring is hovered: how full the
+    /// window is, what the context is spent on (system / conversation / tool
+    /// schemas), and the cost estimate. It drops **under the indicator, filling
+    /// the chat column**.
     fn context_panel(
         &self,
-        ui: &egui::Ui,
-        anchor: egui::Rect,
-        used: u64,
-        limit: u64,
-        fraction: f32,
-        price: Option<(f64, f64)>,
+        ctx: &egui::Context,
+        panel_rect: egui::Rect,
+        top: f32,
     ) -> egui::Response {
+        let (used, limit, fraction, price) = self.context_usage();
+        // Fill the chat column, inset a little from its edges.
+        let inner = (panel_rect.width() - 16.0 - 20.0).max(160.0);
         egui::Area::new(egui::Id::new("context-panel"))
             .order(egui::Order::Foreground)
             .movable(false)
-            .pivot(egui::Align2::CENTER_TOP)
-            .fixed_pos(egui::pos2(
-                ui.ctx().screen_rect().center().x,
-                anchor.bottom() + 8.0,
-            ))
-            .show(ui.ctx(), |ui| {
+            .pivot(egui::Align2::LEFT_TOP)
+            .fixed_pos(egui::pos2(panel_rect.left() + 8.0, top + 6.0))
+            .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
                     .corner_radius(egui::CornerRadius::same(10))
                     .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                     .inner_margin(egui::Margin::same(10))
                     .show(ui, |ui| {
-                        ui.set_max_width(280.0);
+                        ui.set_min_width(inner);
+                        ui.set_max_width(inner);
                         ui.label(
                             egui::RichText::new("Context")
                                 .strong()

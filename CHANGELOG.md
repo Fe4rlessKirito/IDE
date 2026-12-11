@@ -28,8 +28,8 @@
 - **Context hover panel** — hovering the ring (or the `used · $cost` label)
   opens a floating panel that splits the context into **System prompt /
   Conversation / Tool schemas** with a fill bar, and shows the cost estimate and
-  per-million rates. It stays open while the pointer is over it. The panel is
-  **centred in the window** just under the header, so it never hugs an edge.
+  per-million rates. It stays open while the pointer is over it. The panel drops
+  **under the indicator, filling the chat column**.
 - **Editor tabs close like a browser** — the ✕ now sits **right next to the file
   name** inside the tab (previously it was a separate button off to the side),
   and clicking the tab body switches while the ✕ closes.
