@@ -30,6 +30,10 @@
   Conversation / Tool schemas** with a fill bar, and shows the cost estimate and
   per-million rates. It stays open while the pointer is over it. The panel drops
   **under the indicator, filling the chat column**.
+- **Retry after a failed turn** — while the provider rotates mid-turn the live
+  block shows `Retrying · <reason>` (amber) instead of "thinking…"; when a turn
+  ends in error the composer shows a **Retry chip** (`↻ Retry · <reason>`) that
+  re-runs the last user message with one click. `RUSH_DEMO_RETRY` seeds it.
 - **Editor tabs close like a browser** — the ✕ now sits **right next to the file
   name** inside the tab (previously it was a separate button off to the side),
   and clicking the tab body switches while the ✕ closes.

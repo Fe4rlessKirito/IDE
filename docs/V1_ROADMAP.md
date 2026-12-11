@@ -45,15 +45,26 @@ help/format/rename/outline; git status/diff/review (side-by-side); terminal;
 Home/chat-tabs/three-pane/tools-tabs/Settings/Integrations/Models/palette; portable
 zip + optional NSIS installer, unsigned.
 
-**Known gaps this plan closes:**
-- Composer **attach** is a stub ("attachments are not wired yet").
-- LSP uses **full-document sync**; no references/workspace symbols/code actions.
-- **Sessions are JSON files**; no cross-session search or scale story.
-- Custom editor has **no draggable scrollbar**; large-file path unmeasured.
-- Daemon still leaves **provider probes + live MCP connect** in-process.
-- **No auto-update**, no crash reporting, no accessibility audit, no i18n.
-- **Browser** tools tab is a placeholder.
-- No path sandbox for agent file writes; approvals are per-call only.
+**Known gaps this plan closes:** *(status as of the current release — most v0.1 gaps
+are now closed; this list is the live remainder, not the v0.1 snapshot.)*
+- Composer **`@file` / `@symbol` mentions** (active-file attach is done; selection,
+  a file picker and pasted text are not).
+- LSP: **completion `completionItem/resolve`**, **request cancellation**,
+  **`$/progress`**, per-root (multi-root) servers, explicit restart/stop.
+- **Retry/failover UX** is done (live `Retrying` state + a retry chip); the
+  daemon still keeps **provider probes + live MCP connect** in-process.
+- **Per-user pipe ACL** (security descriptor) and proxy/custom-CA docs.
+- **Memory graph polish** (persist layout, edge tooltips, keyboard nav).
+- **Windows/GPU matrix** and a human **Narrator** pass (deferred; automated a11y
+  plumbing is in place).
+
+**Closed since v0.1:** composer attach (active file), incremental LSP sync +
+references / workspace symbols / code actions, **SQLite sessions with FTS5 search**,
+the draggable editor scrollbar and large-file mode, the **path sandbox** and
+per-path approvals, crash dumps + the log viewer + opt-in log export, auto-update
+(script + in-app check), the **Browser** tab (URL bar + local-dev shortcuts +
+recents instead of a webview), and the accessibility plumbing (focus ring, labels,
+high contrast, text scale).
 
 ---
 
@@ -185,13 +196,16 @@ milestone is done only when those are met and tests cover them.
   files/symbols; `@file`/`@symbol` mentions in the composer.
 - **Agent memory:** ✅ durable notes in three stores (preferences, committed
   project vault, searchable app vault) with `remember`/`forget`/`read_note`/
-  `search_memory`; ✅ injected prompt block; ✅ Memory tab with list + graph.
+  `search_memory`; ✅ injected prompt block; ✅ Memory tab as an interactive
+  graph (view-only; click to preview, drag/zoom/pan, new notes pop in).
   Remaining: opt-in live eval tuning (`agent-test/`). See `docs/MEMORY.md`.
 - **Robustness:** ✅ **cancel mid-tool** (a running tool is raced against the
   cancel flag, so Stop aborts a slow tool or pending approval, not just between
   steps); ✅ **per-request timeouts** (30 s connect +
   120 s idle read on both providers, so a stalled endpoint fails and rotates);
-  retry/failover UX; resume streaming after reconnect (daemon already buffers).
+  retry/failover UX (✅ the live block shows `Retrying · <reason>` on rotation and
+  a **Retry chip** re-runs a failed turn); resume streaming after reconnect
+  (daemon already buffers).
 - **Approvals:** "always allow" scoped per tool + path, persisted. *(Per-*tool*
   landed: `Config::allowed_tools`, set by the approval dialog's "Always allow
   this tool". Per-*path* landed: the dialog's **"Always allow here"** records

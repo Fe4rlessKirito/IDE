@@ -85,6 +85,7 @@ Screenshots land in **`testing-images/`** at the repo root (`shot.png`,
 `crop-*.png`, …) and are gitignored (only `testing-images/README.md` is
 committed). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
 `RUSH_DEMO_TERM`, `RUSH_DEMO_DIFF`, `RUSH_DEMO_BROWSER`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
+`RUSH_DEMO_RETRY` (retry chip after a failed turn),
 `RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
 `RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open;
@@ -571,6 +572,14 @@ CI's perf gate is the authoritative check.
   aborts a slow file write, an MCP/network call, or a **pending approval**, not
   just the gap between steps. A cancelled tool returns `ToolError::Cancelled`,
   which ends the turn as "stopped by user" (tested in `agent.rs`).
+- **Retry / failover UX.** `AgentEvent::Restart` (provider rotation) sets
+  `retrying`, and the live block shows `Retrying · <reason>` (amber) in place of
+  "thinking…" while the turn is still running. When a turn ends in error,
+  `retry_available` is set and the composer tray draws a **Retry chip**
+  (`retry_chip`: `↻ Retry · <reason>`, height 24, same slot as the plan strip);
+  clicking it calls `retry_turn`, which pops the failed user message and re-runs
+  `start_turn` with it. Both flags clear at turn start and on a clean finish.
+  `RUSH_DEMO_RETRY` seeds the chip.
 - **Path sandbox + agent revert.** Every file tool resolves its path through
   `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
   (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. It then

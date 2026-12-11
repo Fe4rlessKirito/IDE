@@ -796,6 +796,12 @@ pub struct RushApp {
     cancel: Arc<AtomicBool>,
     queued: Vec<Message>,
     busy: bool,
+    /// Set while the provider is rotating / failing over inside a turn.
+    retrying: Option<String>,
+    /// True after a turn ends in error, so the composer offers a retry chip.
+    retry_available: bool,
+    /// The last turn's error text, shown with the retry chip.
+    last_turn_error: Option<String>,
     rx: Option<Receiver<UiMsg>>,
     mcp_rx: Option<Receiver<McpResult>>,
     approval_rx: Option<Receiver<ApprovalRequest>>,
@@ -1163,6 +1169,9 @@ impl RushApp {
             cancel: Arc::new(AtomicBool::new(false)),
             queued: Vec::new(),
             busy: false,
+            retrying: None,
+            retry_available: false,
+            last_turn_error: None,
             rx: None,
             mcp_rx,
             approval_rx: None,
@@ -1675,6 +1684,12 @@ impl RushApp {
                 sticky: true,
                 kind: ToastKind::Error,
             });
+        }
+        if std::env::var_os("RUSH_DEMO_RETRY").is_some() {
+            // The composer's retry chip after a failed turn.
+            app.retry_available = true;
+            app.last_turn_error =
+                Some("provider returned 429 (rate limited), no healthy key left".into());
         }
         if std::env::var_os("RUSH_DEMO_SUCCESS").is_some() {
             app.toast = Some(Toast {
@@ -3897,6 +3912,25 @@ impl RushApp {
         }
     }
 
+    /// Re-run the last turn after an error. The history already ends with the
+    /// failed user message, so pop it and hand it back to `start_turn`.
+    fn retry_turn(&mut self) {
+        if self.busy {
+            return;
+        }
+        let Some(last) = self.chat.last() else {
+            return;
+        };
+        if last.role != Role::User {
+            return;
+        }
+        let content = last.content.clone();
+        self.chat.pop();
+        self.retry_available = false;
+        self.retrying = None;
+        self.start_turn(content);
+    }
+
     fn start_turn(&mut self, content: Vec<ContentBlock>) {
         if self.daemon {
             self.start_turn_daemon(content);
@@ -3935,6 +3969,8 @@ impl RushApp {
             content,
             meta: None,
         });
+        self.retry_available = false;
+        self.retrying = None;
         self.input.clear();
         self.streaming.clear();
         self.reasoning.clear();
@@ -4000,6 +4036,8 @@ impl RushApp {
             content,
             meta: None,
         });
+        self.retry_available = false;
+        self.retrying = None;
         self.input.clear();
         self.streaming.clear();
         self.reasoning.clear();
@@ -4250,6 +4288,7 @@ impl RushApp {
                         self.reasoning.clear();
                         self.activity.clear();
                         self.status = format!("rotating key: {reason}");
+                        self.retrying = Some(reason);
                     }
                     AgentEvent::Usage(usage) => {
                         self.turn_usage.input_tokens += usage.input_tokens;
@@ -4302,6 +4341,13 @@ impl RushApp {
                     }
 
                     let stopped = matches!(&result, Err(err) if err.contains("stopped"));
+                    self.retrying = None;
+                    self.retry_available = !stopped && result.is_err();
+                    if let Err(err) = &result {
+                        if !stopped {
+                            self.last_turn_error = Some(err.clone());
+                        }
+                    }
 
                     match result {
                         Ok(messages) => {
@@ -7857,6 +7903,7 @@ impl RushApp {
         let reasoning = std::mem::take(&mut self.reasoning);
         let busy = self.busy;
         let model_name = self.model.clone();
+        let retrying = self.retrying.clone();
         let mut empty_action: Option<EmptyChoice> = None;
         let mut open_request: Option<String> = None;
         // Whether the active provider has a usable key (drives the onboarding CTA).
@@ -7900,6 +7947,7 @@ impl RushApp {
                                 &activity,
                                 elapsed,
                                 &model_name,
+                                retrying.as_deref(),
                             );
                         }
                         // Leave room so the last message can scroll clear of
@@ -8108,12 +8156,60 @@ impl RushApp {
             .response
     }
 
+    /// The one-click retry chip shown above the composer after a turn fails.
+    /// Returns `true` when clicked.
+    fn retry_chip(&mut self, ui: &mut egui::Ui) -> bool {
+        let full_reason = self
+            .last_turn_error
+            .as_deref()
+            .map(|err| err.trim_start_matches("error: ").trim().to_string())
+            .unwrap_or_else(|| "the last turn failed".to_string());
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::click());
+        let fill = if response.hovered() {
+            theme::PANEL
+        } else {
+            theme::PANEL_ALT
+        };
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(8), fill);
+        let color = if response.hovered() {
+            theme::TEXT
+        } else {
+            theme::MUTED
+        };
+        icons::paint(
+            ui.painter(),
+            egui::pos2(rect.left() + 14.0, rect.center().y),
+            13.0,
+            theme::WARN,
+            icons::Icon::Refresh,
+        );
+        // Fit the reason into the row instead of running under the edge.
+        let budget = (((rect.width() - 90.0).max(40.0)) / 6.2) as usize;
+        ui.painter().text(
+            egui::pos2(rect.left() + 26.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            format!("Retry · {}", truncate_chars(&full_reason, budget.min(64))),
+            egui::FontId::proportional(11.5),
+            color,
+        );
+        let response = if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            response.on_hover_text("Re-run the last turn")
+        } else {
+            response
+        };
+        response.clicked()
+    }
+
     /// The composer's floating tray: a rounded, opaque panel pinned to the
     /// bottom of the conversation column that the transcript scrolls behind.
     /// Returns its measured height so the transcript can pad for it.
     fn composer_tray(&mut self, ctx: &egui::Context, area: egui::Rect) -> f32 {
         let width = area.width();
         let mut plan_rect: Option<egui::Rect> = None;
+        let mut do_retry = false;
         let response = egui::Area::new(egui::Id::new("agent-composer-tray"))
             .order(egui::Order::Foreground)
             .movable(false)
@@ -8153,6 +8249,15 @@ impl RushApp {
                         if let Some(index) = remove_queue {
                             self.queued.remove(index);
                         }
+                        // A failed turn gets a one-click retry chip (same slot as
+                        // the plan strip, so it only shows when there is no plan
+                        // or above it).
+                        if !self.busy && self.retry_available {
+                            if self.retry_chip(ui) {
+                                do_retry = true;
+                            }
+                            ui.add_space(6.0);
+                        }
                         // The task plan sits above the composer, collapsed to one
                         // row; the tray height includes it, so the transcript
                         // reserves room and recent history stays reachable.
@@ -8163,6 +8268,9 @@ impl RushApp {
                         self.composer(ui, true);
                     });
             });
+        if do_retry {
+            self.retry_turn();
+        }
         if self.plan_open {
             if let Some(rect) = plan_rect {
                 self.plan_popup(ctx, rect, width);
@@ -13224,6 +13332,7 @@ fn render_live(
     activity: &[Activity],
     elapsed: u64,
     model: &str,
+    retrying: Option<&str>,
 ) {
     if !reasoning.trim().is_empty() {
         collapsible_row(
@@ -13260,7 +13369,16 @@ fn render_live(
     }
 
     ui.add_space(2.0);
-    if streaming.trim().is_empty() {
+    if let Some(reason) = retrying {
+        ui.horizontal(|ui| {
+            icons::icon(ui, icons::Icon::Dot, 12.0, theme::WARN);
+            ui.label(
+                egui::RichText::new(format!("Retrying · {}", truncate(reason, 120)))
+                    .color(theme::WARN)
+                    .size(12.0),
+            );
+        });
+    } else if streaming.trim().is_empty() {
         ui.label(
             egui::RichText::new("thinking…")
                 .color(theme::MUTED)
