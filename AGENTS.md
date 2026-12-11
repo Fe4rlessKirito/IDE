@@ -672,10 +672,17 @@ CI's perf gate is the authoritative check.
   **selects** it and shows a **preview strip at the bottom** (title, description,
   body) instead of opening the file; only the **Index** button opens a file. The
   graph draws dots only — a label appears on the hovered/selected node — plus an
-  **`index` node** at the centre linked to every hub. It is **interactive and
-  view-only**: nodes can be dragged, the wheel zooms, dragging empty space pans,
-  double-click or the **Reset** button restores the deterministic layout; none of
-  this touches the Markdown. Hovering a node highlights its edges and neighbours.
+  **`index` node** at the centre linked to every hub. **Hubs are accent-tinted,
+  leaves are muted**, and the selected/focused node goes full-text. It is
+  **interactive and view-only**: nodes can be dragged, the wheel zooms, dragging
+  empty space pans, double-click or the **Reset** button restores the
+  deterministic layout; none of this touches the Markdown. Hovering a node
+  highlights its edges and neighbours; hovering **empty space near an edge**
+  shows a tooltip naming the two linked notes (`point_to_segment`). **Arrow keys**
+  walk the selection to the nearest node in that direction when the graph has
+  focus or the pointer is over it. The drag layout **persists** in
+  `UiPrefs::memory_graph` (keyed `<scope>|<dir>:<slug>`), saved once per drag
+  (`take_offsets_dirty`) and reloaded when the scope/project changes.
   A **new note pops in** — `refresh` records each slug's first-seen time and the
   node scales/fades in over `POP_SECS` (0.4 s), so notes the agent writes appear
   with a short animation. `RUSH_DEMO_MEMORY` seeds a temp vault (never the repo).

@@ -248,19 +248,24 @@ Phase 3:
 
 * Palette: **Open memory** (`.rush/memory/index.md`), **Open app memory**
   (`<config>/memory/vault/index.md`), **Open preferences**.
-* A **Memory** extras-panel tab (`SidebarTab::Memory`), added to the blank-tab
-  options page: **Diff · Browser · Terminal · Explorer · Memory**.
-* List grouped by hub: title, description, age; click opens the note in the
-  centre editor. A **Project / App** scope switch and a **Graph** toggle.
+* A **Memory** extras-panel tab (`SidebarTab::Memory`, Ctrl+Alt+M), added to the
+  blank-tab options page: **Diff · Browser · Terminal · Explorer · Memory**.
+* **Graph-only**, no list view: a scoped **Project / App** toggle and an **Index**
+  button; clicking a node **selects** it and shows a preview strip at the bottom.
 * Reads the folder on change / focus, never per frame (same rule as the
   explorer).
 
-Phase 4, the graph (only once real notes exist to look at):
+The graph:
 
 * deterministic layout, no physics: ring per BFS depth along `hubs`, angular
   sector per top-level hub; membership edges thin, `[[ref]]` edges softer
-  chords; unreachable notes dimmed.
-* read-only: hover highlights neighbours, click opens. No dragging.
+  chords; unreachable notes dimmed; **hubs accent-tinted, leaves muted**, with an
+  `index` node at the centre linked to every hub.
+* **interactive but view-only**: drag nodes, wheel to zoom, drag empty space to
+  pan, arrow keys to walk the selection, double-click/Reset to restore the
+  deterministic layout; hover highlights neighbours and hovering near an edge
+  names the notes it links. The dragged layout persists in `UiPrefs::memory_graph`
+  (the Markdown is never rewritten).
 * snapshot-testable because the layout is a pure function of the folder.
 
 ---

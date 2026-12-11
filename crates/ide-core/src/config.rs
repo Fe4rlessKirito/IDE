@@ -330,6 +330,10 @@ pub struct UiPrefs {
     /// prompting again automatically.
     #[serde(default)]
     pub github_consent_denied: bool,
+    /// Saved Memory-graph node offsets, keyed by `"project|app:<slug>"`. Only
+    /// the drawing is affected — notes are never rewritten.
+    #[serde(default)]
+    pub memory_graph: std::collections::BTreeMap<String, (f32, f32)>,
 }
 
 /// Fold when the request reaches 92% of the usable input budget.
@@ -515,6 +519,7 @@ impl Default for UiPrefs {
             agent_setup_step: 0,
             github_consent: false,
             github_consent_denied: false,
+            memory_graph: std::collections::BTreeMap::new(),
         }
     }
 }

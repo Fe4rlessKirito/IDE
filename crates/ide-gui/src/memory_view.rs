@@ -25,7 +25,7 @@ pub enum Scope {
 }
 
 impl Scope {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Scope::Project => "Project",
             Scope::App => "App",
@@ -69,6 +69,9 @@ pub struct MemoryPanel {
     dragging: Option<String>,
     /// When each note first appeared, for a short "pop" when new notes land.
     appeared: HashMap<String, Instant>,
+    /// Set when a node was dragged or the layout was reset, so the app can
+    /// persist the offsets once (not every frame).
+    offsets_dirty: bool,
 }
 
 impl Default for MemoryPanel {
@@ -85,6 +88,7 @@ impl Default for MemoryPanel {
             zoom: 1.0,
             dragging: None,
             appeared: HashMap::new(),
+            offsets_dirty: false,
         }
     }
 }
@@ -173,6 +177,7 @@ impl MemoryPanel {
                     self.dir = None;
                     self.selected = None;
                     self.offsets.clear();
+                    self.offsets_dirty = true;
                     self.pan = Vec2::ZERO;
                     self.zoom = 1.0;
                 }
@@ -196,6 +201,7 @@ impl MemoryPanel {
                     self.offsets.clear();
                     self.pan = Vec2::ZERO;
                     self.zoom = 1.0;
+                    self.offsets_dirty = true;
                 }
             });
         });
@@ -378,6 +384,9 @@ impl MemoryPanel {
             }
         }
         if resp.drag_stopped() {
+            if self.dragging.is_some() {
+                self.offsets_dirty = true;
+            }
             self.dragging = None;
         }
 
@@ -393,6 +402,7 @@ impl MemoryPanel {
             self.pan = Vec2::ZERO;
             self.zoom = 1.0;
             self.dragging = None;
+            self.offsets_dirty = true;
         }
 
         // Recompute after any drag moved a node or the canvas.
@@ -420,6 +430,105 @@ impl MemoryPanel {
                 .collect(),
             None => Vec::new(),
         };
+
+        // Arrow keys walk the selection to the nearest node in that direction.
+        // Works when the graph has focus (Tab) or the pointer is over it.
+        if resp.has_focus() || ui.rect_contains_pointer(rect) {
+            let direction = ui.ctx().input(|i| {
+                if i.key_pressed(egui::Key::ArrowLeft) {
+                    Some(Vec2::new(-1.0, 0.0))
+                } else if i.key_pressed(egui::Key::ArrowRight) {
+                    Some(Vec2::new(1.0, 0.0))
+                } else if i.key_pressed(egui::Key::ArrowUp) {
+                    Some(Vec2::new(0.0, -1.0))
+                } else if i.key_pressed(egui::Key::ArrowDown) {
+                    Some(Vec2::new(0.0, 1.0))
+                } else {
+                    None
+                }
+            });
+            if let Some(dir) = direction {
+                let anchor = self
+                    .selected
+                    .as_deref()
+                    .and_then(|slug| {
+                        if slug == "index" {
+                            Some(index_pos)
+                        } else {
+                            self.entries
+                                .iter()
+                                .position(|entry| entry.slug == slug)
+                                .map(|i| positions[i])
+                        }
+                    })
+                    .unwrap_or_else(|| rect.center());
+                let mut best: Option<(usize, f32)> = None;
+                for (i, position) in positions.iter().enumerate() {
+                    let offset = *position - anchor;
+                    let along = offset.x * dir.x + offset.y * dir.y;
+                    if along <= 2.0 {
+                        continue;
+                    }
+                    let perp = (offset.x * dir.y - offset.y * dir.x).abs();
+                    let score = along + perp * 1.5;
+                    if best.is_none_or(|(_, s)| score < s) {
+                        best = Some((i, score));
+                    }
+                }
+                if let Some((i, _)) = best {
+                    clicked = Some(self.entries[i].slug.clone());
+                }
+            }
+        }
+
+        // Hovering an edge (away from any node) names the notes it links.
+        let mut edge_tip: Option<(String, Pos2)> = None;
+        if focus.is_none() {
+            if let Some(pointer) = resp.hover_pos() {
+                let mut best: Option<(f32, String)> = None;
+                let mut consider = |a: Pos2, b: Pos2, label: String| {
+                    let distance = point_to_segment(pointer, a, b);
+                    if distance < 6.0 && best.as_ref().is_none_or(|(d, _)| distance < *d) {
+                        best = Some((distance, label));
+                    }
+                };
+                for (i, entry) in self.entries.iter().enumerate() {
+                    for hub in &entry.hubs {
+                        if let Some(t) = self
+                            .entries
+                            .iter()
+                            .position(|c| c.slug.eq_ignore_ascii_case(hub))
+                        {
+                            consider(
+                                positions[t],
+                                positions[i],
+                                format!("{} \u{2194} {}", self.entries[t].title, entry.title),
+                            );
+                        }
+                    }
+                }
+                for (i, entry) in self.entries.iter().enumerate() {
+                    for reference in &entry.refs {
+                        if let Some(t) = self
+                            .entries
+                            .iter()
+                            .position(|c| c.slug.eq_ignore_ascii_case(reference))
+                        {
+                            if t != i {
+                                consider(
+                                    positions[i],
+                                    positions[t],
+                                    format!("{} \u{2194} {}", entry.title, self.entries[t].title),
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some((_, label)) = best {
+                    edge_tip = Some((label, pointer));
+                }
+            }
+        }
 
         let painter = ui.painter_at(rect);
         let paint_edge = |a: Pos2, b: Pos2, hot: bool, faded: bool, base: Color32| {
@@ -545,9 +654,9 @@ impl MemoryPanel {
                 3.5
             };
             let radius = base_radius * (0.3 + 0.7 * pop);
-            let base_color = if is_hub { theme::TEXT } else { theme::MUTED };
+            let base_color = if is_hub { theme::ACCENT } else { theme::MUTED };
             let color = if is_focus || selected {
-                theme::ACCENT
+                theme::TEXT
             } else if focused && !is_neighbour {
                 base_color.gamma_multiply(0.45)
             } else {
@@ -580,11 +689,23 @@ impl MemoryPanel {
         if animating {
             ui.ctx().request_repaint();
         }
+        if let Some((label, at)) = edge_tip {
+            let galley = ui.fonts(|fonts| {
+                fonts.layout_no_wrap(label, FontId::proportional(10.5), theme::TEXT)
+            });
+            let origin = at + Vec2::new(10.0, 12.0);
+            let bg = Rect::from_min_size(
+                origin - Vec2::new(5.0, 3.0),
+                galley.size() + Vec2::new(10.0, 6.0),
+            );
+            painter.rect_filled(bg, egui::CornerRadius::same(4), theme::PANEL);
+            painter.galley(origin, galley, theme::TEXT);
+        }
         if !focused {
             painter.text(
                 rect.left_bottom() + Vec2::new(6.0, -6.0),
                 Align2::LEFT_BOTTOM,
-                "drag nodes · scroll to zoom · drag to pan · click to preview",
+                "drag nodes · scroll to zoom · drag to pan · click to preview · arrows to move",
                 FontId::proportional(10.0),
                 theme::MUTED,
             );
@@ -634,10 +755,42 @@ impl MemoryPanel {
         linked(a, b) || linked(b, a)
     }
 
+    /// The current drag offsets, for persisting the layout.
+    pub fn offsets_snapshot(&self) -> Vec<(String, (f32, f32))> {
+        self.offsets
+            .iter()
+            .map(|(slug, offset)| (slug.clone(), (offset.x, offset.y)))
+            .collect()
+    }
+
+    /// Load a saved layout (when the tab opens or the scope changes).
+    pub fn set_offsets(&mut self, items: impl IntoIterator<Item = (String, (f32, f32))>) {
+        self.offsets = items
+            .into_iter()
+            .map(|(slug, (x, y))| (slug, Vec2::new(x, y)))
+            .collect();
+    }
+
+    /// Whether the layout changed since the last save.
+    pub fn take_offsets_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.offsets_dirty)
+    }
+
     /// Force a rescan (after the agent wrote a note, or on tab activation).
     pub fn invalidate(&mut self) {
         self.scanned = None;
     }
+}
+
+/// Shortest distance from `p` to the segment `a`–`b` (for edge hover).
+fn point_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_sq();
+    if len2 <= f32::EPSILON {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
 }
 
 /// Deterministic layout: hubs on a ring, their members fanned outside them,
@@ -941,5 +1094,28 @@ mod tests {
         assert!(texts.contains("[[build]]"), "{texts}");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn point_to_segment_measures_off_line_distance() {
+        let a = Pos2::new(0.0, 0.0);
+        let b = Pos2::new(10.0, 0.0);
+        // On the line.
+        assert!(point_to_segment(Pos2::new(5.0, 0.0), a, b) < 0.001);
+        // Perpendicular offset.
+        assert!((point_to_segment(Pos2::new(5.0, 3.0), a, b) - 3.0).abs() < 0.001);
+        // Beyond an end, it measures to the endpoint.
+        assert!((point_to_segment(Pos2::new(-4.0, 0.0), a, b) - 4.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn offsets_round_trip_and_report_dirty() {
+        let mut panel = MemoryPanel::default();
+        assert!(!panel.take_offsets_dirty(), "a fresh panel is clean");
+        panel.set_offsets([("build".to_string(), (12.0, -8.0))]);
+        let snapshot = panel.offsets_snapshot();
+        assert_eq!(snapshot, vec![("build".to_string(), (12.0, -8.0))]);
+        // Loading a layout is not a change to persist.
+        assert!(!panel.take_offsets_dirty());
     }
 }

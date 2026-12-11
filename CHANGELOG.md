@@ -42,6 +42,11 @@
   no longer sit high or drift relative to the text.
 - **New graph notes pop in** — when the agent writes a memory note, its graph dot
   scales and fades in over ~0.4 s.
+- **Memory graph polish** — **hubs are accent-tinted and leaves muted** so the
+  structure reads at a glance; the dragged layout **persists** across restarts
+  (`UiPrefs::memory_graph`, saved once per drag); hovering empty space **near an
+  edge** names the two notes it links; and **arrow keys** walk the selection to
+  the nearest node in that direction.
 - **Chat transcript redesigned** — no more per-message cards: turns **float** on
   the panel. The `You`/`Assistant` labels and dots are gone; a **user turn is
   right-aligned with a soft highlight**, an assistant turn is plain and

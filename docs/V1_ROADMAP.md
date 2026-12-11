@@ -54,7 +54,8 @@ are now closed; this list is the live remainder, not the v0.1 snapshot.)*
 - **Retry/failover UX** is done (live `Retrying` state + a retry chip); the
   daemon still keeps **provider probes + live MCP connect** in-process.
 - **Per-user pipe ACL** (security descriptor) and proxy/custom-CA docs.
-- **Memory graph polish** (persist layout, edge tooltips, keyboard nav).
+- **Memory graph polish** is done (persisted layout, edge tooltips, keyboard nav,
+  hub/leaf colour); remaining: opt-in live eval tuning (`agent-test/`).
 - **Windows/GPU matrix** and a human **Narrator** pass (deferred; automated a11y
   plumbing is in place).
 

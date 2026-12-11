@@ -907,6 +907,9 @@ pub struct RushApp {
     /// Where the memory tab reads from when `RUSH_DEMO_MEMORY` seeds sample
     /// notes (kept out of the repo so demos never dirty the working tree).
     memory_demo_dirs: Option<(PathBuf, PathBuf)>,
+    /// Vault key whose saved graph layout is currently loaded (so switching
+    /// scope or project reloads offsets once).
+    memory_layout_key: Option<String>,
 
     /// Side-panel slide animation: 0 = hidden, 1 = fully open.
     panel_anim: f32,
@@ -1235,6 +1238,7 @@ impl RushApp {
             plan_open: false,
             memory_view: crate::memory_view::MemoryPanel::default(),
             memory_demo_dirs: None,
+            memory_layout_key: None,
             panel_anim: 1.0,
             panel_open_width: 380.0,
             reduce_motion: false,
@@ -7468,8 +7472,39 @@ impl RushApp {
                 ide_agent::memory::app_vault_dir(&ide_core::config::Config::dir()),
             ),
         };
+        // Restore the saved graph layout when the scope/project changes.
+        let scope = self.memory_view.scope;
+        let dir = match scope {
+            crate::memory_view::Scope::Project => project.clone(),
+            crate::memory_view::Scope::App => app.clone(),
+        };
+        let key = format!("{}|{}", scope.label(), dir.display());
+        let prefix = format!("{key}:");
+        if self.memory_layout_key.as_deref() != Some(&key) {
+            self.memory_layout_key = Some(key.clone());
+            let restored: Vec<(String, (f32, f32))> = {
+                let saved = &self.core.config().ui.memory_graph;
+                saved
+                    .iter()
+                    .filter_map(|(k, v)| k.strip_prefix(&prefix).map(|slug| (slug.to_string(), *v)))
+                    .collect()
+            };
+            self.memory_view.set_offsets(restored);
+        }
         if let Some(path) = self.memory_view.ui(ui, &project, &app) {
             self.open_file(path);
+        }
+        // Persist a moved layout once per drag, not every frame.
+        if self.memory_view.take_offsets_dirty() {
+            let snapshot = self.memory_view.offsets_snapshot();
+            {
+                let saved = &mut self.core.config_mut().ui.memory_graph;
+                saved.retain(|k, _| !k.starts_with(&prefix));
+                for (slug, (x, y)) in snapshot {
+                    saved.insert(format!("{prefix}{slug}"), (x, y));
+                }
+            }
+            self.save_config();
         }
     }
 
