@@ -6838,10 +6838,11 @@ impl RushApp {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| file.path.display().to_string());
                 let selected = self.active_file == Some(index);
-                if tab_button(ui, &name, file.dirty, selected).clicked() {
+                let (open, shut) = file_tab(ui, index, &name, file.dirty, selected);
+                if open.clicked() {
                     activate = Some(index);
                 }
-                if icons::icon_button(ui, icons::Icon::Close, 22.0, theme::MUTED).clicked() {
+                if shut.clicked() {
                     close_tab = Some(index);
                 }
             }
@@ -8008,8 +8009,11 @@ impl RushApp {
         egui::Area::new(egui::Id::new("context-panel"))
             .order(egui::Order::Foreground)
             .movable(false)
-            .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(anchor.right_bottom() + egui::vec2(0.0, 6.0))
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(egui::pos2(
+                ui.ctx().screen_rect().center().x,
+                anchor.bottom() + 8.0,
+            ))
             .show(ui.ctx(), |ui| {
                 egui::Frame::NONE
                     .fill(theme::PANEL)
@@ -15296,18 +15300,21 @@ fn demo_transcript() -> Vec<Message> {
     ]
 }
 
-/// A single editor tab: raised background and accent underline when active.
-fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egui::Response {
+/// A file tab in the editor strip: the name (with a dirty dot) and an ✕ which
+/// sits **right next to it**, like a browser tab. Returns the response for the
+/// tab body (to switch) and for the ✕ (to close).
+fn file_tab(
+    ui: &mut egui::Ui,
+    index: usize,
+    name: &str,
+    dirty: bool,
+    selected: bool,
+) -> (egui::Response, egui::Response) {
     let title = if dirty {
         format!("{name} ●")
     } else {
         name.to_string()
     };
-    let text = egui::RichText::new(title).size(13.5).color(if selected {
-        theme::TEXT
-    } else {
-        theme::MUTED
-    });
     let fill = if selected {
         theme::ELEVATED
     } else {
@@ -15318,17 +15325,32 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
     } else {
         egui::Stroke::NONE
     };
-
-    let response = ui.add(
-        egui::Button::new(text)
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(egui::CornerRadius::same(9))
-            .min_size(egui::vec2(0.0, 34.0)),
-    );
-
+    let frame = egui::Frame::NONE
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(9))
+        .inner_margin(egui::Margin {
+            left: 11,
+            right: 4,
+            top: 7,
+            bottom: 7,
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(&title).size(13.5).color(if selected {
+                    theme::TEXT
+                } else {
+                    theme::MUTED
+                }));
+                icons::icon_button(ui, icons::Icon::Close, 15.0, theme::MUTED)
+                    .on_hover_text("Close file")
+            })
+            .inner
+        });
+    let shut = frame.inner;
     if selected {
-        let rect = response.rect;
+        let rect = frame.response.rect;
         ui.painter().rect_filled(
             egui::Rect::from_min_max(
                 egui::pos2(rect.left() + 7.0, rect.bottom() - 2.0),
@@ -15338,8 +15360,15 @@ fn tab_button(ui: &mut egui::Ui, name: &str, dirty: bool, selected: bool) -> egu
             theme::ACCENT,
         );
     }
-
-    response
+    // The whole tab (minus the ✕) switches to it.
+    let mut select_rect = frame.response.rect;
+    select_rect.max.x = (shut.rect.left() - 2.0).max(select_rect.min.x);
+    let open = ui.interact(
+        select_rect,
+        ui.id().with(("file-tab", index)),
+        egui::Sense::click(),
+    );
+    (open, shut)
 }
 
 /// A conversation tab in the top strip: icon + title + an ✕ to close. Returns

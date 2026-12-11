@@ -435,6 +435,10 @@ CI's perf gate is the authoritative check.
   height above them. Diff lines are highlighted by **background** (a green/red
   tint over the whole line for accepted adds/removes) with the text left in the
   normal foreground colour — the line is coloured, not the glyphs (`diff_line`).
+- **Editor file tabs** (`file_tab`): one tab per open file in a wrapped strip
+  above the editor. A tab is a raised card (accent underline when active) holding
+  the file name (with a `●` when dirty) and a **✕ right next to it**, browser
+  style; clicking the body switches, the ✕ closes (same pattern as `chat_tab`).
 - **Custom editor (the default)**: `crates/ide-gui/src/editor.rs` is a custom
   multi-cursor editor that renders the same highlighter galley with internal
   scrolling, its own line-number/diagnostic gutter (numbers use the **same
@@ -588,7 +592,8 @@ CI's perf gate is the authoritative check.
   with `context_used / Config::context_tokens` (amber past 85%) — beside a
   compact `used · $cost` label (`context_used` is the latest request's input
   tokens; `last_usage` is the fallback). **Hovering the ring or the label** opens
-  a floating **context panel** (`context_panel`) that splits the context by
+  a floating **context panel** (`context_panel`) — centred in the window under
+  the header — that splits the context by
   `last_estimate` (`RequestEstimate` → System prompt / Conversation / Tool
   schemas) with a fill bar, and lists the cost. Prices come from the model metadata
   (`ModelMeta::prompt_price` / `completion_price`, parsed from OpenRouter's
