@@ -57,6 +57,9 @@ stop it (`working · 12s · esc to interrupt`).
 
 - **Attach context**: the composer's **+** attaches the active file to the next
   message.
+- **Mention a file or symbol**: type **`@`** in the composer to pick a project
+  file (`@src/theme.rs`) or a symbol (`@src/theme.rs#apply`) from a list. The
+  agent treats a leading `@` as an exact thing to inspect.
 - **Review changes**: **Ctrl+Alt+R** shows a diff of everything the turn touched,
   with per-hunk accept/reject and per-file revert. **Revert all** (or the palette's
   *Revert agent changes*) restores every edited file to its pre-turn state.

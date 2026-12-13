@@ -86,6 +86,7 @@ Screenshots land in **`testing-images/`** at the repo root (`shot.png`,
 committed). Env flags that drive the harness: `RUSH_DEMO`, `RUSH_DEMO_REVIEW`,
 `RUSH_DEMO_TERM`, `RUSH_DEMO_DIFF`, `RUSH_DEMO_BROWSER`, `RUSH_DEMO_SEARCH`, `RUSH_DEMO_MODEL`, `RUSH_DEMO_ERROR`,
 `RUSH_DEMO_RETRY` (retry chip after a failed turn),
+`RUSH_DEMO_MENTION` (composer `@` mention popup; pair with `RUSH_DEMO_FULL`),
 `RUSH_DEMO_ICONS`, `RUSH_DEMO_HOME`, `RUSH_DEMO_TABS`, `RUSH_DEMO_MANYTABS`
 (tab-overflow stress test), `RUSH_DEMO_CLOSED` (panel-collapsed state),
 `RUSH_DEMO_EFFORT` (reasoning picker open), `RUSH_DEMO_SETTINGS` (Settings open;
@@ -259,6 +260,16 @@ CI's perf gate is the authoritative check.
   thumbnails in the transcript (decoded cache keyed by bytes). Images and text
   can share one turn, and queued messages keep their blocks. Image tokens use a
   fixed ~1k estimate. Attach is file/image only for now (selection later).
+- **Composer `@` mentions** (`mention_at` / `mention_results` / `mention_menu`):
+  typing `@` in the composer opens a floating list of matching **project files**
+  (`find_files`) then **symbols** (a lazily built `ide_agent::symbols::SymbolIndex`
+  for the active project). Arrow keys move the highlight, **Enter/Tab** insert,
+  **Esc** closes; the chosen row replaces the token with `@path` / `@path#Symbol`
+  plus a trailing space and the caret is moved past it (`apply_mention`).
+  Keyboard runs **before** the `TextEdit` so Enter doesn't insert a newline. The
+  system prompt explains that a leading `@` names an exact file/symbol to inspect,
+  so mentions give precise context **without attaching whole files**.
+  `RUSH_DEMO_MENTION` seeds the popup (with `RUSH_DEMO_FULL`).
   Everything shares one font/size (14px); model and effort are
   the same muted colour and sit close together, gaining a soft background on hover
   (and while open) as the click affordance. The row is a fixed-height centred

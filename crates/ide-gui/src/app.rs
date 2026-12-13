@@ -171,6 +171,114 @@ fn compose_user_message(text: &str, attachments: &[Attachment]) -> String {
     out
 }
 
+/// An `@` mention being typed in the composer, e.g. the `@src/theme.rs` in
+/// "look at @src/theme.rs". Indices are character (not byte) positions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Mention {
+    /// Char index of the `@`.
+    start: usize,
+    /// Char index just after the query (the caret).
+    end: usize,
+    /// Text typed after `@` (may be empty).
+    query: String,
+}
+
+/// One candidate row in the mention popup.
+#[derive(Clone, Debug)]
+struct MentionItem {
+    /// What gets inserted, e.g. `@src/theme.rs` or `@src/theme.rs#apply`.
+    insert: String,
+    icon: icons::Icon,
+    /// The row's main label.
+    label: String,
+    /// A muted right-aligned detail (symbol kind / path).
+    detail: String,
+}
+
+/// The `@` mention token ending at `caret` in `text`, if one is being typed.
+/// Requires a word boundary before the `@` and no whitespace inside the token.
+fn mention_at(text: &str, caret: usize) -> Option<Mention> {
+    let chars: Vec<char> = text.chars().collect();
+    let caret = caret.min(chars.len());
+    let mut start = caret;
+    let mut found = false;
+    while start > 0 {
+        let c = chars[start - 1];
+        if c == '@' {
+            start -= 1;
+            found = true;
+            break;
+        }
+        if c.is_whitespace() {
+            break;
+        }
+        start -= 1;
+    }
+    if !found {
+        return None;
+    }
+    if start > 0 && !chars[start - 1].is_whitespace() {
+        return None;
+    }
+    let query: String = chars[start + 1..caret].iter().collect();
+    Some(Mention {
+        start,
+        end: caret,
+        query,
+    })
+}
+
+/// Replace the mention token with `insert` plus a trailing space, and return the
+/// new text with the caret char index just after the insertion.
+fn apply_mention(text: &str, mention: &Mention, insert: &str) -> (String, usize) {
+    let mut chars: Vec<char> = text.chars().collect();
+    let start = mention.start.min(chars.len());
+    let end = mention.end.min(chars.len()).max(start);
+    let mut replacement: Vec<char> = insert.chars().collect();
+    replacement.push(' ');
+    let caret = start + replacement.len();
+    chars.splice(start..end, replacement);
+    (chars.into_iter().collect(), caret)
+}
+
+/// One row in the mention popup: icon, label, and a muted detail on the right.
+fn mention_row(ui: &mut egui::Ui, item: &MentionItem, selected: bool) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
+    let active = selected || response.hovered();
+    if active {
+        ui.painter()
+            .rect_filled(rect, egui::CornerRadius::same(6), theme::ELEVATED);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let color = if active { theme::TEXT } else { theme::MUTED };
+    icons::paint(
+        ui.painter(),
+        egui::pos2(rect.left() + 13.0, rect.center().y),
+        13.0,
+        color,
+        item.icon,
+    );
+    let label = fit_text(ui, &item.label, rect.width() - 150.0, 12.0);
+    ui.painter().text(
+        egui::pos2(rect.left() + 26.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        color,
+    );
+    if !item.detail.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            &item.detail,
+            egui::FontId::proportional(10.5),
+            theme::MUTED,
+        );
+    }
+    response
+}
+
 /// Decode an image file to RGBA for thumbnails/clipboard copy.
 fn decode_image_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     let image = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -774,6 +882,15 @@ pub struct RushApp {
     input: String,
     /// Id of the composer's text field (its global focus ring is suppressed).
     composer_input_id: Option<egui::Id>,
+    /// The `@` mention being typed in the composer, if any.
+    mention: Option<Mention>,
+    /// Highlighted row in the mention popup.
+    mention_index: usize,
+    /// The composer input's rect, so the mention popup can anchor above it.
+    mention_input_rect: Option<egui::Rect>,
+    /// Project symbol index powering `@symbol` mentions (built lazily).
+    mention_symbols: Option<ide_agent::symbols::SymbolIndex>,
+    mention_project: Option<PathBuf>,
     streaming: String,
     reasoning: String,
     activity: Vec<Activity>,
@@ -1158,6 +1275,11 @@ impl RushApp {
             chat: Vec::new(),
             input: String::new(),
             composer_input_id: None,
+            mention: None,
+            mention_index: 0,
+            mention_input_rect: None,
+            mention_symbols: None,
+            mention_project: None,
             streaming: String::new(),
             reasoning: String::new(),
             activity: Vec::new(),
@@ -6137,6 +6259,17 @@ impl RushApp {
         self.seed_demo_review();
         self.show_review = false;
         self.open_tool_tab(SidebarTab::Review);
+
+        // A composer mention popup, for the screenshot harness.
+        if std::env::var_os("RUSH_DEMO_MENTION").is_some() {
+            self.input = "refactor @theme".into();
+            self.mention = Some(Mention {
+                start: 9,
+                end: 15,
+                query: "theme".into(),
+            });
+            self.mention_index = 0;
+        }
     }
 
     /// Seed a synthetic memory vault so the Memory tab's graph can be inspected
@@ -8411,8 +8544,185 @@ impl RushApp {
     }
 
     /// The composer used both in the docked panel and on the home screen.
+    /// The `@` mention list: project files plus symbols matching the query
+    /// typed after `@`. Files come first, then symbols.
+    fn mention_results(&mut self) -> Vec<MentionItem> {
+        let Some(mention) = self.mention.clone() else {
+            return Vec::new();
+        };
+        let root = self.active_project_path();
+        let query = mention.query.trim().to_string();
+        let mut items = Vec::new();
+        for path in find_files(&root, &query, 12, &self.project_settings.ignore) {
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            items.push(MentionItem {
+                insert: format!("@{rel}"),
+                icon: icons::Icon::for_file(&rel),
+                label: rel,
+                detail: String::new(),
+            });
+        }
+        // Symbol search needs a little to go on and builds the index on first
+        // use, so only look once the user has typed a couple of characters.
+        if query.chars().count() >= 2 {
+            if self.mention_project.as_deref() != Some(root.as_path()) {
+                self.mention_project = Some(root.clone());
+                self.mention_symbols = Some(ide_agent::symbols::SymbolIndex::new(root.clone()));
+            }
+            if let Some(index) = self.mention_symbols.as_mut() {
+                for symbol in index.search(&query, None, None, 8) {
+                    let path = symbol.path.replace('\\', "/");
+                    items.push(MentionItem {
+                        insert: format!("@{path}#{}", symbol.name),
+                        icon: icons::Icon::for_file(&path),
+                        label: symbol.name.clone(),
+                        detail: format!("{} · {path}", symbol.kind),
+                    });
+                }
+            }
+        }
+        items
+    }
+
+    /// Refresh the active mention from the composer's caret (called after the
+    /// text field lays out each frame). Clears it when the caret leaves a token.
+    fn update_mention(&mut self, range: Option<&egui::text::CursorRange>) {
+        // Keep the seeded popup steady for the screenshot harness.
+        if std::env::var_os("RUSH_DEMO_MENTION").is_some() && self.mention.is_some() {
+            return;
+        }
+        let Some(range) = range else {
+            self.mention = None;
+            return;
+        };
+        if range.primary.ccursor.index != range.secondary.ccursor.index {
+            self.mention = None;
+            return;
+        }
+        let caret = range.primary.ccursor.index;
+        let next = mention_at(&self.input, caret);
+        if next.as_ref() != self.mention.as_ref() {
+            self.mention_index = 0;
+        }
+        self.mention = next;
+    }
+
+    /// Keyboard control for the mention list. Runs **before** the text field so
+    /// Enter/Tab/arrows drive the list instead of inserting text.
+    fn mention_keyboard(&mut self, ctx: &egui::Context) {
+        let (up, down, accept, close) = ctx.input_mut(|i| {
+            let up = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp);
+            let down = i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown);
+            let accept = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+            let close = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            (up, down, accept, close)
+        });
+        if close {
+            self.mention = None;
+            return;
+        }
+        if !(up || down || accept) {
+            return;
+        }
+        let items = self.mention_results();
+        if items.is_empty() {
+            return;
+        }
+        if down {
+            self.mention_index = (self.mention_index + 1) % items.len();
+        }
+        if up {
+            self.mention_index = self.mention_index.checked_sub(1).unwrap_or(items.len() - 1);
+        }
+        if accept {
+            self.accept_mention(ctx, &items);
+        }
+    }
+
+    /// Insert the highlighted mention, replacing the typed token.
+    fn accept_mention(&mut self, ctx: &egui::Context, items: &[MentionItem]) {
+        let Some(mention) = self.mention.clone() else {
+            return;
+        };
+        if items.is_empty() {
+            self.mention = None;
+            return;
+        }
+        let index = self.mention_index.min(items.len() - 1);
+        let (text, caret) = apply_mention(&self.input, &mention, &items[index].insert);
+        self.input = text;
+        self.mention = None;
+        self.mention_index = 0;
+        if let Some(id) = self.composer_input_id {
+            if let Some(mut state) = egui::widgets::text_edit::TextEditState::load(ctx, id) {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(caret),
+                    )));
+                state.store(ctx, id);
+            }
+        }
+    }
+
+    /// The floating mention list, anchored just above the composer input.
+    fn mention_menu(&mut self, ctx: &egui::Context) {
+        if self.mention.is_none() {
+            return;
+        }
+        let Some(anchor) = self.mention_input_rect else {
+            return;
+        };
+        let items = self.mention_results();
+        if items.is_empty() {
+            return;
+        }
+        let selected = self.mention_index.min(items.len() - 1);
+        let width = 420.0_f32.min(anchor.width().max(260.0));
+        let mut chosen: Option<usize> = None;
+        egui::Area::new(egui::Id::new("composer-mention"))
+            .order(egui::Order::Foreground)
+            .movable(false)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(anchor.left_top() - egui::vec2(0.0, 6.0))
+            .show(ctx, |ui| {
+                ui.set_min_width(width);
+                ui.set_max_width(width);
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                for (index, item) in items.iter().enumerate() {
+                                    if mention_row(ui, item, index == selected).clicked() {
+                                        chosen = Some(index);
+                                    }
+                                }
+                            });
+                    });
+            });
+        if let Some(index) = chosen {
+            self.mention_index = index;
+            self.accept_mention(ctx, &items);
+        }
+    }
+
     fn composer(&mut self, ui: &mut egui::Ui, compact: bool) {
         self.paste_image_if_available(ui.ctx());
+        // The mention list owns the keyboard while it is open, so it runs before
+        // the text field.
+        if self.mention.is_some() {
+            self.mention_keyboard(ui.ctx());
+        }
         egui::Frame::NONE
             .fill(theme::PANEL_ALT)
             .corner_radius(egui::CornerRadius::same(14))
@@ -8505,17 +8815,19 @@ impl RushApp {
                     }
                     ui.add_space(4.0);
                 }
-                let input_response = ui.add(
-                    egui::TextEdit::multiline(&mut self.input)
-                        .frame(false)
-                        // One font, one size across the whole composer. No
-                        // placeholder: the field starts empty by default.
-                        .font(egui::FontId::proportional(14.0))
-                        .text_color(theme::TEXT)
-                        .desired_rows(if compact { 2 } else { 3 })
-                        .desired_width(f32::INFINITY),
-                );
+                let input_output = egui::TextEdit::multiline(&mut self.input)
+                    .frame(false)
+                    // One font, one size across the whole composer. No
+                    // placeholder: the field starts empty by default.
+                    .font(egui::FontId::proportional(14.0))
+                    .text_color(theme::TEXT)
+                    .desired_rows(if compact { 2 } else { 3 })
+                    .desired_width(f32::INFINITY)
+                    .show(ui);
+                let input_response = input_output.response;
                 self.composer_input_id = Some(input_response.id);
+                self.mention_input_rect = Some(input_response.rect);
+                self.update_mention(input_output.cursor_range.as_ref());
                 if std::env::var_os("RUSH_DEMO_FOCUS_COMPOSER").is_some() {
                     input_response.request_focus();
                 }
@@ -11226,6 +11538,9 @@ impl RushApp {
 impl eframe::App for RushApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let frame_start = Instant::now();
+        // The composer re-sets this while it draws; if the composer isn't on
+        // screen this frame, the mention popup must not linger at a stale spot.
+        self.mention_input_rect = None;
         // Record the first-frame startup time (main sets `BOOT` at entry). Written
         // to `<config>/startup_ms.txt` so the harness can read it deterministically.
         if !self.startup_logged {
@@ -11470,6 +11785,7 @@ impl eframe::App for RushApp {
         self.palette(ctx);
         self.model_menu(ctx);
         self.effort_menu(ctx);
+        self.mention_menu(ctx);
         self.completion_popup(ctx);
         self.references_window(ctx);
         self.workspace_symbols_window(ctx);
@@ -16338,6 +16654,30 @@ mod tests {
             "expected a single turn footer, got {footers:?}"
         );
         assert!(footers[0].contains("claude-sonnet-4-5"), "{:?}", footers[0]);
+    }
+
+    #[test]
+    fn mention_at_finds_the_token_under_the_caret() {
+        // "@th" typed at the end of a sentence.
+        let mention = mention_at("look at @th", 11).expect("a mention");
+        assert_eq!((mention.start, mention.end), (8, 11));
+        assert_eq!(mention.query, "th");
+        // A bare "@" is a mention with an empty query.
+        assert_eq!(mention_at("@", 1).unwrap().query, "");
+        // A path with slashes stays a single token.
+        assert_eq!(mention_at("x @src/a.rs", 11).unwrap().query, "src/a.rs");
+        // Not triggered right after a word character.
+        assert!(mention_at("mail@x", 6).is_none());
+        // Whitespace ends the token before the caret.
+        assert!(mention_at("@a b", 4).is_none());
+    }
+
+    #[test]
+    fn apply_mention_replaces_the_token_and_moves_the_caret() {
+        let mention = mention_at("look at @th", 11).unwrap();
+        let (text, caret) = apply_mention("look at @th", &mention, "@src/theme.rs");
+        assert_eq!(text, "look at @src/theme.rs ");
+        assert_eq!(caret, text.chars().count());
     }
 
     #[test]

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **`@file` / `@symbol` mentions in the composer** — typing `@` opens a popup of
+  matching project files and symbols (files first, then symbols from the code
+  map). Arrow keys move, **Enter/Tab** insert, **Esc** closes; selecting inserts
+  `@path` or `@path#Symbol` with a trailing space. The system prompt tells the
+  agent that a leading `@` names an exact file/symbol to inspect with
+  `read_file` / `search_symbols` / `read_symbol`, so you get precise context
+  without attaching a whole file. `RUSH_DEMO_MENTION` seeds the popup.
+
 ### Changed
 
 - **Plan moved above the composer** — the task plan is now a **collapsed strip

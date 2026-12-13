@@ -94,7 +94,10 @@ fn agent_system_prompt(
          multi-step work, first record a plan with the `todo_write` tool (one step \
          in_progress at a time) and update it as you complete each step. You can hand a \
          self-contained chunk of work to a sub-agent with the `task` tool. When you need to \
-         find code, prefer `search_symbols` + `read_symbol` over reading whole files.",
+         find code, prefer `search_symbols` + `read_symbol` over reading whole files. \
+         Paths or symbols the user writes with a leading `@` (e.g. `@src/theme.rs` or \
+         `@src/theme.rs#apply`) name exact project files/symbols to inspect with `read_file`, \
+         `search_symbols` or `read_symbol`.",
     );
     if !skills.is_empty() {
         system.push_str(

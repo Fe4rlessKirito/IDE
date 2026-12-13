@@ -47,8 +47,8 @@ zip + optional NSIS installer, unsigned.
 
 **Known gaps this plan closes:** *(status as of the current release — most v0.1 gaps
 are now closed; this list is the live remainder, not the v0.1 snapshot.)*
-- Composer **`@file` / `@symbol` mentions** (active-file attach is done; selection,
-  a file picker and pasted text are not).
+- Composer **`@file` / `@symbol` mentions** are done (files + symbols, keyboard
+  nav); remaining: attach a **selection** or **pasted text** as context.
 - LSP: **completion `completionItem/resolve`**, **request cancellation**,
   **`$/progress`**, per-root (multi-root) servers, explicit restart/stop.
 - **Retry/failover UX** is done (live `Retrying` state + a retry chip); the

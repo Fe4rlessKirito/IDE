@@ -54,11 +54,12 @@ $shotSpecs = @(
     @{ Out = 'shot-image-preview.png'; Env = @{ RUSH_DEMO_IMAGE = '1'; RUSH_DEMO_IMAGE_PREVIEW = '1' }; Args = @() },
     @{ Out = 'shot-image-sent.png'; Env = @{ RUSH_DEMO_IMAGE_SENT = '1' }; Args = @() },
     @{ Out = 'shot-memory.png'; Env = @{ RUSH_DEMO_MEMORY = '1' }; Args = @() },
+    @{ Out = 'shot-mention.png'; Env = @{ RUSH_DEMO_FULL = '1'; RUSH_DEMO_MENTION = '1' }; Args = @() },
     @{ Out = 'shot-full.png'; Env = @{ RUSH_DEMO_FULL = '1' }; Args = @() }
 )
 
 $groups = @{
-    composer   = @('shot-composer-focus.png', 'shot-image-*.png')
+    composer   = @('shot-composer-focus.png', 'shot-image-*.png', 'shot-mention.png')
     images     = @('shot-image-*.png')
     models     = @('shot-model.png', 'shot-manage.png', 'shot-integrations*.png')
     onboarding = @('shot-agent-setup*.png')
