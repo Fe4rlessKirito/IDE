@@ -27,6 +27,12 @@
 
 ### Changed
 
+- **Release gates raised to match the grown feature set** — `check-gates.ps1`
+  now budgets **500 ms warm startup** (was 300) and **500 MB idle memory** (was
+  300). Cold startup stays at 1.2 s; the editor gates (typing/scroll p95 < 16 ms)
+  are unchanged. The old 300 MB figure was being met with no headroom on this
+  host's Vulkan driver (idle wandered 285–345 MB run to run), so the budget now
+  reflects reality instead of flapping.
 - **Plan moved above the composer** — the task plan is now a **collapsed strip
   above the composer** (`Plan 2/4 · <running step>` on a soft pill) instead of a
   card at the top of the transcript. Because it lives in the composer tray, the

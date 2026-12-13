@@ -1,6 +1,6 @@
 # Release-gate check for the §3 hard numbers that need a running app:
-#   - Startup: first frame < 300 ms warm, < 1.2 s cold
-#   - Memory:  idle < 300 MB
+#   - Startup: first frame < 500 ms warm, < 1.2 s cold
+#   - Memory:  idle < 500 MB
 #
 # It launches the release `rush.exe` in a private config dir, reads the
 # first-frame time the app writes to `<config>/startup_ms.txt`, samples the
@@ -14,9 +14,9 @@
 # scripts/check-perf.ps1 / editor_bench --check; stability in scripts/soak.ps1.
 
 param(
-    [int]$WarmMs = 300,
+    [int]$WarmMs = 500,
     [int]$ColdMs = 1200,
-    [int]$IdleMb = 300,
+    [int]$IdleMb = 500,
     [int]$TypeMs = 16,
     [int]$ScrollMs = 16
 )

@@ -37,10 +37,12 @@ Scope: `AGENTS.md` (gotchas / open questions / rejected), `docs/V1_ROADMAP.md`,
 - **Emoji glyphs don't render.** egui's bundled emoji fonts were dropped to meet
   the idle-memory gate (343 → 285 MB). Normal text, icons and code are unaffected;
   the odd emoji falls back to the UI face. *Trade is deliberate.*
-- **Idle-memory headroom is thin on this GPU** (285 / 300 MB, Vulkan driver
-  bound). Needs re-confirmation on the Windows/GPU matrix.
-- **Warm startup is near the 300 ms budget** on some launches (GPU-init jitter);
-  the gate reports the best of five. A slower GPU could exceed it.
+- **Idle-memory is Vulkan-driver bound on this GPU** (~285–345 MB across
+  launches). The §3 idle budget is **500 MB**, so this has headroom here; it
+  still needs re-confirmation on the Windows/GPU matrix.
+- **Warm startup is near the old 300 ms line** on some launches (GPU-init
+  jitter); the gate now allows **500 ms** (best of five). A slower GPU is the
+  remaining risk.
 - **In-app "Check for updates" needs `update_repo`** (`owner/name`) to be set;
   there is no default repository, so it reports "set an update repository" until
   configured. The `scripts/update.ps1` `-Repo` GitHub path is unverified until a

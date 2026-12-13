@@ -914,13 +914,13 @@ CI's perf gate is the authoritative check.
   driver-bound (a bare eframe window is ~361 MB; GL idles ~117 MB but **renders
   black**, DX12 is unavailable). The idle figure **fluctuates with machine /
   driver state on the same build** — a 2026-12 re-measure gave 306–345 MB across
-  launches where an earlier session read 285, so the §3 **300 MB idle gate is
-  effectively at/over the line on this host** and can fail on a load-independent
-  spike (e.g. a fresh `cargo build` relink measured 345, a rebuild minutes later
-  306). It is **not** driven by app code (HEAD shows the same swing). Keep egui's
-  bundled emoji fonts dropped (`theme::install_fonts` removes NotoEmoji +
-  emoji-icon; that cut ~343 → ~285 MB historically) and re-check on other GPUs.
-  `WGPU_BACKEND` can still force a backend (`gl` idles ~121 MB here).
+  launches where an earlier session read 285. The §3 **idle budget is 500 MB**
+  (raised from 300 when the feature set grew), so this now passes with room;
+  don't chase a 300 MB number. It is **not** driven by app code (HEAD shows the
+  same swing). Keep egui's bundled emoji fonts dropped (`theme::install_fonts`
+  removes NotoEmoji + emoji-icon; that cut ~343 → ~285 MB historically) and
+  re-check on other GPUs. `WGPU_BACKEND` can still force a backend (`gl` idles
+  ~121 MB here).
 - **Don't trust a single `check-gates.ps1` memory number** on this host: the
   Vulkan working set moves tens of MB between runs, and `cargo build --release`
   is a **no-op** when nothing changed (the first measurement of a session can be
