@@ -604,7 +604,9 @@ CI's perf gate is the authoritative check.
   `RUSH_DEMO_RETRY` seeds the chip.
 - **Path sandbox + agent revert.** Every file tool resolves its path through
   `safe_path` (`ide-agent::tools`), which lexically confines it to `ctx.root`
-  (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`. It then
+  (rejecting `..`/absolute escapes) and refuses `.git/` and `.env*`
+  **case-insensitively** (so `.GIT/hooks/pre-commit` can't slip past on Windows).
+  It then
   canonicalises the deepest **existing** ancestor so a symlink or Windows
   junction inside the workspace cannot point outside it (the non-existent tail
   of a new file is appended after the check). The `ChangeLedger` records each
@@ -910,11 +912,19 @@ CI's perf gate is the authoritative check.
   `target/release/deps/*ide_server*` too when config/DTO fields change.
 - **GPU backend memory (this host, AMD RX 7900)**: wgpu's **Vulkan** backend is
   driver-bound (a bare eframe window is ~361 MB; GL idles ~117 MB but **renders
-  black**, DX12 is unavailable). Idle memory is now **285 MB** (under the 300 MB
-  §3 gate) after **dropping egui's bundled emoji fonts** in `theme::install_fonts`
-  (NotoEmoji + emoji-icon; `fonts.font_data.remove(..)` + prune the families) —
-  that alone cut 343 → 285 MB. Headroom is thin; re-check on other GPUs. `WGPU_BACKEND`
-  can still force a backend.
+  black**, DX12 is unavailable). The idle figure **fluctuates with machine /
+  driver state on the same build** — a 2026-12 re-measure gave 306–345 MB across
+  launches where an earlier session read 285, so the §3 **300 MB idle gate is
+  effectively at/over the line on this host** and can fail on a load-independent
+  spike (e.g. a fresh `cargo build` relink measured 345, a rebuild minutes later
+  306). It is **not** driven by app code (HEAD shows the same swing). Keep egui's
+  bundled emoji fonts dropped (`theme::install_fonts` removes NotoEmoji +
+  emoji-icon; that cut ~343 → ~285 MB historically) and re-check on other GPUs.
+  `WGPU_BACKEND` can still force a backend (`gl` idles ~121 MB here).
+- **Don't trust a single `check-gates.ps1` memory number** on this host: the
+  Vulkan working set moves tens of MB between runs, and `cargo build --release`
+  is a **no-op** when nothing changed (the first measurement of a session can be
+  a stale exe). Take a few samples before calling a memory regression.
 - Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom

@@ -16781,6 +16781,35 @@ mod tests {
     }
 
     #[test]
+    fn diff_change_round_trips_through_apply_text_edits() {
+        // The outgoing range (`diff_change`) and the incoming applier
+        // (`apply_text_edits`) must agree, including on CRLF and astral chars.
+        let pairs = [
+            ("", "abc"),
+            ("abc", ""),
+            ("hello", "hello world"),
+            ("a\nb\nc\n", "a\nX\nc\n"),
+            ("line1\r\nline2", "line1\r\nchanged"),
+            ("café ☕", "cafe"),
+            ("a🌍b", "a🌍B"),
+            ("🌍🌍", "🌍"),
+            ("no change", "no change"),
+        ];
+        for (old, new) in pairs {
+            let Some(change) = diff_change(old, new) else {
+                assert_eq!(old, new, "diff_change returned None for a real change");
+                continue;
+            };
+            let edit = ide_lsp::TextEdit {
+                range: change.range,
+                new_text: change.text.clone(),
+            };
+            let applied = ide_lsp::apply_text_edits(old, &[edit]);
+            assert_eq!(applied, new, "round trip failed for {old:?} -> {new:?}");
+        }
+    }
+
+    #[test]
     fn tool_file_stats_counts_successful_edits_only() {
         let input = serde_json::json!({ "path": "a.rs", "old": "x", "new": "y\nz" });
         // A tool with no result yet (still running) claims nothing.

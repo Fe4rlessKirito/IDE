@@ -343,4 +343,44 @@ mod tests {
         assert_eq!(Language::from_path(Path::new("a.md")), Language::Markdown);
         assert_eq!(Language::from_path(Path::new("a.txt")), Language::Plain);
     }
+
+    #[test]
+    fn fuzzed_text_highlights_without_panicking() {
+        // Deterministic xorshift over a soup of quotes, comments, numbers and
+        // multi-byte chars; the tokenizer must never slice mid-character.
+        let mut state = 0x0123_4567_89ab_cdefu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let alphabet: Vec<char> = "fn let // /* */ \"'`0x1F_9aé布中\\\n\t {}[]()<>:=+-*#"
+            .chars()
+            .collect();
+        for language in [
+            Language::Rust,
+            Language::Json,
+            Language::Toml,
+            Language::Markdown,
+            Language::Plain,
+        ] {
+            for _ in 0..200 {
+                let len = (next() % 300) as usize;
+                let text: String = (0..len)
+                    .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                    .collect();
+                let job = highlight(&text, language);
+                // Every section must reference a valid byte range.
+                for section in &job.sections {
+                    assert!(
+                        section.byte_range.start <= section.byte_range.end,
+                        "bad section range {:?}",
+                        section.byte_range
+                    );
+                    assert!(section.byte_range.end <= text.len());
+                }
+            }
+        }
+    }
 }

@@ -90,6 +90,24 @@
 
 ### Fixed
 
+- **Hardening pass — four crashes / corruptions found and fixed:**
+  - **LSP `percent_decode` panicked on a malformed URI** — a `file://` URI with a
+    `%` followed by a multi-byte char (e.g. `%aé`) sliced the string mid-character
+    and panicked the language-server thread. Decoding now works on bytes.
+  - **LSP `Content-Length` was trusted** — a bogus enormous header (e.g.
+    `18446744073709551615`) made the client allocate gigabytes and abort. Framing
+    now rejects anything over a 64 MiB cap.
+  - **`apply_text_edits` treated the LSP UTF-16 column as a char index** — on a
+    line containing an astral char (emoji, some CJK), applying a completion /
+    format / rename edit landed one position early and corrupted the buffer.
+    Positions are now decoded from UTF-16 units.
+  - **Path sandbox was case-sensitive for `.git` / `.env`** — on Windows'
+    case-insensitive filesystem, `.GIT/hooks/pre-commit` or `.ENV` slipped past
+    the deny list; the check is now case-insensitive.
+  Round-trip and fuzz tests cover all four (LSP edit apply/round-trip, framing,
+  URI decode, path sandbox), plus new random-input fuzz tests for the VT terminal
+  emulator, the diff engine, the highlighter, the symbol scanners and the memory
+  parser.
 - **Tool-row `+A -R` counts are honest** — a row now shows line counts only when
   the edit **succeeded** (a failed or denied write claims nothing), and
   `replace_in_file` multiplies by the occurrence count it reported, so an

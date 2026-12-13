@@ -1319,4 +1319,47 @@ mod tests {
             matches!(self, PreferenceAdd::Added)
         }
     }
+
+    #[test]
+    fn fuzzed_markdown_never_panics() {
+        // Deterministic xorshift over a token soup full of brackets, fences and
+        // sentinels, so the link/frontmatter/section parsers see adversarial
+        // input.
+        let mut state = 0xfeed_face_cafe_bee5u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let pieces = [
+            "[[",
+            "]]",
+            "|",
+            "#",
+            "##",
+            "Notes",
+            "---",
+            "\n",
+            "```",
+            "`",
+            " ",
+            "<-- members -->",
+            "<-- hubs -->",
+            "hubs: [",
+            "]",
+            "é",
+            "布",
+        ];
+        for _ in 0..500 {
+            let words = (next() % 30) as usize;
+            let text: String = (0..words)
+                .map(|_| pieces[(next() % pieces.len() as u64) as usize])
+                .collect();
+            let _ = links_in(&text);
+            let _ = split_frontmatter(&text);
+            let _ = with_members_section(&text, &[]);
+            let _ = strip_member_section(&text);
+        }
+    }
 }

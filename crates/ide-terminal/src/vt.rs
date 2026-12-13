@@ -710,4 +710,54 @@ mod tests {
         assert_eq!(screen.cols(), 20);
         assert_eq!(screen.rows(), 4);
     }
+
+    #[test]
+    fn fuzzed_bytes_never_panic_and_keep_the_grid_valid() {
+        // Deterministic xorshift so a failure is reproducible.
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        // A pile of hostile control sequences, including out-of-range params and
+        // editing operations at the grid edges.
+        let hostile: &[u8] = b"\x1b[999;999H\x1b[999L\x1b[999M\x1b[999X\x1b[999P\x1b[999@\
+            \x1b[?25l\x1b[38;5;999;48;2;9;9;9m\x1b[0m\x1bM\x1bD\x1bE\x1b[999A\x1b[999B\
+            \x1b[999C\x1b[999D\x1b[2J\x1b[1K\x1b[2K\x1b[0J\x1b[999;1H";
+        for round in 0..120 {
+            let cols = 1 + (next() % 14) as usize;
+            let rows = 1 + (next() % 7) as usize;
+            let mut screen = Screen::new(cols, rows);
+            let mut bytes = Vec::with_capacity(4096);
+            for _ in 0..4000 {
+                bytes.push((next() & 0xff) as u8);
+            }
+            screen.feed(&bytes);
+            screen.feed(hostile);
+            screen.feed("héllo 布 🌍\r\n".as_bytes());
+
+            assert_eq!(screen.cols(), cols);
+            assert_eq!(screen.rows(), rows);
+            let (row, col) = screen.cursor();
+            assert!(
+                row < rows && col < cols,
+                "round {round}: cursor {row},{col} out of {rows}x{cols}"
+            );
+            // Every absolute row must render without panicking, at the requested
+            // width.
+            for abs in 0..screen.total_rows() {
+                assert_eq!(screen.row_cells(abs).len(), cols);
+            }
+            // Both shrinking and growing are safe.
+            screen.resize(1, 1);
+            let (row, col) = screen.cursor();
+            assert!(row < 1 && col < 1);
+            screen.resize(200, 50);
+            screen.resize(3, 2);
+            let (row, col) = screen.cursor();
+            assert!(row < 2 && col < 3);
+        }
+    }
 }

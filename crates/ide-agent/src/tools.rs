@@ -327,9 +327,11 @@ fn safe_path(root: &Path, relative: &str) -> Result<PathBuf, ToolError> {
         )));
     }
     // Refuse VCS internals and obvious secret files even inside the root.
+    // Case-insensitive so Windows' case-insensitive filesystem can't be used to
+    // sneak past (`.GIT/hooks/pre-commit`, `.Env`).
     for component in normalized.components() {
         if let Component::Normal(name) = component {
-            let name = name.to_string_lossy();
+            let name = name.to_string_lossy().to_ascii_lowercase();
             if name == ".git" {
                 return Err(ToolError::Failed(format!(
                     "path `{relative}` is inside .git"
@@ -1486,6 +1488,19 @@ mod tests {
         assert!(safe_path(&root, ".env.local").is_err());
         assert!(safe_path(&root, "src/env.rs").is_ok());
         assert!(safe_path(&root, "environment.md").is_ok());
+    }
+
+    #[test]
+    fn rejects_git_and_secret_paths_case_insensitively() {
+        // Windows' filesystem is case-insensitive, so `.GIT`/`.ENV` map to the
+        // protected names and must be refused too.
+        let root = std::env::temp_dir().join("rush-root");
+        assert!(safe_path(&root, ".GIT/hooks/pre-commit").is_err());
+        assert!(safe_path(&root, "Sub/.Git/HEAD").is_err());
+        assert!(safe_path(&root, ".ENV").is_err());
+        assert!(safe_path(&root, ".Env.Local").is_err());
+        // A normal file whose name merely contains the text is still fine.
+        assert!(safe_path(&root, "src/git.rs").is_ok());
     }
 
     #[test]

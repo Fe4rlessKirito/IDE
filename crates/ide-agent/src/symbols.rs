@@ -1823,4 +1823,36 @@ var Default = Item{}
 
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn fuzzed_source_scans_without_panicking() {
+        // Deterministic xorshift; a mix of code-ish tokens and junk so the
+        // brace/indent matchers see unbalanced and nested input.
+        let mut state = 0xdead_beef_1234_5678u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let alphabet: Vec<char> =
+            "fn struct impl {}()[]<>,:=;\n\t \"'#/*`\\abcXYZ._asyncawaitdefclass"
+                .chars()
+                .collect();
+        for lang in [Lang::Rust, Lang::TypeScript, Lang::Python, Lang::Go] {
+            for _ in 0..300 {
+                let len = (next() % 400) as usize;
+                let text: String = (0..len)
+                    .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                    .collect();
+                // Reaching here without a panic is the assertion; the symbol
+                // ranges should still look sane.
+                let symbols = scan_source(&text, "f.rs", lang);
+                for symbol in &symbols {
+                    assert!(symbol.line <= text.lines().count() + 1);
+                    assert!(symbol.end_line >= symbol.line);
+                }
+            }
+        }
+    }
 }

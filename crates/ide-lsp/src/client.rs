@@ -870,7 +870,19 @@ fn char_offset(chars: &[char], position: Position) -> usize {
         }
         index += 1;
     }
-    (index + position.character as usize).min(chars.len())
+    // `position.character` is a UTF-16 code-unit offset, not a char count. An
+    // astral char (emoji, some CJK) is two units, so counting chars would land
+    // one position early for every one before the edit point. Consume chars
+    // until their `len_utf16` adds up, and stop at the end of the line.
+    let mut units = 0u32;
+    while index < chars.len() && units < position.character {
+        if chars[index] == '\n' {
+            break;
+        }
+        units += chars[index].len_utf16() as u32;
+        index += 1;
+    }
+    index
 }
 
 #[cfg(test)]
@@ -882,6 +894,26 @@ mod tests {
         let result =
             LspClient::spawn("definitely-not-a-real-lsp-binary-rush", &[], "file:///tmp").await;
         assert!(result.is_err(), "a missing server should error, not hang");
+    }
+
+    #[test]
+    fn applies_edits_with_utf16_positions_after_astral_chars() {
+        // '🌍' is one char but two UTF-16 units, so 'b' sits at character 3.
+        let text = "a🌍b";
+        let edits = vec![TextEdit {
+            range: Range {
+                start: Position {
+                    line: 0,
+                    character: 3,
+                },
+                end: Position {
+                    line: 0,
+                    character: 4,
+                },
+            },
+            new_text: "B".into(),
+        }];
+        assert_eq!(apply_text_edits(text, &edits), "a🌍B");
     }
 
     #[test]

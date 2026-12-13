@@ -389,4 +389,33 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn fuzzed_text_pairs_diff_and_render_without_panicking() {
+        // Deterministic xorshift.
+        let mut state = 0x0bad_c0de_dead_beefu64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let alphabet = ['a', 'b', '\n', ' ', 'é', '布'];
+        let make = |next: &mut dyn FnMut() -> u64| {
+            let len = (next() % 60) as usize;
+            (0..len)
+                .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                .collect::<String>()
+        };
+        for _ in 0..400 {
+            let before = make(&mut next);
+            let after = make(&mut next);
+            let hunks = diff_hunks(&before, &after);
+            // Rendering must also be safe, including for every hunk.
+            for hunk in &hunks {
+                let _ = render_hunk(&before, hunk, 3);
+                let _ = render_hunk_side_by_side(&before, hunk, 3);
+            }
+        }
+    }
 }

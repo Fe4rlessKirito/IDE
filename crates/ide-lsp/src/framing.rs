@@ -2,6 +2,10 @@
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
+/// Refuse to allocate for an absurd `Content-Length` (a buggy or hostile server
+/// must not be able to OOM the client with a bogus header).
+const MAX_CONTENT_LENGTH: usize = 64 * 1024 * 1024;
+
 /// Encode one message body as a framed LSP packet.
 pub fn encode(body: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 32);
@@ -28,6 +32,12 @@ where
             let Some(len) = content_length else {
                 continue;
             };
+            if len > MAX_CONTENT_LENGTH {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("lsp content-length {len} exceeds the {MAX_CONTENT_LENGTH} cap"),
+                ));
+            }
             let mut buf = vec![0u8; len];
             reader.read_exact(&mut buf).await?;
             return Ok(Some(String::from_utf8_lossy(&buf).into_owned()));
@@ -93,5 +103,34 @@ mod tests {
     fn header_name_is_case_insensitive() {
         // Covered indirectly by the parser; this documents the intent.
         assert!("content-length".eq_ignore_ascii_case("Content-Length"));
+    }
+
+    #[tokio::test]
+    async fn rejects_an_absurd_content_length_without_allocating() {
+        // A value that parses as a usize but is far too big must error, not try
+        // to allocate gigabytes.
+        let packet = b"Content-Length: 18446744073709551615\r\n\r\n";
+        let mut reader = BufReader::new(&packet[..]);
+        let err = read_message(&mut reader).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+        // One just over the cap is rejected too.
+        let over = format!("Content-Length: {}\r\n\r\n", 64 * 1024 * 1024 + 1);
+        let mut reader = BufReader::new(over.as_bytes());
+        assert!(read_message(&mut reader).await.is_err());
+
+        // A number too big to even parse is treated as "no length" and EOFs
+        // cleanly rather than allocating.
+        let packet = b"Content-Length: 99999999999999999999\r\n\r\n";
+        let mut reader = BufReader::new(&packet[..]);
+        assert_eq!(read_message(&mut reader).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_missing_content_length_header_keeps_waiting_then_eofs() {
+        // Blank line with no length, then EOF: clean None, no panic.
+        let packet = b"\r\n";
+        let mut reader = BufReader::new(&packet[..]);
+        assert_eq!(read_message(&mut reader).await.unwrap(), None);
     }
 }

@@ -768,9 +768,11 @@ fn percent_decode(input: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
+        // Work on bytes, never slicing the `&str`: a malformed sequence such as
+        // `%a<multibyte>` would otherwise split a UTF-8 char and panic.
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = &input[index + 1..index + 3];
-            if let Ok(value) = u8::from_str_radix(hex, 16) {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+            if let Some(value) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
                 out.push(value);
                 index += 3;
                 continue;
@@ -849,6 +851,22 @@ mod tests {
         let uri = "file:///C%3A/Users/a%20b/main.rs";
         let path = uri_to_path(uri).unwrap();
         assert_eq!(path_key(&path), "c:/users/a b/main.rs");
+    }
+
+    #[test]
+    fn percent_decode_tolerates_malformed_and_multibyte_input() {
+        // A `%` immediately followed by a multi-byte char must not panic (it used
+        // to slice the string mid-character); since `a`+first byte of `é` is not
+        // valid hex, the `%` is kept verbatim.
+        assert_eq!(percent_decode("%aé"), "%aé");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz"), "%zz");
+        assert_eq!(percent_decode("%41%42"), "AB");
+        assert_eq!(percent_decode(""), "");
+        // A lone `%` at the very end is left as-is.
+        assert_eq!(percent_decode("x%"), "x%");
+        // Invalid UTF-8 from a valid-looking escape becomes the replacement char.
+        assert_eq!(percent_decode("%FF"), "\u{FFFD}");
     }
 
     #[test]
