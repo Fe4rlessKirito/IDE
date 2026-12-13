@@ -67,6 +67,10 @@
 
 ### Fixed
 
+- **Tool-row `+A -R` counts are honest** — a row now shows line counts only when
+  the edit **succeeded** (a failed or denied write claims nothing), and
+  `replace_in_file` multiplies by the occurrence count it reported, so an
+  `all: true` replace over several matches adds up instead of counting one block.
 - **Demo tool-row links pointed at a file the demo project didn't have** — the
   `RUSH_DEMO_FULL` transcript's `Read`/`Edited` rows referenced
   `crates/ide-gui/src/theme.rs`, so clicking them reported `can't open …`. The

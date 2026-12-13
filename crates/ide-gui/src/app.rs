@@ -13223,7 +13223,7 @@ fn tool_row(
 ) {
     let (verb, target) = describe_tool(name, input);
     let icon = icons::Icon::for_file(&target);
-    let stats = tool_file_stats(name, input);
+    let stats = tool_file_stats(name, input, results.get(id));
     // File-touching tools let the target be clicked to open it in the editor.
     let is_file = matches!(
         name,
@@ -13290,21 +13290,47 @@ fn tool_row(
     }
 }
 
-/// `(added, removed)` line counts for file-editing tools, from their input.
-fn tool_file_stats(name: &str, input: &serde_json::Value) -> Option<(usize, usize)> {
+/// `(added, removed)` line counts for file-editing tools.
+///
+/// Counts come from the tool's own input, but two refinements keep them honest:
+/// a row only claims a line change when the edit **succeeded** (a failed or
+/// denied write shows nothing), and `replace_in_file` multiplies by the
+/// occurrence count the tool reported, so `all: true` over several matches adds
+/// up instead of counting one block.
+fn tool_file_stats(
+    name: &str,
+    input: &serde_json::Value,
+    result: Option<&(String, bool)>,
+) -> Option<(usize, usize)> {
+    let (content, is_error) = result?;
+    if *is_error {
+        return None;
+    }
     let lines = |text: &str| text.lines().count();
     match name {
         "write_file" => {
-            let content = input.get("content").and_then(|v| v.as_str())?;
-            Some((lines(content), 0))
+            let body = input.get("content").and_then(|v| v.as_str())?;
+            Some((lines(body), 0))
         }
         "replace_in_file" => {
             let old = input.get("old").and_then(|v| v.as_str())?;
             let new = input.get("new").and_then(|v| v.as_str())?;
-            Some((lines(new), lines(old)))
+            let count = replaced_occurrences(content).unwrap_or(1).max(1);
+            Some((lines(new) * count, lines(old) * count))
         }
         _ => None,
     }
+}
+
+/// The occurrence count a `replace_in_file` result reported:
+/// `replaced 3 occurrence(s) in …` → `3`.
+fn replaced_occurrences(result: &str) -> Option<usize> {
+    result
+        .strip_prefix("replaced ")?
+        .split_once(' ')?
+        .0
+        .parse()
+        .ok()
 }
 
 /// A short, human label for the tool kind used in the `Used N …` header.
@@ -15400,6 +15426,11 @@ fn demo_transcript() -> Vec<Message> {
         name: name.to_string(),
         input: serde_json::json!({ "path": path }),
     };
+    let call_edit = |name: &str, path: &str, old: &str, new: &str| ContentBlock::ToolUse {
+        id: ToolCallId(format!("call_{name}")),
+        name: name.to_string(),
+        input: serde_json::json!({ "path": path, "old": old, "new": new }),
+    };
     let result = |name: &str, body: &str| Message {
         role: Role::Tool,
         content: vec![ContentBlock::ToolResult {
@@ -15437,7 +15468,12 @@ fn demo_transcript() -> Vec<Message> {
                 ContentBlock::Text {
                     text: "Applied the palette and radii.".into(),
                 },
-                call("replace_in_file", "src/theme.rs"),
+                call_edit(
+                    "replace_in_file",
+                    "src/theme.rs",
+                    "PANEL",
+                    "ELEVATED",
+                ),
             ],
             meta: Some(MessageMeta {
                 model: Some("claude-sonnet-4-5".into()),
@@ -15446,7 +15482,10 @@ fn demo_transcript() -> Vec<Message> {
                 output_tokens: 96,
             }),
         },
-        result("replace_in_file", "replaced 3 occurrence(s) in src/theme.rs"),
+        result(
+            "replace_in_file",
+            "replaced 3 occurrence(s) in src/theme.rs",
+        ),
         Message::text(
             Role::Assistant,
             "Done. Restyled the theme, tabs, status bar, and the agent panel; approval and mode controls are wired.",
@@ -16299,6 +16338,39 @@ mod tests {
             "expected a single turn footer, got {footers:?}"
         );
         assert!(footers[0].contains("claude-sonnet-4-5"), "{:?}", footers[0]);
+    }
+
+    #[test]
+    fn tool_file_stats_counts_successful_edits_only() {
+        let input = serde_json::json!({ "path": "a.rs", "old": "x", "new": "y\nz" });
+        // A tool with no result yet (still running) claims nothing.
+        assert_eq!(tool_file_stats("replace_in_file", &input, None), None);
+        // A failed edit claims nothing either.
+        let err = ("substring not found".to_string(), true);
+        assert_eq!(tool_file_stats("replace_in_file", &input, Some(&err)), None);
+        // One match: two lines added, one removed.
+        let ok = ("replaced 1 occurrence(s) in a.rs".to_string(), false);
+        assert_eq!(
+            tool_file_stats("replace_in_file", &input, Some(&ok)),
+            Some((2, 1))
+        );
+        // `all` over three matches multiplies the replaced block.
+        let many = ("replaced 3 occurrence(s) in a.rs".to_string(), false);
+        assert_eq!(
+            tool_file_stats("replace_in_file", &input, Some(&many)),
+            Some((6, 3))
+        );
+        // A write adds its lines and removes none.
+        let write = serde_json::json!({ "path": "b.rs", "content": "a\nb\nc" });
+        let ok = ("wrote 5 bytes to b.rs".to_string(), false);
+        assert_eq!(
+            tool_file_stats("write_file", &write, Some(&ok)),
+            Some((3, 0))
+        );
+        // Reads carry no line stats.
+        let read = serde_json::json!({ "path": "a.rs" });
+        let ok = ("contents".to_string(), false);
+        assert_eq!(tool_file_stats("read_file", &read, Some(&ok)), None);
     }
 
     #[test]

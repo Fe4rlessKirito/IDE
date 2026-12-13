@@ -231,8 +231,9 @@ CI's perf gate is the authoritative check.
   An assistant turn renders, in order: a collapsible **`Thought <t>s`** block
   (the model's reasoning, `MessageMeta::reasoning`), the Markdown text, one
   **`Used N  Read, Edit`** collapsible grouping that step's tool calls (each row:
-  icon, verb, target, and `+A -R` for `write_file`/`replace_in_file` from their
-  input; result on hover), and a **`model · time · tok/s`** footer. A file
+  icon, verb, target, and `+A -R` for `write_file`/`replace_in_file` — only when
+  the edit succeeded, and scaling with the occurrence count for an `all: true`
+  replace; result on hover), and a **`model · time · tok/s`** footer. A file
   tool's **target is clickable** and opens that file in the editor (project-relative).
   The footer appears **only on the turn's final assistant message** — the
   intermediate steps of the tool loop stay clean. Both the
