@@ -785,6 +785,9 @@ pub struct RushApp {
     diagnostics: HashMap<String, FileDiagnostics>,
     /// Human-readable LSP status (server ready / failed).
     lsp_status: Option<String>,
+    /// A `$/progress` text from the server (e.g. "Indexing 42%"), shown in the
+    /// editor header while the server works.
+    lsp_progress: Option<String>,
     /// When the active buffer last changed, for debounced sync.
     lsp_dirty_at: Option<Instant>,
     /// Files already sent to the server with `didOpen`.
@@ -810,6 +813,10 @@ pub struct RushApp {
     code_actions: Vec<ide_lsp::CodeAction>,
     code_actions_open: bool,
     completion_request: Option<u64>,
+    /// An in-flight `completionItem/resolve`: `(request id, item index)`.
+    completion_resolve: Option<(u64, usize)>,
+    /// The completion row the pointer is over, to trigger a resolve on change.
+    completion_hovered: Option<usize>,
     hover_text: Option<String>,
     completion_items: Vec<ide_lsp::CompletionItem>,
     /// Screen rect of the editor body, for positioning the completion popup.
@@ -1209,6 +1216,7 @@ impl RushApp {
             lsp_root: None,
             diagnostics: HashMap::new(),
             lsp_status: None,
+            lsp_progress: None,
             lsp_dirty_at: None,
             lsp_opened: HashSet::new(),
             lsp_synced: HashMap::new(),
@@ -1228,6 +1236,8 @@ impl RushApp {
             code_actions: Vec::new(),
             code_actions_open: false,
             completion_request: None,
+            completion_resolve: None,
+            completion_hovered: None,
             hover_text: None,
             completion_items: Vec::new(),
             editor_rect: None,
@@ -2687,7 +2697,11 @@ impl RushApp {
                     self.diagnostics
                         .insert(path_key(&path), FileDiagnostics { path, items });
                 }
-                LspUpdate::Status(status) => self.lsp_status = Some(status),
+                LspUpdate::Status(status) => {
+                    self.lsp_status = Some(status);
+                    self.lsp_progress = None;
+                }
+                LspUpdate::Progress(text) => self.lsp_progress = text,
                 LspUpdate::Failed { language, message } => {
                     self.lsp_status = Some(format!("{language}: {message}"));
                 }
@@ -2751,10 +2765,30 @@ impl RushApp {
                 LspUpdate::Completion { id, items } => {
                     if self.completion_request == Some(id) {
                         self.completion_request = None;
+                        self.completion_resolve = None;
+                        self.completion_hovered = None;
                         if items.is_empty() {
                             self.status = "no completions".into();
                         }
                         self.completion_items = items;
+                    }
+                }
+                LspUpdate::CompletionResolved {
+                    id,
+                    index,
+                    documentation,
+                    detail,
+                } => {
+                    if self.completion_resolve == Some((id, index)) {
+                        self.completion_resolve = None;
+                        if let Some(item) = self.completion_items.get_mut(index) {
+                            if item.documentation.is_none() {
+                                item.documentation = documentation;
+                            }
+                            if item.detail.is_none() {
+                                item.detail = detail;
+                            }
+                        }
                     }
                 }
                 LspUpdate::SignatureHelp { id, signatures } => {
@@ -2999,6 +3033,23 @@ impl RushApp {
         }
     }
 
+    /// Resolve a completion row's extra detail/documentation lazily, once the
+    /// pointer rests on it.
+    fn request_completion_resolve(&mut self, index: usize) {
+        let Some(item) = self.completion_items.get(index).cloned() else {
+            return;
+        };
+        if item.data.is_none() {
+            return;
+        }
+        self.lsp_request_id += 1;
+        let id = self.lsp_request_id;
+        self.completion_resolve = Some((id, index));
+        if let Some(lsp) = self.lsp.as_ref() {
+            lsp.resolve_completion(id, index, item);
+        }
+    }
+
     fn request_signature(&mut self) {
         let Some(index) = self.active_file else {
             return;
@@ -3079,6 +3130,8 @@ impl RushApp {
         self.pending_caret = Some(new_caret);
         self.completion_items.clear();
         self.completion_request = None;
+        self.completion_resolve = None;
+        self.completion_hovered = None;
         self.lsp_dirty_at = Some(Instant::now());
     }
 
@@ -3092,6 +3145,7 @@ impl RushApp {
         };
         let pos = rect.left_top() + egui::vec2(28.0, 24.0);
         let mut chosen: Option<usize> = None;
+        let mut hovered: Option<usize> = None;
         let mut dismiss = false;
         egui::Area::new(egui::Id::new("completion-popup"))
             .order(egui::Order::Foreground)
@@ -3108,12 +3162,16 @@ impl RushApp {
                         ui.set_max_height(260.0);
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for (index, item) in self.completion_items.iter().enumerate() {
-                                if completion_row_detail(
+                                let response = completion_row_detail(
                                     ui,
                                     &item.label,
                                     item.detail.as_deref(),
                                     item.documentation.as_deref(),
-                                ) {
+                                );
+                                if response.hovered() {
+                                    hovered = Some(index);
+                                }
+                                if response.clicked() {
                                     chosen = Some(index);
                                 }
                             }
@@ -3123,6 +3181,14 @@ impl RushApp {
                     dismiss = true;
                 }
             });
+        // Resolve extra documentation for a row on first hover (servers that mark
+        // items with `data` defer it to `completionItem/resolve`).
+        if hovered != self.completion_hovered {
+            self.completion_hovered = hovered;
+            if let Some(index) = hovered {
+                self.request_completion_resolve(index);
+            }
+        }
         if let Some(index) = chosen {
             let insert = self.completion_items[index].insert_text.clone();
             self.apply_completion(&insert);
@@ -3130,6 +3196,8 @@ impl RushApp {
         if dismiss {
             self.completion_items.clear();
             self.completion_request = None;
+            self.completion_resolve = None;
+            self.completion_hovered = None;
         }
     }
 
@@ -7057,6 +7125,13 @@ impl RushApp {
             if large_file {
                 ui.label(
                     egui::RichText::new("· large file (plain)")
+                        .color(theme::MUTED)
+                        .size(10.5),
+                );
+            }
+            if let Some(progress) = &self.lsp_progress {
+                ui.label(
+                    egui::RichText::new(format!("· {progress}"))
                         .color(theme::MUTED)
                         .size(10.5),
                 );
@@ -14881,13 +14956,13 @@ fn completion_row(ui: &mut egui::Ui, label: &str) -> bool {
 }
 
 /// A completion row with an optional type `detail` (right-aligned) and hover
-/// documentation.
+/// documentation. Returns the row's response for click/hover handling.
 fn completion_row_detail(
     ui: &mut egui::Ui,
     label: &str,
     detail: Option<&str>,
     docs: Option<&str>,
-) -> bool {
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
     if response.hovered() {
@@ -14912,8 +14987,8 @@ fn completion_row_detail(
         );
     }
     match docs.filter(|docs| !docs.is_empty()) {
-        Some(docs) => response.on_hover_text(docs).clicked(),
-        None => response.clicked(),
+        Some(docs) => response.on_hover_text(docs),
+        None => response,
     }
 }
 

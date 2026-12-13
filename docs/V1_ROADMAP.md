@@ -49,8 +49,9 @@ zip + optional NSIS installer, unsigned.
 are now closed; this list is the live remainder, not the v0.1 snapshot.)*
 - Composer **`@file` / `@symbol` mentions** are done (files + symbols, keyboard
   nav); remaining: attach a **selection** or **pasted text** as context.
-- LSP: **completion `completionItem/resolve`**, **request cancellation**,
-  **`$/progress`**, per-root (multi-root) servers, explicit restart/stop.
+- LSP: **completion `completionItem/resolve`** ✅ and **`$/progress`** ✅ are done.
+  Remaining: **request cancellation**, per-root (multi-root) servers, and
+  explicit restart/stop.
 - **Retry/failover UX** is done (live `Retrying` state + a retry chip); the
   daemon still keeps **provider probes + live MCP connect** in-process.
 - **Per-user pipe ACL** (security descriptor) and proxy/custom-CA docs.

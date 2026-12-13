@@ -4,6 +4,12 @@
 
 ### Added
 
+- **Language-server progress + lazy completion docs** — the client now advertises
+  `window.workDoneProgress` and renders the server's `$/progress` text (e.g.
+  `Indexing 42%`) in the editor header while it works; and it advertises
+  `completionItem.resolveSupport`, resolving a completion row's documentation /
+  detail on hover (`completionItem/resolve`) instead of forcing every item to
+  carry full docs up front.
 - **`@file` / `@symbol` mentions in the composer** — typing `@` opens a popup of
   matching project files and symbols (files first, then symbols from the code
   map). Arrow keys move, **Enter/Tab** insert, **Esc** closes; selecting inserts

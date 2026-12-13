@@ -541,11 +541,17 @@ CI's perf gate is the authoritative check.
   `textDocument/rename`, applies the `WorkspaceEdit` across open buffers and
   files on disk via `apply_text_edits`), **Shift+Alt+F** format
   (`textDocument/formatting` → `TextEdit[]`). A document-symbol **Outline** tab
-  lists symbols with click-to-jump. `ide-lsp` ships a `fake-lsp` bin and an
+  lists symbols with click-to-jump. The client advertises `window.workDoneProgress`
+  and turns the server's **`$/progress`** notifications into a muted hint in the
+  editor header (`lsp_progress`, e.g. `Indexing 42%`; cleared on `end` or a new
+  status). It also advertises `completionItem.resolveSupport`, so a completion
+  row whose server deferred its docs (items carrying `data`) gets a
+  **`completionItem/resolve`** on first hover that fills in `documentation` /
+  `detail`. `ide-lsp` ships a `fake-lsp` bin and an
   end-to-end integration test that exercises initialize, diagnostics, hover,
   definition, type/implementation definition, references, workspace symbols,
-  code actions, completion, signature help, symbols, formatting and rename
-  through a real child process.
+  code actions, completion (+ resolve), signature help, symbols, formatting and
+  rename through a real child process.
 - **MCP tool discovery**: `connect_with_discovery` splits a server's tools —
   at most `MCP_DISCOVERY_THRESHOLD` (12) tools are injected directly; a larger
   server goes behind `search_mcp_tools` / `describe_mcp_tool` / `call_mcp_tool`

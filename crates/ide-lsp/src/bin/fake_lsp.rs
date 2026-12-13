@@ -38,8 +38,17 @@ fn main() {
                 }]),
                 "textDocument/completion" => json!([
                     { "label": "println!", "insertText": "println!", "detail": "macro", "documentation": "Print to stdout." },
-                    { "label": "panic!", "insertText": "panic!" }
+                    { "label": "panic!", "insertText": "panic!", "data": { "id": "panic" } }
                 ]),
+                "completionItem/resolve" => {
+                    let mut item = message
+                        .get("params")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    item.insert("documentation".into(), json!("Resolved documentation."));
+                    Value::Object(item)
+                }
                 "textDocument/signatureHelp" => {
                     json!({ "signatures": [{ "label": "fn f(a: i32) -> i32" }] })
                 }

@@ -105,6 +105,20 @@ async fn talks_to_a_real_server_process() {
         Some("Print to stdout.")
     );
 
+    // `panic!` defers its documentation to `completionItem/resolve`.
+    let panic_item = completions
+        .iter()
+        .find(|item| item.label == "panic!")
+        .unwrap();
+    assert!(panic_item.documentation.is_none());
+    assert!(panic_item.data.is_some(), "data carries the resolve token");
+    let resolved = client.resolve_completion(panic_item).await.unwrap();
+    assert_eq!(resolved.label, "panic!");
+    assert_eq!(
+        resolved.documentation.as_deref(),
+        Some("Resolved documentation.")
+    );
+
     let signatures = client
         .signature_help(
             "file:///fake/a.rs",

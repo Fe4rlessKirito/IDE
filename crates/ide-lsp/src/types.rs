@@ -66,7 +66,7 @@ pub struct Location {
 }
 
 /// A completion candidate (label shown, `insert_text` inserted, plus any docs).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CompletionItem {
     pub label: String,
     pub insert_text: String,
@@ -74,6 +74,8 @@ pub struct CompletionItem {
     pub detail: Option<String>,
     /// Longer documentation, if provided.
     pub documentation: Option<String>,
+    /// Opaque server token echoed back to `completionItem/resolve`.
+    pub data: Option<serde_json::Value>,
 }
 
 /// A text replacement at a range (formatting, rename).

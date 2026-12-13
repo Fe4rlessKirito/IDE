@@ -25,6 +25,11 @@ pub enum LspEvent {
         diagnostics: Vec<Diagnostic>,
     },
     Log(String),
+    /// A `$/progress` update: `text` is empty when the work-done token ended.
+    Progress {
+        token: String,
+        text: String,
+    },
     Exited,
 }
 
@@ -146,6 +151,13 @@ impl LspClient {
                             let _ = tx.send(LspEvent::Log(message.to_string()));
                         }
                     }
+                    "$/progress" => {
+                        if let Some(params) = value.get("params") {
+                            if let Some((token, text)) = progress_summary(params) {
+                                let _ = tx.send(LspEvent::Progress { token, text });
+                            }
+                        }
+                    }
                     _ => {}
                 }
 
@@ -190,11 +202,12 @@ impl LspClient {
                                     "codeActionKind": { "valueSet": ["quickfix", "refactor", "source"] }
                                 }
                             },
-                            "completion": { "completionItem": { "snippetSupport": false } },
+                            "completion": { "completionItem": { "snippetSupport": false, "resolveSupport": { "properties": ["documentation", "detail"] } } },
                             "signatureHelp": { "signatureInformation": { "documentationFormat": ["plaintext"] } },
                             "documentSymbol": { "hierarchicalDocumentSymbolSupport": true },
                             "rename": { "prepareSupport": false }
                         },
+                        "window": { "workDoneProgress": true },
                         "workspace": { "symbol": {} }
                     }
                 }),
@@ -355,6 +368,18 @@ impl LspClient {
             )
             .await?;
         Ok(parse_completions(&result))
+    }
+
+    /// Ask the server to fill in a completion item's documentation/detail
+    /// (`completionItem/resolve`). Falls back to the original item on any error.
+    pub async fn resolve_completion(
+        &mut self,
+        item: &CompletionItem,
+    ) -> Result<CompletionItem, LspError> {
+        let result = self
+            .request("completionItem/resolve", completion_to_json(item))
+            .await?;
+        Ok(parse_one_completion(&result).unwrap_or_else(|| item.clone()))
     }
 
     /// Signature help at a position (signature labels).
@@ -540,6 +565,34 @@ fn parse_sync_kind(initialized: &Value) -> SyncKind {
     }
 }
 
+/// Summarise a `$/progress` notification as `(token, text)`. `text` is empty
+/// when the work-done token finished, so the caller can clear its indicator.
+fn progress_summary(params: &Value) -> Option<(String, String)> {
+    let token = match params.get("token")? {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let value = params.get("value")?;
+    if value.get("kind").and_then(Value::as_str) == Some("end") {
+        return Some((token, String::new()));
+    }
+    let title = value.get("title").and_then(Value::as_str).unwrap_or("");
+    let message = value.get("message").and_then(Value::as_str).unwrap_or("");
+    let mut text = if !message.is_empty() {
+        message.to_string()
+    } else {
+        title.to_string()
+    };
+    if let Some(percentage) = value.get("percentage").and_then(Value::as_u64) {
+        text = if text.is_empty() {
+            format!("{percentage}%")
+        } else {
+            format!("{text} {percentage}%")
+        };
+    }
+    Some((token, text))
+}
+
 fn hover_text(value: &Value) -> Option<String> {
     let contents = value.get("contents")?;
     let text = match contents {
@@ -598,28 +651,48 @@ fn parse_completions(value: &Value) -> Vec<CompletionItem> {
     let Some(array) = items.as_array() else {
         return Vec::new();
     };
-    array
-        .iter()
-        .filter_map(|item| {
-            let label = item.get("label")?.as_str()?.to_string();
-            let insert_text = item
-                .get("insertText")
-                .and_then(Value::as_str)
-                .unwrap_or(&label)
-                .to_string();
-            let detail = item
-                .get("detail")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            let documentation = documentation_text(item.get("documentation"));
-            Some(CompletionItem {
-                label,
-                insert_text,
-                detail,
-                documentation,
-            })
-        })
-        .collect()
+    array.iter().filter_map(parse_one_completion).collect()
+}
+
+/// One completion entry. `data` is kept for `completionItem/resolve`.
+fn parse_one_completion(item: &Value) -> Option<CompletionItem> {
+    let label = item.get("label")?.as_str()?.to_string();
+    let insert_text = item
+        .get("insertText")
+        .and_then(Value::as_str)
+        .unwrap_or(&label)
+        .to_string();
+    let detail = item
+        .get("detail")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let documentation = documentation_text(item.get("documentation"));
+    let data = item.get("data").cloned();
+    Some(CompletionItem {
+        label,
+        insert_text,
+        detail,
+        documentation,
+        data,
+    })
+}
+
+/// Rebuild the JSON for a `completionItem/resolve` request from a parsed item:
+/// the resolvable fields plus the opaque `data` the server needs to identify it.
+fn completion_to_json(item: &CompletionItem) -> Value {
+    let mut object = serde_json::Map::new();
+    object.insert("label".into(), Value::String(item.label.clone()));
+    object.insert("insertText".into(), Value::String(item.insert_text.clone()));
+    if let Some(detail) = &item.detail {
+        object.insert("detail".into(), Value::String(detail.clone()));
+    }
+    if let Some(documentation) = &item.documentation {
+        object.insert("documentation".into(), Value::String(documentation.clone()));
+    }
+    if let Some(data) = &item.data {
+        object.insert("data".into(), data.clone());
+    }
+    Value::Object(object)
 }
 
 /// LSP `documentation` is a string, a `{ value }` object, or a MarkupContent.
@@ -843,6 +916,58 @@ mod tests {
             },
         ];
         assert_eq!(apply_text_edits(text, &edits), "hi there");
+    }
+
+    #[test]
+    fn parses_progress_notifications() {
+        assert_eq!(
+            progress_summary(&serde_json::json!({
+                "token": "ra",
+                "value": { "kind": "begin", "title": "Indexing" }
+            })),
+            Some(("ra".into(), "Indexing".into()))
+        );
+        // report: the message wins over the title, and the percentage is appended.
+        assert_eq!(
+            progress_summary(&serde_json::json!({
+                "token": 7,
+                "value": { "kind": "report", "title": "Indexing", "message": "crates/ide-gui", "percentage": 42 }
+            })),
+            Some(("7".into(), "crates/ide-gui 42%".into()))
+        );
+        // end: an empty text clears the indicator.
+        assert_eq!(
+            progress_summary(&serde_json::json!({
+                "token": "ra",
+                "value": { "kind": "end" }
+            })),
+            Some(("ra".into(), String::new()))
+        );
+        // A notification without a value is ignored.
+        assert_eq!(progress_summary(&serde_json::json!({ "token": "x" })), None);
+    }
+
+    #[test]
+    fn completion_items_round_trip_through_resolve_json() {
+        let raw = serde_json::json!({
+            "label": "apply",
+            "insertText": "apply()",
+            "detail": "fn",
+            "data": { "id": 7, "kind": "fn" }
+        });
+        let item = parse_one_completion(&raw).expect("parsed");
+        assert_eq!(item.label, "apply");
+        assert_eq!(item.insert_text, "apply()");
+        assert_eq!(item.detail.as_deref(), Some("fn"));
+        assert!(item.data.is_some(), "data is kept for resolve");
+        // The resolve request echoes the label, insert text and opaque data.
+        let json = completion_to_json(&item);
+        assert_eq!(json.get("label").and_then(Value::as_str), Some("apply"));
+        assert_eq!(
+            json.get("insertText").and_then(Value::as_str),
+            Some("apply()")
+        );
+        assert_eq!(json.pointer("/data/id").and_then(Value::as_u64), Some(7));
     }
 
     #[test]

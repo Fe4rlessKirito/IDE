@@ -23,6 +23,9 @@ pub struct TextChange {
 /// A message from the manager thread to the UI.
 pub enum LspUpdate {
     Status(String),
+    /// A `$/progress` update: `Some(text)` while the server works, `None` when
+    /// the work-done token ends.
+    Progress(Option<String>),
     Failed {
         language: String,
         message: String,
@@ -42,6 +45,14 @@ pub enum LspUpdate {
     Completion {
         id: u64,
         items: Vec<CompletionItem>,
+    },
+    /// A `completionItem/resolve` result: the extra documentation/detail for the
+    /// item at `index` in the current completion list.
+    CompletionResolved {
+        id: u64,
+        index: usize,
+        documentation: Option<String>,
+        detail: Option<String>,
     },
     SignatureHelp {
         id: u64,
@@ -110,6 +121,11 @@ enum LspCommand {
         id: u64,
         path: PathBuf,
         position: Position,
+    },
+    ResolveCompletion {
+        id: u64,
+        index: usize,
+        item: CompletionItem,
     },
     SignatureHelp {
         id: u64,
@@ -221,6 +237,13 @@ impl LspManager {
             path: path.to_path_buf(),
             position,
         });
+    }
+
+    /// Resolve a completion item's extra detail/documentation on demand.
+    pub fn resolve_completion(&self, id: u64, index: usize, item: CompletionItem) {
+        let _ = self
+            .commands
+            .send(LspCommand::ResolveCompletion { id, index, item });
     }
 
     pub fn signature_help(&self, id: u64, path: &Path, position: Position) {
@@ -473,6 +496,22 @@ fn run(
                         };
                         let _ = updates.send(LspUpdate::Completion { id, items });
                     }
+                    Ok(LspCommand::ResolveCompletion { id, index, item }) => {
+                        let resolved = match active.as_mut() {
+                            Some(active) => active.client.resolve_completion(&item).await,
+                            None => Ok(item.clone()),
+                        };
+                        let (documentation, detail) = match resolved {
+                            Ok(resolved) => (resolved.documentation, resolved.detail),
+                            Err(_) => (item.documentation.clone(), item.detail.clone()),
+                        };
+                        let _ = updates.send(LspUpdate::CompletionResolved {
+                            id,
+                            index,
+                            documentation,
+                            detail,
+                        });
+                    }
                     Ok(LspCommand::SignatureHelp { id, path, position }) => {
                         let signatures = match active.as_mut() {
                             Some(active) => active
@@ -607,6 +646,10 @@ fn run(
                         }
                         LspEvent::Log(message) => {
                             let _ = updates.send(LspUpdate::Status(message));
+                        }
+                        LspEvent::Progress { token: _, text } => {
+                            let _ = updates
+                                .send(LspUpdate::Progress((!text.is_empty()).then_some(text)));
                         }
                         LspEvent::Exited => exited = true,
                     }
