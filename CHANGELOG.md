@@ -4,6 +4,13 @@
 
 ### Added
 
+- **Per-root language servers (multi-root)** — a workspace now runs one language
+  server per **root and language**, started lazily when a file under that root
+  first opens, with requests routed to the server whose root owns the file. A
+  monorepo whose `tsconfig.json` and `Cargo.toml` live in different folders (or a
+  second folder added to the explorer) now gets correct diagnostics and
+  navigation from the right server instead of feeding everything to the project
+  root. Editing the workspace-root set restarts the manager.
 - **Language-server progress + lazy completion docs** — the client now advertises
   `window.workDoneProgress` and renders the server's `$/progress` text (e.g.
   `Indexing 42%`) in the editor header while it works; and it advertises

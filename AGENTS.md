@@ -518,13 +518,17 @@ CI's perf gate is the authoritative check.
   `completion` requests. The GUI keeps the last-synced text per file
   (`lsp_synced`) and diffs it into a single range change (`diff_change`:
   common prefix/suffix, char→UTF-16 positions); the manager picks the wire form
-  from the client's `SyncKind`. Server-initiated requests are answered with `null`. The
-  GUI's `LspManager` runs one server on a background thread driving a
-  current-thread runtime (20 ms tick so reader events flow while idle), switching
-  by file language; `ensure_lsp` (re)starts it per project root. It tracks every
-  open document (`documents`) and the server's stderr, and on a crash
-  (`LspEvent::Exited`) **auto-restarts the server** (300 ms backoff) and re-opens
-  all documents for that language. Files sync on
+  from the client's `SyncKind`. Server-initiated requests are answered with `null`.
+  The GUI's `LspManager` runs its servers on a background thread driving a
+  current-thread runtime (20 ms tick so reader events flow while idle), **one
+  server per (workspace root, language)**, keyed in
+  a map and started **lazily** when a file under that root first opens; requests
+  route to the server that owns the file (longest root prefix, `owning_root`).
+  `ensure_lsp` (re)starts the manager when the root set changes (the project
+  root plus any `extra_roots`, via `workspace_roots`). It tracks every
+  open document (`documents`) and each server's stderr, and on a crash
+  (`LspEvent::Exited`) **auto-restarts that server** (300 ms backoff) and re-opens
+  its documents. Files sync on
   open, debounced edits (`lsp_dirty_at`), save and close. Servers come from
   `Config::lsp_servers` (defaults: rust-analyzer, typescript-language-server,
   pyright-langserver, gopls), editable in **Settings → Languages** (enable / edit

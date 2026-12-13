@@ -780,7 +780,7 @@ pub struct RushApp {
     /// Language server manager for the active project.
     lsp: Option<LspManager>,
     /// Project root the current manager was started for.
-    lsp_root: Option<PathBuf>,
+    lsp_roots: Vec<PathBuf>,
     /// Diagnostics per file, keyed by a normalized path.
     diagnostics: HashMap<String, FileDiagnostics>,
     /// Human-readable LSP status (server ready / failed).
@@ -1213,7 +1213,7 @@ impl RushApp {
             expanded_dirs: HashSet::new(),
 
             lsp: None,
-            lsp_root: None,
+            lsp_roots: Vec::new(),
             diagnostics: HashMap::new(),
             lsp_status: None,
             lsp_progress: None,
@@ -2631,19 +2631,31 @@ impl RushApp {
 
     /// Start (or restart) the language server for the active project root.
     fn ensure_lsp(&mut self) {
-        let root = self.active_project_path();
-        if self.lsp.is_some() && self.lsp_root.as_deref() == Some(root.as_path()) {
+        let roots = self.workspace_roots();
+        if self.lsp.is_some() && self.lsp_roots == roots {
             return;
         }
         self.lsp = None;
-        self.lsp_root = Some(root.clone());
+        self.lsp_roots = roots.clone();
         self.diagnostics.clear();
         self.lsp_opened.clear();
         self.lsp_status = None;
         let configs = self.core.config().lsp_servers.clone();
         if configs.iter().any(|config| config.enabled) {
-            self.lsp = Some(LspManager::start(configs, root));
+            self.lsp = Some(LspManager::start(configs, roots));
         }
+    }
+
+    /// The LSP workspace roots: the project root first (the fallback), then any
+    /// extra workspace roots that exist as directories.
+    fn workspace_roots(&self) -> Vec<PathBuf> {
+        let mut roots = vec![self.active_project_path()];
+        for extra in &self.project_settings.extra_roots {
+            if extra.is_dir() && !roots.iter().any(|root| root == extra) {
+                roots.push(extra.clone());
+            }
+        }
+        roots
     }
 
     /// Tell the server about a newly opened (or activated) file.
@@ -2988,8 +3000,12 @@ impl RushApp {
         self.lsp_request_id += 1;
         let id = self.lsp_request_id;
         self.workspace_symbols_request = Some(id);
+        let path = self
+            .active_file
+            .and_then(|active| self.files.get(active))
+            .map(|file| file.path.clone());
         if let Some(lsp) = self.lsp.as_ref() {
-            lsp.workspace_symbols(id, &self.workspace_query);
+            lsp.workspace_symbols(id, path.as_deref(), &self.workspace_query);
         }
     }
 
@@ -3042,11 +3058,18 @@ impl RushApp {
         if item.data.is_none() {
             return;
         }
+        let Some(path) = self
+            .active_file
+            .and_then(|active| self.files.get(active))
+            .map(|file| file.path.clone())
+        else {
+            return;
+        };
         self.lsp_request_id += 1;
         let id = self.lsp_request_id;
         self.completion_resolve = Some((id, index));
         if let Some(lsp) = self.lsp.as_ref() {
-            lsp.resolve_completion(id, index, item);
+            lsp.resolve_completion(id, index, &path, item);
         }
     }
 
@@ -5054,6 +5077,8 @@ impl RushApp {
             Ok(()) => self.status = format!("added {} to the workspace", folder.display()),
             Err(err) => self.report_error(format!("could not save project settings: {err}")),
         }
+        // Rebuild the LSP manager so the new root gets its own servers lazily.
+        self.ensure_lsp();
     }
 
     /// Open the bundled sample project (repo `examples/sample-project` or a copy

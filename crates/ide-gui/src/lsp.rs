@@ -1,6 +1,9 @@
-//! Drives a single language server for the active workspace on a background
-//! thread. Keeps one server alive at a time (switching when the active file's
-//! language changes) and forwards diagnostics to the UI.
+//! Drives one language server per **workspace root and language** on a
+//! background thread. A workspace can have several roots (the project plus any
+//! `extra_roots`); each root gets its own server, started lazily when a file
+//! under it first opens, so a monorepo's `tsconfig.json` and `Cargo.toml` are
+//! each served by the server rooted at their own folder. Requests are routed to
+//! the server whose root owns the file.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -125,6 +128,7 @@ enum LspCommand {
     ResolveCompletion {
         id: u64,
         index: usize,
+        path: PathBuf,
         item: CompletionItem,
     },
     SignatureHelp {
@@ -163,6 +167,8 @@ enum LspCommand {
     },
     WorkspaceSymbols {
         id: u64,
+        /// The active file, to route the query to the right server.
+        path: Option<PathBuf>,
         query: String,
     },
     CodeActions {
@@ -182,10 +188,12 @@ pub struct LspManager {
 }
 
 impl LspManager {
-    pub fn start(configs: Vec<LspServerConfig>, root: PathBuf) -> Self {
+    /// Start a manager for `roots` (the project root first, then any extra
+    /// workspace roots). Servers are started lazily as files open.
+    pub fn start(configs: Vec<LspServerConfig>, roots: Vec<PathBuf>) -> Self {
         let (commands, command_rx) = mpsc::channel();
         let (update_tx, updates) = mpsc::channel();
-        let thread = std::thread::spawn(move || run(configs, root, command_rx, update_tx));
+        let thread = std::thread::spawn(move || run(configs, roots, command_rx, update_tx));
         Self {
             commands,
             updates,
@@ -240,10 +248,13 @@ impl LspManager {
     }
 
     /// Resolve a completion item's extra detail/documentation on demand.
-    pub fn resolve_completion(&self, id: u64, index: usize, item: CompletionItem) {
-        let _ = self
-            .commands
-            .send(LspCommand::ResolveCompletion { id, index, item });
+    pub fn resolve_completion(&self, id: u64, index: usize, path: &Path, item: CompletionItem) {
+        let _ = self.commands.send(LspCommand::ResolveCompletion {
+            id,
+            index,
+            path: path.to_path_buf(),
+            item,
+        });
     }
 
     pub fn signature_help(&self, id: u64, path: &Path, position: Position) {
@@ -301,9 +312,10 @@ impl LspManager {
         });
     }
 
-    pub fn workspace_symbols(&self, id: u64, query: &str) {
+    pub fn workspace_symbols(&self, id: u64, path: Option<&Path>, query: &str) {
         let _ = self.commands.send(LspCommand::WorkspaceSymbols {
             id,
+            path: path.map(Path::to_path_buf),
             query: query.to_string(),
         });
     }
@@ -336,14 +348,91 @@ impl Drop for LspManager {
     }
 }
 
-struct Active {
-    language: String,
-    client: LspClient,
+/// The workspace root that owns `path`: the longest configured root that is a
+/// prefix of it (slash-normalised, case-insensitive on Windows), else the
+/// primary (first) root. Files outside every root fall back to their own folder.
+fn owning_root(roots: &[PathBuf], path: &Path) -> PathBuf {
+    let target = path_key(path);
+    let mut best: Option<(&PathBuf, usize)> = None;
+    for root in roots {
+        let key = path_key(root);
+        let matches = target == key || target.starts_with(&format!("{key}/"));
+        if matches && best.is_none_or(|(_, len)| key.len() > len) {
+            best = Some((root, key.len()));
+        }
+    }
+    best.map(|(root, _)| root.clone())
+        .or_else(|| roots.first().cloned())
+        .unwrap_or_else(|| path.parent().map(Path::to_path_buf).unwrap_or_default())
+}
+
+/// A short label for a root ("IDE", "scripts", …) used in status messages.
+fn root_label(root: &Path) -> String {
+    root.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| root.display().to_string())
+}
+
+/// The server that owns `path`, if it is open and has one. Routing is by the
+/// file's workspace root (longest match) and the language it was opened with.
+fn server_for<'a>(
+    servers: &'a mut HashMap<(PathBuf, String), LspClient>,
+    roots: &[PathBuf],
+    documents: &HashMap<String, (PathBuf, String, String)>,
+    path: &Path,
+) -> Option<&'a mut LspClient> {
+    let language = documents.get(&path_key(path))?.1.clone();
+    let key = (owning_root(roots, path), language);
+    servers.get_mut(&key)
+}
+
+/// A deterministic fallback server (lowest key) for a request with no file,
+/// e.g. workspace symbols before a file is open.
+fn any_server(servers: &mut HashMap<(PathBuf, String), LspClient>) -> Option<&mut LspClient> {
+    servers
+        .iter_mut()
+        .min_by(|a, b| a.0.cmp(b.0))
+        .map(|(_, client)| client)
+}
+
+/// Spawn (and register) the server for one `(root, language)` key.
+async fn spawn_server(
+    configs: &[LspServerConfig],
+    key: &(PathBuf, String),
+    servers: &mut HashMap<(PathBuf, String), LspClient>,
+    updates: &Sender<LspUpdate>,
+) {
+    let (root, language) = key;
+    let config = configs
+        .iter()
+        .find(|config| config.enabled && config.language.eq_ignore_ascii_case(language));
+    let Some(config) = config else {
+        let _ = updates.send(LspUpdate::Status(format!(
+            "no language server for {language}"
+        )));
+        return;
+    };
+    match LspClient::spawn(&config.command, &config.args, &path_to_uri(root)).await {
+        Ok(client) => {
+            let _ = updates.send(LspUpdate::Status(format!(
+                "{} ready · {}",
+                config.command,
+                root_label(root)
+            )));
+            servers.insert(key.clone(), client);
+        }
+        Err(err) => {
+            let _ = updates.send(LspUpdate::Failed {
+                language: language.clone(),
+                message: err.to_string(),
+            });
+        }
+    }
 }
 
 fn run(
     configs: Vec<LspServerConfig>,
-    root: PathBuf,
+    roots: Vec<PathBuf>,
     commands: Receiver<LspCommand>,
     updates: Sender<LspUpdate>,
 ) {
@@ -358,8 +447,8 @@ fn run(
         }
     };
     runtime.block_on(async move {
-        let root_uri = path_to_uri(&root);
-        let mut active: Option<Active> = None;
+        // One server per (workspace root, language), started lazily.
+        let mut servers: HashMap<(PathBuf, String), LspClient> = HashMap::new();
         let mut versions: HashMap<String, i64> = HashMap::new();
         // Open documents, so a crashed server can be restarted and re-synced.
         let mut documents: HashMap<String, (PathBuf, String, String)> = HashMap::new();
@@ -381,50 +470,13 @@ fn run(
                         language,
                         text,
                     }) => {
-                        let need_server = active
-                            .as_ref()
-                            .map(|active| active.language != language)
-                            .unwrap_or(true);
-                        if need_server {
-                            if let Some(mut old) = active.take() {
-                                old.client.shutdown().await;
-                            }
-                            match configs.iter().find(|config| {
-                                config.enabled && config.language.eq_ignore_ascii_case(&language)
-                            }) {
-                                Some(config) => {
-                                    match LspClient::spawn(&config.command, &config.args, &root_uri)
-                                        .await
-                                    {
-                                        Ok(client) => {
-                                            let _ = updates.send(LspUpdate::Status(format!(
-                                                "{} ready",
-                                                config.command
-                                            )));
-                                            active = Some(Active {
-                                                language: language.clone(),
-                                                client,
-                                            });
-                                        }
-                                        Err(err) => {
-                                            let _ = updates.send(LspUpdate::Failed {
-                                                language: language.clone(),
-                                                message: err.to_string(),
-                                            });
-                                        }
-                                    }
-                                }
-                                None => {
-                                    let _ = updates.send(LspUpdate::Status(format!(
-                                        "no language server for {language}"
-                                    )));
-                                }
-                            }
+                        let key = (owning_root(&roots, &path), language.clone());
+                        if !servers.contains_key(&key) {
+                            spawn_server(&configs, &key, &mut servers, &updates).await;
                         }
-                        if let Some(active) = active.as_ref() {
+                        if let Some(client) = servers.get(&key) {
                             let version = bump_version(&mut versions, &path);
-                            let _ = active
-                                .client
+                            let _ = client
                                 .did_open(&path_to_uri(&path), &language, version, &text)
                                 .await;
                         }
@@ -434,13 +486,12 @@ fn run(
                         if let Some(entry) = documents.get_mut(&path_key(&path)) {
                             entry.2 = text.clone();
                         }
-                        if let Some(active) = active.as_ref() {
+                        if let Some(client) = server_for(&mut servers, &roots, &documents, &path) {
                             let version = bump_version(&mut versions, &path);
                             let uri = path_to_uri(&path);
-                            match (&change, active.client.sync_kind()) {
+                            match (&change, client.sync_kind()) {
                                 (Some(change), SyncKind::Incremental) => {
-                                    let _ = active
-                                        .client
+                                    let _ = client
                                         .did_change_incremental(
                                             &uri,
                                             version,
@@ -450,22 +501,21 @@ fn run(
                                         .await;
                                 }
                                 _ => {
-                                    let _ = active.client.did_change(&uri, version, &text).await;
+                                    let _ = client.did_change(&uri, version, &text).await;
                                 }
                             }
                         }
                     }
                     Ok(LspCommand::Close { path }) => {
-                        if let Some(active) = active.as_ref() {
-                            let _ = active.client.did_close(&path_to_uri(&path)).await;
-                            versions.remove(&path_key(&path));
+                        if let Some(client) = server_for(&mut servers, &roots, &documents, &path) {
+                            let _ = client.did_close(&path_to_uri(&path)).await;
                         }
+                        versions.remove(&path_key(&path));
                         documents.remove(&path_key(&path));
                     }
                     Ok(LspCommand::Hover { id, path, position }) => {
-                        let text = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let text = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .hover(&path_to_uri(&path), position)
                                 .await
                                 .ok()
@@ -475,9 +525,8 @@ fn run(
                         let _ = updates.send(LspUpdate::Hover { id, text });
                     }
                     Ok(LspCommand::Definition { id, path, position }) => {
-                        let locations = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let locations = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .definition(&path_to_uri(&path), position)
                                 .await
                                 .unwrap_or_default(),
@@ -486,9 +535,8 @@ fn run(
                         let _ = updates.send(LspUpdate::Definition { id, locations });
                     }
                     Ok(LspCommand::Completion { id, path, position }) => {
-                        let items = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let items = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .completion(&path_to_uri(&path), position)
                                 .await
                                 .unwrap_or_default(),
@@ -496,9 +544,14 @@ fn run(
                         };
                         let _ = updates.send(LspUpdate::Completion { id, items });
                     }
-                    Ok(LspCommand::ResolveCompletion { id, index, item }) => {
-                        let resolved = match active.as_mut() {
-                            Some(active) => active.client.resolve_completion(&item).await,
+                    Ok(LspCommand::ResolveCompletion {
+                        id,
+                        index,
+                        path,
+                        item,
+                    }) => {
+                        let resolved = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client.resolve_completion(&item).await,
                             None => Ok(item.clone()),
                         };
                         let (documentation, detail) = match resolved {
@@ -513,9 +566,8 @@ fn run(
                         });
                     }
                     Ok(LspCommand::SignatureHelp { id, path, position }) => {
-                        let signatures = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let signatures = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .signature_help(&path_to_uri(&path), position)
                                 .await
                                 .unwrap_or_default(),
@@ -524,9 +576,8 @@ fn run(
                         let _ = updates.send(LspUpdate::SignatureHelp { id, signatures });
                     }
                     Ok(LspCommand::Symbols { id, path }) => {
-                        let symbols = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let symbols = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .document_symbols(&path_to_uri(&path))
                                 .await
                                 .unwrap_or_default(),
@@ -535,9 +586,8 @@ fn run(
                         let _ = updates.send(LspUpdate::Symbols { id, symbols });
                     }
                     Ok(LspCommand::Format { id, path }) => {
-                        let edits = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let edits = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .formatting(&path_to_uri(&path), 4)
                                 .await
                                 .unwrap_or_default(),
@@ -551,9 +601,8 @@ fn run(
                         position,
                         new_name,
                     }) => {
-                        let files = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let files = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .rename(&path_to_uri(&path), position, &new_name)
                                 .await
                                 .unwrap_or_default(),
@@ -562,9 +611,8 @@ fn run(
                         let _ = updates.send(LspUpdate::Rename { id, files });
                     }
                     Ok(LspCommand::References { id, path, position }) => {
-                        let locations = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let locations = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .references(&path_to_uri(&path), position, true)
                                 .await
                                 .unwrap_or_default(),
@@ -573,9 +621,8 @@ fn run(
                         let _ = updates.send(LspUpdate::References { id, locations });
                     }
                     Ok(LspCommand::TypeDefinition { id, path, position }) => {
-                        let locations = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let locations = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .type_definition(&path_to_uri(&path), position)
                                 .await
                                 .unwrap_or_default(),
@@ -584,9 +631,8 @@ fn run(
                         let _ = updates.send(LspUpdate::TypeDefinition { id, locations });
                     }
                     Ok(LspCommand::Implementation { id, path, position }) => {
-                        let locations = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let locations = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .implementation(&path_to_uri(&path), position)
                                 .await
                                 .unwrap_or_default(),
@@ -594,13 +640,15 @@ fn run(
                         };
                         let _ = updates.send(LspUpdate::Implementation { id, locations });
                     }
-                    Ok(LspCommand::WorkspaceSymbols { id, query }) => {
-                        let symbols = match active.as_mut() {
-                            Some(active) => active
-                                .client
-                                .workspace_symbols(&query)
-                                .await
-                                .unwrap_or_default(),
+                    Ok(LspCommand::WorkspaceSymbols { id, path, query }) => {
+                        let client = match &path {
+                            Some(path) => server_for(&mut servers, &roots, &documents, path),
+                            None => any_server(&mut servers),
+                        };
+                        let symbols = match client {
+                            Some(client) => {
+                                client.workspace_symbols(&query).await.unwrap_or_default()
+                            }
                             None => Vec::new(),
                         };
                         let _ = updates.send(LspUpdate::WorkspaceSymbols { id, symbols });
@@ -611,9 +659,8 @@ fn run(
                         range,
                         diagnostics,
                     }) => {
-                        let actions = match active.as_mut() {
-                            Some(active) => active
-                                .client
+                        let actions = match server_for(&mut servers, &roots, &documents, &path) {
+                            Some(client) => client
                                 .code_actions(&path_to_uri(&path), range, &diagnostics)
                                 .await
                                 .unwrap_or_default(),
@@ -632,9 +679,10 @@ fn run(
                 break;
             }
 
-            let mut exited = false;
-            if let Some(active) = active.as_mut() {
-                while let Some(event) = active.client.try_recv() {
+            // Drain every server's events; collect the ones that exited.
+            let mut exited: Vec<(PathBuf, String)> = Vec::new();
+            for (key, client) in servers.iter_mut() {
+                while let Some(event) = client.try_recv() {
                     match event {
                         LspEvent::Diagnostics { uri, diagnostics } => {
                             if let Some(path) = uri_to_path(&uri) {
@@ -651,63 +699,53 @@ fn run(
                             let _ = updates
                                 .send(LspUpdate::Progress((!text.is_empty()).then_some(text)));
                         }
-                        LspEvent::Exited => exited = true,
+                        LspEvent::Exited => exited.push(key.clone()),
                     }
                 }
             }
-            if exited {
-                let language = active.as_ref().map(|active| active.language.clone());
-                active = None;
-                if let Some(language) = language {
-                    let _ = updates.send(LspUpdate::Status(format!(
-                        "{language} server exited; restarting…"
-                    )));
-                    // Back off so a crashing server cannot spin.
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    if let Some(config) = configs.iter().find(|config| {
-                        config.enabled && config.language.eq_ignore_ascii_case(&language)
-                    }) {
-                        match LspClient::spawn(&config.command, &config.args, &root_uri).await {
-                            Ok(client) => {
-                                let _ = updates.send(LspUpdate::Status(format!(
-                                    "{} restarted",
-                                    config.command
-                                )));
-                                let restarted = Active {
-                                    language: language.clone(),
-                                    client,
-                                };
-                                // Re-sync every open document for this language.
-                                for (path, doc_language, text) in documents.values() {
-                                    if doc_language.eq_ignore_ascii_case(&language) {
-                                        let version = bump_version(&mut versions, path);
-                                        let _ = restarted
-                                            .client
-                                            .did_open(
-                                                &path_to_uri(path),
-                                                doc_language,
-                                                version,
-                                                text,
-                                            )
-                                            .await;
-                                    }
+
+            for key in exited {
+                servers.remove(&key);
+                let (root, language) = key;
+                let _ = updates.send(LspUpdate::Status(format!(
+                    "{language} server exited; restarting…"
+                )));
+                // Back off so a crashing server cannot spin.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                if let Some(config) = configs.iter().find(|config| {
+                    config.enabled && config.language.eq_ignore_ascii_case(&language)
+                }) {
+                    match LspClient::spawn(&config.command, &config.args, &path_to_uri(&root)).await
+                    {
+                        Ok(client) => {
+                            let _ = updates
+                                .send(LspUpdate::Status(format!("{} restarted", config.command)));
+                            // Re-sync every open document under this root/language.
+                            for (path, doc_language, text) in documents.values() {
+                                if doc_language.eq_ignore_ascii_case(&language)
+                                    && owning_root(&roots, path) == root
+                                {
+                                    let version = bump_version(&mut versions, path);
+                                    let _ = client
+                                        .did_open(&path_to_uri(path), doc_language, version, text)
+                                        .await;
                                 }
-                                active = Some(restarted);
                             }
-                            Err(err) => {
-                                let _ = updates.send(LspUpdate::Failed {
-                                    language: language.clone(),
-                                    message: err.to_string(),
-                                });
-                            }
+                            servers.insert((root, language), client);
+                        }
+                        Err(err) => {
+                            let _ = updates.send(LspUpdate::Failed {
+                                language,
+                                message: err.to_string(),
+                            });
                         }
                     }
                 }
             }
         }
 
-        if let Some(mut active) = active.take() {
-            active.client.shutdown().await;
+        for (_, mut client) in servers.drain() {
+            client.shutdown().await;
         }
     });
 }
@@ -818,5 +856,51 @@ mod tests {
         assert_eq!(language_id(Path::new("a.rs")), Some("rust"));
         assert_eq!(language_id(Path::new("a.tsx")), Some("typescriptreact"));
         assert_eq!(language_id(Path::new("a.txt")), None);
+    }
+
+    #[test]
+    fn owning_root_picks_the_longest_matching_root() {
+        let roots = vec![
+            PathBuf::from(r"C:\proj"),
+            PathBuf::from(r"C:\proj\frontend"),
+        ];
+        // A file under the nested extra root belongs to it, not the parent.
+        assert_eq!(
+            owning_root(&roots, Path::new(r"C:\proj\frontend\src\app.ts")),
+            PathBuf::from(r"C:\proj\frontend")
+        );
+        // A file under the parent belongs to the parent.
+        assert_eq!(
+            owning_root(&roots, Path::new(r"C:\proj\src\main.rs")),
+            PathBuf::from(r"C:\proj")
+        );
+        // Case and separators do not matter.
+        assert_eq!(
+            owning_root(&roots, Path::new("c:/PROJ/Frontend/app.ts")),
+            PathBuf::from(r"C:\proj\frontend")
+        );
+    }
+
+    #[test]
+    fn owning_root_falls_back_to_the_primary_root() {
+        let roots = vec![PathBuf::from(r"C:\proj")];
+        assert_eq!(
+            owning_root(&roots, Path::new(r"C:\elsewhere\a.rs")),
+            PathBuf::from(r"C:\proj")
+        );
+        // No roots at all: fall back to the file's own folder.
+        assert_eq!(
+            owning_root(&[], Path::new(r"C:\elsewhere\a.rs")),
+            PathBuf::from(r"C:\elsewhere")
+        );
+    }
+
+    #[test]
+    fn routing_keys_servers_by_root_and_language() {
+        // A sibling root and the project root both hosting Rust should not
+        // collide: the key includes the root.
+        let a = (PathBuf::from(r"C:\proj"), "rust".to_string());
+        let b = (PathBuf::from(r"C:\proj\vendor"), "rust".to_string());
+        assert_ne!(a, b);
     }
 }
