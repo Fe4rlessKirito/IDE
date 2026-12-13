@@ -41,6 +41,7 @@ $shotSpecs = @(
     @{ Out = 'shot-manage.png'; Env = @{ RUSH_DEMO_MODELS = '1' }; Args = @() },
     @{ Out = 'shot-error.png'; Env = @{ RUSH_DEMO_ERROR = '1' }; Args = @() },
     @{ Out = 'shot-success.png'; Env = @{ RUSH_DEMO_SUCCESS = '1' }; Args = @() },
+    @{ Out = 'shot-help.png'; Env = @{ RUSH_DEMO_HELP = '1' }; Args = @() },
     @{ Out = 'shot-context.png'; Env = @{ RUSH_DEMO_CONTEXT = '1' }; Args = @() },
     @{ Out = 'shot-composer-focus.png'; Env = @{ RUSH_DEMO_FOCUS_COMPOSER = '1' }; Args = @() },
     @{ Out = 'shot-icons.png'; Env = @{ RUSH_DEMO_ICONS = '1' }; Args = @() },
@@ -66,7 +67,7 @@ $groups = @{
     pills      = @('shot-error.png', 'shot-success.png')
     editor     = @('shot.png', 'shot-explorer.png', 'shot-review.png', 'shot-terminal.png', 'shot-search.png')
     panels     = @('shot-diff.png', 'shot-browser.png', 'shot-terminal.png', 'shot-explorer.png', 'shot-memory.png', 'shot-full.png')
-    home       = @('shot-home.png', 'shot-dashboard.png', 'shot-wide.png')
+    home       = @('shot-home.png', 'shot-dashboard.png', 'shot-wide.png', 'shot-help.png')
     tabs       = @('shot-tabs.png', 'shot-icons.png')
 }
 

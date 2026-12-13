@@ -748,6 +748,17 @@ CI's perf gate is the authoritative check.
   widget has keyboard focus, so even custom-painted controls (tabs, file/session
   rows, composer labels) show focus. The walkthrough is documented in
   `docs/ACCESSIBILITY.md`.
+- **Help is a two-column reference, never stamped with a version.** The Help
+  dialog (`help_window`) opens from Home's **Help** row (and `RUSH_DEMO_HELP`).
+  It draws a one-line orientation plus grouped **`help_section`** blocks —
+  Getting around · Agent · Panels & tools · Code navigation · Editing · Tips —
+  and every rebindable key is read live through `binding(..)` + **`pretty_keys`**
+  (so a rebound `save` shows the user's spec, not a hardcoded `Ctrl+S`). There is
+  **no version/licence line** (the About pane owns the version). The content sits
+  in an **explicitly-sized** `allocate_ui_with_layout` region: the modal's
+  centre-anchored `Area` reports only the first frame's height, so a bare
+  `ScrollArea::max_height` collapses to ~256px and clips the second column — pass
+  the region size instead.
 - **Home dashboard** (`home_dashboard`): the search bar sits **above** the
   columns, aligned with the sessions list (placeholder `Search sessions in
   <folder>`). Left rail = **Projects** (header label + `FolderPlus` button, then

@@ -1835,6 +1835,11 @@ impl RushApp {
                 kind: ToastKind::Success,
             });
         }
+        // The Help reference dialog, over Home.
+        if std::env::var_os("RUSH_DEMO_HELP").is_some() {
+            app.show_home = true;
+            app.show_help = true;
+        }
         // Open a file with unsaved edits and show the close-confirmation dialog.
         if std::env::var_os("RUSH_DEMO_UNSAVED").is_some() {
             let root = std::env::current_dir().unwrap_or_default();
@@ -10111,35 +10116,106 @@ impl RushApp {
         if !self.show_help {
             return;
         }
-        let close = modal(ctx, "help", "Rush — shortcuts", 460.0, |ui| {
+        // Mirror the live (possibly rebound) keys instead of a hardcoded subset.
+        let palette = pretty_keys(&self.binding("palette"));
+        let save = pretty_keys(&self.binding("save"));
+        let close = pretty_keys(&self.binding("close"));
+        let find = pretty_keys(&self.binding("find"));
+        let send = pretty_keys(&self.binding("send"));
+        let terminal = pretty_keys(&self.binding("terminal"));
+        // The reference fills this height; the scroll area only kicks in if the
+        // window is shorter than it (the modal's centre anchor reports only the
+        // first frame's height, so the region is sized explicitly).
+        let list_height = (ctx.screen_rect().height() * 0.56).clamp(240.0, 520.0);
+
+        let dismiss = modal(ctx, "help", "Help", 600.0, |ui| {
             ui.label(
-                egui::RichText::new("Rush IDE")
-                    .font(theme::serif(20.0))
-                    .color(theme::TEXT),
+                egui::RichText::new(
+                    "Chat with the agent on the left, edit in the centre, and open tools on \
+                     the right. Shift+Tab switches Plan / Ask / Auto; Esc stops a running turn.",
+                )
+                .color(theme::MUTED)
+                .size(12.0),
             );
-            ui.add_space(4.0);
-            for (keys, action) in [
-                ("Ctrl+P", "Command palette"),
-                ("Ctrl+S", "Save file"),
-                ("Ctrl+W", "Close tab"),
-                ("Ctrl+Enter", "Send message"),
-                ("Ctrl+`", "Toggle terminal"),
-                ("Shift+Tab", "Cycle autonomy mode"),
-                ("Esc", "Interrupt the agent"),
-            ] {
-                ui.horizontal(|ui| {
-                    theme::pill(ui, keys, theme::MUTED, theme::PANEL_ALT);
-                    ui.label(egui::RichText::new(action).color(theme::TEXT).size(12.0));
-                });
-            }
             ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new("MIT licensed · v0.1")
-                    .color(theme::MUTED)
-                    .size(11.0),
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), list_height),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.columns(2, |cols| {
+                                help_section(
+                                    &mut cols[0],
+                                    "Getting around",
+                                    &[
+                                        (palette.as_str(), "Command palette"),
+                                        (save.as_str(), "Save file"),
+                                        (close.as_str(), "Close file"),
+                                        (find.as_str(), "Find in file"),
+                                        ("Ctrl+T", "Search workspace symbols"),
+                                    ],
+                                );
+                                help_section(
+                                    &mut cols[0],
+                                    "Agent",
+                                    &[
+                                        (send.as_str(), "Send message"),
+                                        ("Esc", "Stop / dismiss"),
+                                        ("Shift+Tab", "Cycle Plan / Ask / Auto"),
+                                    ],
+                                );
+                                help_section(
+                                    &mut cols[0],
+                                    "Panels & tools",
+                                    &[
+                                        ("Ctrl+Alt+R", "Diff / review"),
+                                        ("Ctrl+Alt+B", "Browser"),
+                                        (terminal.as_str(), "Terminal"),
+                                        ("Ctrl+Alt+E", "Explorer"),
+                                        ("Ctrl+Alt+M", "Memory graph"),
+                                    ],
+                                );
+                                help_section(
+                                    &mut cols[1],
+                                    "Code navigation",
+                                    &[
+                                        ("F12", "Go to definition"),
+                                        ("Ctrl+F12", "Type definition"),
+                                        ("Ctrl+Shift+F12", "Implementation"),
+                                        ("Shift+F12", "Find references"),
+                                        ("Ctrl+.", "Code actions / quick fix"),
+                                        ("Ctrl+Space", "Completion"),
+                                        ("Ctrl+Shift+Space", "Signature help"),
+                                        ("Ctrl+Alt+H", "Hover"),
+                                    ],
+                                );
+                                help_section(
+                                    &mut cols[1],
+                                    "Editing",
+                                    &[
+                                        ("F2", "Rename symbol"),
+                                        ("Shift+Alt+F", "Format document"),
+                                        ("Ctrl+Alt+Down", "Add cursor below"),
+                                        ("Ctrl+Alt+Up", "Add cursor above"),
+                                    ],
+                                );
+                                help_section(
+                                    &mut cols[1],
+                                    "Tips",
+                                    &[
+                                        ("@", "Reference a file or symbol"),
+                                        ("+", "Attach the open file"),
+                                    ],
+                                );
+                            });
+                        });
+                },
             );
         });
-        if close {
+        if dismiss {
             self.show_help = false;
         }
     }
@@ -13229,6 +13305,62 @@ fn modal_at(
         }
     }
     close
+}
+
+/// One titled block of `(keys, action)` rows in the Help modal. Keys render as
+/// small pills; the action label is muted, so the key column stands out.
+fn help_section(ui: &mut egui::Ui, title: &str, rows: &[(&str, &str)]) {
+    theme::section_label(ui, title);
+    ui.add_space(4.0);
+    egui::Grid::new(("help-section", title))
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            for (keys, action) in rows {
+                theme::pill(ui, keys, theme::MUTED, theme::PANEL_ALT);
+                ui.label(egui::RichText::new(*action).color(theme::MUTED).size(11.5));
+                ui.end_row();
+            }
+        });
+    ui.add_space(7.0);
+}
+
+/// Turn a keybinding spec (`ctrl+shift+s`) into a display label (`Ctrl+Shift+S`)
+/// so the Help reference matches any user rebinds.
+fn pretty_keys(spec: &str) -> String {
+    let parts: Vec<String> = spec
+        .split('+')
+        .map(|part| {
+            let lower = part.trim().to_ascii_lowercase();
+            match lower.as_str() {
+                "ctrl" | "control" => "Ctrl".to_string(),
+                "shift" => "Shift".to_string(),
+                "alt" => "Alt".to_string(),
+                "cmd" | "meta" | "win" => "Cmd".to_string(),
+                "enter" | "return" => "Enter".to_string(),
+                "esc" | "escape" => "Esc".to_string(),
+                "space" => "Space".to_string(),
+                "tab" => "Tab".to_string(),
+                "backspace" => "Backspace".to_string(),
+                "delete" | "del" => "Del".to_string(),
+                "up" => "↑".to_string(),
+                "down" => "↓".to_string(),
+                "left" => "←".to_string(),
+                "right" => "→".to_string(),
+                "" => String::new(),
+                single if single.chars().count() == 1 => single.to_uppercase(),
+                other => {
+                    let mut chars = other.chars();
+                    match chars.next() {
+                        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                        None => String::new(),
+                    }
+                }
+            }
+        })
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts.join("+")
 }
 
 /// Rebuild the latest plan recorded in a conversation (used when resuming a
@@ -16375,6 +16507,19 @@ mod tests {
         assert!(is_text_file(Path::new("Cargo.lock")));
         assert!(!is_text_file(Path::new("logo.png")));
         assert!(!is_text_file(Path::new("rush.exe")));
+    }
+
+    #[test]
+    fn pretty_keys_formats_binding_specs() {
+        assert_eq!(pretty_keys("ctrl+shift+s"), "Ctrl+Shift+S");
+        assert_eq!(pretty_keys("ctrl+alt+down"), "Ctrl+Alt+↓");
+        assert_eq!(pretty_keys("esc"), "Esc");
+        assert_eq!(pretty_keys("ctrl+enter"), "Ctrl+Enter");
+        assert_eq!(pretty_keys("f12"), "F12");
+        assert_eq!(pretty_keys("ctrl+."), "Ctrl+.");
+        assert_eq!(pretty_keys("  ctrl + `  "), "Ctrl+`");
+        // Unknown multi-char names are title-cased, not dropped.
+        assert_eq!(pretty_keys("ctrl+page_up"), "Ctrl+Page_up");
     }
 
     #[test]

@@ -27,6 +27,13 @@
 
 ### Changed
 
+- **Help is a real reference now, with no version string** — the Help dialog was
+  a seven-line list stamped `MIT licensed · v0.1`. It is now a two-column
+  reference grouped into **Getting around · Agent · Panels & tools · Code
+  navigation · Editing · Tips**, mirroring the **live** (possibly rebound)
+  keybindings rather than a hardcoded subset, with a one-line orientation and
+  tips for `@` mentions and attachments. The version/licence line is gone.
+  `RUSH_DEMO_HELP` opens it (shot in the `home` group).
 - **Release gates raised to match the grown feature set** — `check-gates.ps1`
   now budgets **500 ms warm startup** (was 300), **500 MB idle memory** (was
   300) and **1.5 s cold startup** (was 1.2). The editor gates (typing/scroll p95
