@@ -925,6 +925,15 @@ CI's perf gate is the authoritative check.
   Vulkan working set moves tens of MB between runs, and `cargo build --release`
   is a **no-op** when nothing changed (the first measurement of a session can be
   a stale exe). Take a few samples before calling a memory regression.
+- **Cold startup is wgpu/Vulkan-bound, not app code.** A typical cold launch is
+  ~350–370 ms; `RushApp::new` is only ~50–70 ms of that (theme 0, thin core
+  ~12 ms, daemon spawn + pipe connect ~40 ms, LSP manager ~1 ms) — the other
+  **~285–295 ms is process load + eframe/wgpu device & surface creation** before
+  `new` runs. Under load it spikes to ~1.1 s. `startup_ms.txt` measures from
+  `BOOT` (top of `main`) to the first frame, so capturing stdout
+  (`Start-Process … -RedirectStandardOutput`) shows the phase split:
+  `startup: theme/core/lsp/new done` + `first frame`. Don't chase the daemon for
+  cold-start wins.
 - Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom

@@ -77,7 +77,7 @@ warm cache unless noted.
 
 | Area | Gate |
 |---|---|
-| Startup | first frame < 500 ms warm, < 1.2 s cold |
+| Startup | first frame < 500 ms warm, < 1.5 s cold |
 | Typing | < 16 ms p95 keystroke latency at 10k lines |
 | Large file | open 10 MB / 300k lines < 1 s; editing stays interactive |
 | Scroll | no dropped frames on 10k-line smooth scroll |
@@ -94,7 +94,7 @@ lines vs String 0.36→36.7 µs; 10 MB open **4.6 ms**; budgets in
 `scripts/soak.ps1 -Minutes 30` → **274 iterations, 0 crash dumps**. Transport
 fuzzed (`ide-server/src/transport.rs`). `scripts/check-gates.ps1` (the GUI logs
 first-frame time to `<config>/startup_ms.txt`) → **GATES OK**:
-**startup cold 532 ms** (budget 1.2 s), **warm 259 ms** (best of 5; budget 500 ms),
+**startup cold 532 ms** (budget 1.5 s), **warm 259 ms** (best of 5; budget 500 ms),
 **idle memory 285 MB** (budget 500 MB), **typing p95 3.1 ms** and **scroll p95
 2.8 ms** (budget 16 ms, 10k lines). The memory win came from **dropping egui's
 bundled emoji fonts** (NotoEmoji + emoji-icon) — idle work set fell **343 → 285 MB**

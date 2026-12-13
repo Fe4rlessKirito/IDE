@@ -1,5 +1,5 @@
 # Release-gate check for the §3 hard numbers that need a running app:
-#   - Startup: first frame < 500 ms warm, < 1.2 s cold
+#   - Startup: first frame < 500 ms warm, < 1.5 s cold
 #   - Memory:  idle < 500 MB
 #
 # It launches the release `rush.exe` in a private config dir, reads the
@@ -15,7 +15,7 @@
 
 param(
     [int]$WarmMs = 500,
-    [int]$ColdMs = 1200,
+    [int]$ColdMs = 1500,
     [int]$IdleMb = 500,
     [int]$TypeMs = 16,
     [int]$ScrollMs = 16

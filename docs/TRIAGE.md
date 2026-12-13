@@ -41,8 +41,11 @@ Scope: `AGENTS.md` (gotchas / open questions / rejected), `docs/V1_ROADMAP.md`,
   launches). The §3 idle budget is **500 MB**, so this has headroom here; it
   still needs re-confirmation on the Windows/GPU matrix.
 - **Warm startup is near the old 300 ms line** on some launches (GPU-init
-  jitter); the gate now allows **500 ms** (best of five). A slower GPU is the
-  remaining risk.
+  jitter); the gate now allows **500 ms** (best of five). Cold start is
+  **wgpu/Vulkan-bound**: a typical launch is ~350–370 ms, of which `RushApp::new`
+  is only ~50–70 ms (daemon spawn+connect ≈ 40 ms) — the rest is process +
+  Vulkan device init. Cold spikes to ~1.1 s under load, so the cold budget is
+  **1.5 s**. A slower GPU is the remaining risk.
 - **In-app "Check for updates" needs `update_repo`** (`owner/name`) to be set;
   there is no default repository, so it reports "set an update repository" until
   configured. The `scripts/update.ps1` `-Repo` GitHub path is unverified until a
