@@ -99,6 +99,19 @@ fn agent_system_prompt(
          `@src/theme.rs#apply`) name exact project files/symbols to inspect with `read_file`, \
          `search_symbols` or `read_symbol`.",
     );
+    system.push_str(
+        "\n\nDesktop control (Windows): `desktop_windows`, `desktop_read` and `desktop_click` can \
+         inspect and click other programs. Prefer background ways of completing the task (edit \
+         files, CLI/shell commands, APIs, config) and only use these desktop tools when the user \
+         explicitly asks for desktop control or clearly implies it. When you do use them, prefer \
+         targeting a specific program via the `program` parameter (process name, window title, \
+         or 0x<HWND>) over the whole desktop: call `desktop_windows` to find it, `desktop_read` \
+         to see its controls and screenshot, then `desktop_click` with an element ref. Clicks \
+         run in the background with the agent's own cursor so the user can keep using the \
+         computer; use `foreground: true` only if a background click has no effect. If the user \
+         disables desktop control (Ctrl+Alt+Shift+D or the top-of-screen pill), the tools report \
+         it is disabled — stop using them and do not try to re-enable it.",
+    );
     if !skills.is_empty() {
         system.push_str(
             "\n\nAvailable skills (call `read_skill` with a name to load its full \
@@ -1116,6 +1129,18 @@ mod tests {
         assert!(prompt.contains("search_mcp_tools"), "{prompt}");
         assert!(prompt.contains("search_symbols"), "{prompt}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn system_prompt_guides_desktop_control_usage() {
+        let prompt = agent_system_prompt(&SkillSet::default(), &[], "");
+        assert!(prompt.contains("Desktop control (Windows)"));
+        // Prefer background ways; only use desktop tools when the user asks or
+        // implies it; prefer a specific program over the whole desktop.
+        assert!(prompt.contains("Prefer background ways of completing the task"));
+        assert!(prompt.contains("only use these desktop tools when the user explicitly asks"));
+        assert!(prompt.contains("prefer targeting a specific program"));
+        assert!(prompt.contains("Ctrl+Alt+Shift+D"));
     }
 
     #[test]

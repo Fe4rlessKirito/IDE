@@ -190,6 +190,11 @@ impl ToolRegistry {
         registry.register(Arc::new(ForgetTool));
         registry.register(Arc::new(ReadNoteTool));
         registry.register(Arc::new(SearchMemoryTool));
+        // Desktop control (Windows): gated by the global Ctrl+Alt+Shift+D
+        // kill switch rather than per-call prompts (see `ide-desktop`).
+        registry.register(Arc::new(crate::desktop_tools::DesktopWindowsTool));
+        registry.register(Arc::new(crate::desktop_tools::DesktopReadTool));
+        registry.register(Arc::new(crate::desktop_tools::DesktopClickTool));
         // Read-only / plan-state tools can run in every mode, including Plan.
         registry.set_permission("read_file", Permission::Allow);
         registry.set_permission("list_dir", Permission::Allow);
@@ -204,6 +209,12 @@ impl ToolRegistry {
         // Memory writes need approval and land in the change ledger.
         registry.set_permission("remember", Permission::Ask);
         registry.set_permission("forget", Permission::Ask);
+        // Desktop control is armed/disarmed by the overlay kill switch; while
+        // armed the tools are Allow (no per-call prompts). `tool_permissions`
+        // can still override them to Ask/Deny.
+        registry.set_permission("desktop_windows", Permission::Allow);
+        registry.set_permission("desktop_read", Permission::Allow);
+        registry.set_permission("desktop_click", Permission::Allow);
         // File mutations always need approval.
         registry.set_permission("write_file", Permission::Ask);
         registry.set_permission("replace_in_file", Permission::Ask);

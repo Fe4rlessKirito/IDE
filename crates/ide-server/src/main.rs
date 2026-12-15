@@ -15,6 +15,10 @@ async fn main() {
         )
         .init();
 
+    // The daemon runs agent turns, so it owns desktop control's overlay/hotkey
+    // when the GUI is using it.
+    ide_desktop::init();
+
     let mut core = match Core::boot() {
         Ok(core) => core,
         Err(err) => {

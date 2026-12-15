@@ -1438,6 +1438,14 @@ impl RushApp {
             }
         }
 
+        // Desktop control's overlay/hotkey lives in the process that runs agent
+        // tools: `rushd` in daemon mode (initialized there), or the GUI for
+        // in-process turns. The demo harness skips it so screenshots stay
+        // deterministic.
+        if !app.daemon && !std::env::vars().any(|(key, _)| key.starts_with("RUSH_DEMO")) {
+            ide_desktop::init();
+        }
+
         let prefs = app.core.config().ui.clone();
         app.mode = AgentMode::from_key(&prefs.default_mode);
         app.show_extras = prefs.show_side_panel;

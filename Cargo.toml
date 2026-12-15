@@ -10,6 +10,7 @@ members = [
     "crates/ide-lsp",
     "crates/ide-vcs",
     "crates/ide-terminal",
+    "crates/ide-desktop",
     "crates/ide-app",
     "crates/ide-gui",
     "crates/ide-server",
@@ -32,6 +33,7 @@ ide-editor = { path = "crates/ide-editor" }
 ide-lsp = { path = "crates/ide-lsp" }
 ide-vcs = { path = "crates/ide-vcs" }
 ide-terminal = { path = "crates/ide-terminal" }
+ide-desktop = { path = "crates/ide-desktop" }
 ide-app = { path = "crates/ide-app" }
 ide-server = { path = "crates/ide-server" }
 
@@ -61,6 +63,17 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ropey = "1"
 directories = "5"
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # gui
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"] }

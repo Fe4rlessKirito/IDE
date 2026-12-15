@@ -6,7 +6,7 @@ Working notes for any agent (human or model) editing **Rush IDE**. This file is 
 them. If a change alters a decision below, edit the relevant section in the same
 commit.
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-15.
 
 ---
 
@@ -67,6 +67,7 @@ powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1   # all visual sh
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -List           # shot names + groups
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -Only images    # just one group
 powershell -ExecutionPolicy Bypass -File scripts/look-shot.ps1 -Only shot-manage,shot.png
+cargo run -p ide-desktop --example desktop_smoke -- list # desktop-control smoke helper (docs/DESKTOP.md)
 powershell -ExecutionPolicy Bypass -File scripts/check-perf.ps1  # editor perf gate
 powershell -ExecutionPolicy Bypass -File scripts/check-gates.ps1 # startup/memory gates
 powershell -ExecutionPolicy Bypass -File scripts/soak.ps1        # stability soak (30 min)
@@ -759,6 +760,34 @@ CI's perf gate is the authoritative check.
   centre-anchored `Area` reports only the first frame's height, so a bare
   `ScrollArea::max_height` collapses to ~256px and clips the second column — pass
   the region size instead.
+- **Desktop control (Windows, agent tools only, see `docs/DESKTOP.md`)**: new
+  crate `ide-desktop` (UIA reader, screenshot, background clicker, overlay) plus
+  three `ide-agent` tools: `desktop_windows` (list visible top-level windows),
+  `desktop_read` (`program` optional — process name / title / class / `0x<HWND>`
+  / omitted = everything; returns UIA controls with refs `e1…`, role, name,
+  bounds, patterns, edit values, **and** a screenshot) and `desktop_click`
+  (`ref`, `name`+optional `role`, or `x`+`y`; optional `program` and
+  `foreground: true`). **Background-first**: clicks try UIA patterns
+  (`Invoke`/`Toggle`/`Select`/`Expand`/legacy default), then posted
+  `WM_*BUTTON*` messages to the child hwnd at the point; neither moves the real
+  cursor or steals focus, so the user keeps working. `foreground: true` is the
+  opt-in `SendInput` fallback. The overlay draws an **amber border** around the
+  target window or **whole virtual screen** for "everything" (clamped to screen
+  for maximized windows), the **agent's own cursor** arrow + expanding click
+  ring, and **no button boxes**. A top-center clickable **pill** shows the
+  global kill switch **`Ctrl+Alt+Shift+D`** ("Desktop control ON … to disable");
+  clicking it or the hotkey disarms, shows "OFF" briefly, then hides; hotkey
+  re-arms. Desktop control starts **armed**; all three tools are `Allow` while
+  armed (no per-click prompts; `tool_permissions` can still override), and every
+  call refuses while disarmed. The overlay/hotkey is initialized in `rushd`
+  (`ide-server/src/main.rs`) in daemon mode, or in the GUI when in-process — the
+  `RUSH_DEMO*` screenshot harness skips it. The system prompt tells the agent to
+  prefer background/CLI methods, use the desktop tools **only when the user asks
+  or clearly implies it**, prefer a specific `program` over the whole desktop,
+  and stop when disabled. Screenshots are appended by the agent loop as a
+  **transient** `Role::User` text+image message after the tool result (never
+  saved in history; `ide_desktop::take_pending_image`). `docs/DESKTOP.md` is the
+  full writeup.
 - **Home dashboard** (`home_dashboard`): the search bar sits **above** the
   columns, aligned with the sessions list (placeholder `Search sessions in
   <folder>`). Left rail = **Projects** (header label + `FolderPlus` button, then
@@ -945,6 +974,16 @@ CI's perf gate is the authoritative check.
   (`Start-Process … -RedirectStandardOutput`) shows the phase split:
   `startup: theme/core/lsp/new done` + `first frame`. Don't chase the daemon for
   cold-start wins.
+- **Desktop control gotchas**: `ide-desktop` uses the `windows` 0.58 crate and
+  calls `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` so UIA bounding
+  rects (physical px) match Win32 overlay coordinates. The overlay is two
+  color-key layered windows (`WS_EX_LAYERED` + `LWA_COLORKEY`, pure black =
+  transparent) on a dedicated thread; `COLORREF` is `0x00BBGGRR`, so amber
+  `RGB(240,160,64)` is `0x0040A0F0`. Do not `SetWindowPos(..., 0,0,0,0, ...)`
+  the pill without `SWP_NOSIZE` (it collapses to 0×0). `PrintWindow` is a raw
+  `user32` extern. Agent tool calls run in `rushd` in daemon mode, so rebuild
+  the **workspace** (`rushd.exe`) after touching `ide-desktop` / `ide-agent`
+  tool code.
 - Config: `%APPDATA%\rushide\rush-ide\config\config.json`; `RUSH_CONFIG_DIR`
   overrides it.
 - Icons/panels are the most detail-sensitive spots — **always verify with a zoom

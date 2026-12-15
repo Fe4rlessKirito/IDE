@@ -12,6 +12,7 @@ path = "src/main.rs"
 ide-app.workspace = true
 ide-agent.workspace = true
 ide-core.workspace = true
+ide-desktop.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

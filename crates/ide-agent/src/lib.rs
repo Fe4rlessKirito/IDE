@@ -6,6 +6,7 @@
 pub mod agent;
 pub mod archive;
 pub mod changes;
+pub mod desktop_tools;
 pub mod mcp;
 pub mod memory;
 pub mod plan;
@@ -15,6 +16,7 @@ pub mod tools;
 pub use agent::{Agent, AgentError, AgentEvent, FoldConfig, RequestEstimate};
 pub use archive::{Archive, ArchiveGroup};
 pub use changes::{ChangeLedger, FileChange};
+pub use desktop_tools::{DesktopClickTool, DesktopReadTool, DesktopWindowsTool};
 pub use ide_provider::TokenUsage;
 pub use mcp::{
     connect_servers, connect_with_discovery, CallMcpToolTool, DescribeMcpToolTool, McpConnect,

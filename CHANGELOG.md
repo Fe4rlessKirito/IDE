@@ -4,6 +4,21 @@
 
 ### Added
 
+- **Desktop control (Windows)** — the agent gets `desktop_windows`,
+  `desktop_read` and `desktop_click`. It can target a program by process name,
+  window title, class or `0x<HWND>` (omit for the whole desktop), read every
+  control with **UI Automation** (refs, role, name, bounds, patterns, values)
+  **plus a screenshot** that reaches the model as a transient image, and click
+  through UIA patterns or posted window messages **in the background** so the
+  user's own cursor and keyboard stay free. A foreground `SendInput` fallback is
+  opt-in (`foreground: true`). The overlay draws an amber border around the
+  target window (or whole desktop), the agent's own cursor and a click ring, and
+  a top-of-screen pill shows the global kill switch **Ctrl+Alt+Shift+D** (the
+  pill itself is clickable). Desktop control starts armed, its tools are `Allow`
+  while armed (no per-click prompts; `tool_permissions` can still deny them),
+  and the system prompt tells the agent to prefer background/CLI methods, only
+  use the tools when the user asks or implies it, and prefer per-program
+  targets. See `docs/DESKTOP.md`. `RUSH_DEMO*` harness skips the overlay.
 - **Per-root language servers (multi-root)** — a workspace now runs one language
   server per **root and language**, started lazily when a file under that root
   first opens, with requests routed to the server whose root owns the file. A

@@ -259,6 +259,11 @@ impl Agent {
     ) -> Result<Vec<Message>, AgentError> {
         // Set after a context-length rejection: fold harder and retry the step.
         let mut aggressive_fold = false;
+        // A screenshot produced by `desktop_read` for the current conversation
+        // step: appended as a transient image to the request view (never saved
+        // in the history). Cleared/replaced by the next `desktop_read`.
+        ide_desktop::clear_pending_image();
+        let mut screenshot: Option<ide_desktop::PendingImage> = None;
         for _step in 0..self.max_steps {
             if self.cancelled() {
                 let message = "stopped by user".to_string();
@@ -281,7 +286,10 @@ impl Agent {
                     .map(|tool| estimate_tokens(&serde_json::to_string(tool).unwrap_or_default()))
                     .sum::<u64>();
             let conversation_budget = self.input_budget.saturating_sub(overhead);
-            let view = self.request_view(&messages, conversation_budget, aggressive_fold);
+            let mut view = self.request_view(&messages, conversation_budget, aggressive_fold);
+            if let Some(image) = &screenshot {
+                view.push(desktop_image_message(image));
+            }
             let request = ChatRequest {
                 model: self.model.clone(),
                 system: self.system.clone(),
@@ -452,7 +460,11 @@ impl Agent {
             }
 
             let mut results = Vec::new();
+            let mut saw_desktop_read = false;
             for (id, name, input) in calls {
+                if name == "desktop_read" {
+                    saw_desktop_read = true;
+                }
                 let outcome = call_tool_cancellable(
                     &self.registry,
                     &self.context,
@@ -486,6 +498,9 @@ impl Agent {
                     content: output,
                     is_error,
                 });
+            }
+            if saw_desktop_read {
+                screenshot = ide_desktop::take_pending_image();
             }
             messages.push(Message {
                 role: Role::Tool,
@@ -573,6 +588,24 @@ impl Agent {
             return budgeted_messages(&out, hard_cap);
         }
         out
+    }
+}
+
+/// Turn a desktop screenshot into a request-only user message (text caption +
+/// image block) appended after the tool-result message of the same step.
+fn desktop_image_message(image: &ide_desktop::PendingImage) -> Message {
+    Message {
+        role: Role::User,
+        content: vec![
+            ContentBlock::Text {
+                text: format!("Screenshot from desktop_read ({}):", image.caption),
+            },
+            ContentBlock::Image {
+                media_type: image.media_type.clone(),
+                data: image.data.clone(),
+            },
+        ],
+        meta: None,
     }
 }
 
@@ -782,6 +815,41 @@ mod tests {
             }],
             meta: None,
         }
+    }
+
+    #[test]
+    fn desktop_screenshot_becomes_a_transient_user_image_message() {
+        let image = ide_desktop::PendingImage {
+            media_type: "image/jpeg".into(),
+            data: "QUFB".into(),
+            caption: "window \"Calc\" (CalculatorApp.exe), 800x600".into(),
+        };
+        let message = desktop_image_message(&image);
+        assert_eq!(message.role, Role::User);
+        assert!(message.text_content().contains("desktop_read"));
+        assert!(message.text_content().contains("CalculatorApp.exe"));
+        assert!(message.content.iter().any(|block| matches!(
+            block,
+            ContentBlock::Image { media_type, data }
+                if media_type == "image/jpeg" && data == "QUFB"
+        )));
+    }
+
+    #[test]
+    fn desktop_pending_image_round_trips() {
+        ide_desktop::clear_pending_image();
+        assert!(ide_desktop::take_pending_image().is_none());
+        ide_desktop::set_pending_image(ide_desktop::PendingImage {
+            media_type: "image/jpeg".into(),
+            data: "AAAA".into(),
+            caption: "shot".into(),
+        });
+        let taken = ide_desktop::take_pending_image().expect("queued image");
+        assert_eq!(taken.data, "AAAA");
+        assert!(
+            ide_desktop::take_pending_image().is_none(),
+            "take clears it"
+        );
     }
 
     fn result_text(message: &Message) -> &str {

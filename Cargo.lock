@@ -1512,6 +1512,7 @@ dependencies = [
  "async-trait",
  "futures",
  "ide-core",
+ "ide-desktop",
  "ide-mcp",
  "ide-provider",
  "serde",
@@ -1552,6 +1553,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-desktop"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "ide-editor"
 version = "1.0.0"
 dependencies = [
@@ -1570,6 +1581,7 @@ dependencies = [
  "ide-agent",
  "ide-app",
  "ide-core",
+ "ide-desktop",
  "ide-editor",
  "ide-lsp",
  "ide-server",
@@ -1636,6 +1648,7 @@ dependencies = [
  "ide-agent",
  "ide-app",
  "ide-core",
+ "ide-desktop",
  "serde",
  "serde_json",
  "tokio",
