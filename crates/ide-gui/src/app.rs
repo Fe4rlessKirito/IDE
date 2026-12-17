@@ -6336,7 +6336,9 @@ impl RushApp {
     /// an open file, a seeded review, and the tools panel open on Review. Writes
     /// only to temp/config dirs, never the repo.
     fn seed_demo_full(&mut self) {
-        let root = std::env::temp_dir().join(format!("rush-demo-full-{}", std::process::id()));
+        // A stable demo root (not per-PID): repeated demo runs reuse one project row
+        // instead of appending a new "Aurora" to Home each launch.
+        let root = std::env::temp_dir().join("rush-demo-full");
         let _ = std::fs::remove_dir_all(&root);
         write_demo_project(&root);
         write_demo_memory(
@@ -6344,8 +6346,9 @@ impl RushApp {
             &ide_agent::memory::app_vault_dir(&ide_core::config::Config::dir()),
         );
 
-        // Home's Projects rail gets a few entries.
-        for name in ["Aurora", "Tide", "Lumen"] {
+        // Home's Projects rail gets a few entries. "Aurora" is the real temp tree
+        // below, so the fake rails use other names (no duplicate Aurora row).
+        for name in ["Tide", "Lumen"] {
             let id = self
                 .core
                 .config_mut()

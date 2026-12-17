@@ -40,6 +40,19 @@
   `read_file` / `search_symbols` / `read_symbol`, so you get precise context
   without attaching a whole file. `RUSH_DEMO_MENTION` seeds the popup.
 
+### Fixed
+
+- **Home no longer fills with duplicate/demo projects** — repeated
+  `RUSH_DEMO_FULL` runs added a new PID-named temp workspace under the display
+  name "Aurora" every launch, and `sanitize_projects` only dropped temp names
+  starting with `rush-`, so the Projects rail could show a dozen "Aurora" rows.
+  Boot now removes any temp-rooted scratch/demo project that is gone or under a
+  `rush-demo` root, plus the demo's fake `C:/demo/…` rows; the demo uses a stable
+  `%TEMP%\rush-demo-full` root so repeat runs reuse one project. Project paths are
+  also deduped case/separator-insensitively on Windows (`C:\Repo` = `c:/repo` =
+  `C:\Repo\`), so opening the same folder a different way no longer creates a
+  second entry.
+
 ### Changed
 
 - **Tab strips can be reordered by dragging** — chat tabs (top strip), editor

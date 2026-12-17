@@ -213,6 +213,27 @@ fn default_true() -> bool {
     true
 }
 
+/// Normalised key for comparing two project paths. Windows paths are
+/// case-insensitive and accept both separators, so `C:\Repo`, `c:/repo/` and
+/// `C:\repo` share one key. Long-path (`\\?\`) prefixes are stripped. Other
+/// platforms keep the path as-is (except for trailing separators).
+pub(crate) fn project_path_key(path: &Path) -> String {
+    let mut key = path.to_string_lossy().into_owned();
+    while key.len() > 1 && (key.ends_with('/') || key.ends_with('\\')) {
+        key.pop();
+    }
+    #[cfg(windows)]
+    {
+        if let Some(rest) = key.strip_prefix("\\\\?\\UNC\\") {
+            key = format!("\\\\{rest}");
+        } else if let Some(rest) = key.strip_prefix("\\\\?\\") {
+            key = rest.to_string();
+        }
+        key = key.replace('/', "\\").to_ascii_lowercase();
+    }
+    key
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     #[serde(default)]
@@ -659,17 +680,37 @@ impl Config {
         self.providers.iter_mut().find(|p| p.id == id)
     }
 
-    /// Drop obviously test-generated temp projects (`rushd-project-…`) that an
-    /// older test/run persisted. Returns true when anything was removed.
+    /// Drop scratch/demo projects that older test or `RUSH_DEMO_FULL` runs
+    /// persisted. Returns true when anything was removed.
+    ///
+    /// `RUSH_DEMO_FULL` writes its throwaway workspace to a temp directory but
+    /// renames the project after the demo ("Aurora"), so the old name-based
+    /// check missed repeated runs and the Home rail filled with duplicate
+    /// "Aurora" rows. Any temp-rooted project that is gone, demo-named, or under
+    /// a `rush-demo` root is removed; the demo's fake `C:/demo/…` rail entries
+    /// go too.
     pub fn sanitize_projects(&mut self) -> bool {
-        let temp = std::env::temp_dir();
+        let temp = project_path_key(&std::env::temp_dir());
         let before = self.projects.len();
         self.projects.retain(|project| {
             let name = project.name.to_ascii_lowercase();
+            let key = project_path_key(&project.path);
             if name.starts_with("rushd-project-") {
                 return false;
             }
-            !(project.path.starts_with(&temp) && name.starts_with("rush-"))
+            // Demo/scratch workspaces under temp: removed regardless of the
+            // display name (the demo root is named "Aurora").
+            if key.starts_with(&temp)
+                && (name.starts_with("rush-")
+                    || key.contains("rush-demo")
+                    || !project.path.exists())
+            {
+                return false;
+            }
+            // Fake project roots seeded by `RUSH_DEMO_FULL` for the Home rail
+            // (Windows backslashes or the forward-slash form used by seeding).
+            let lower = key.to_ascii_lowercase();
+            !(lower.starts_with("c:\\demo\\") || lower.starts_with("c:/demo/"))
         });
         before != self.projects.len()
     }
@@ -776,9 +817,18 @@ impl Config {
     }
 
     /// Remember (or refresh) a project by path without duplicating it.
+    ///
+    /// Paths are compared with [`project_path_key`], so on Windows the same
+    /// folder opened as `C:\Repo`, `c:/repo` or with a trailing slash reuses one
+    /// project row instead of adding another under a new id.
     pub fn remember_project(&mut self, path: impl AsRef<Path>) -> crate::ids::ProjectId {
         let path = path.as_ref();
-        if let Some(existing) = self.projects.iter_mut().find(|p| p.path == path) {
+        let key = project_path_key(path);
+        if let Some(existing) = self
+            .projects
+            .iter_mut()
+            .find(|project| project_path_key(&project.path) == key)
+        {
             existing.touch();
             return existing.id;
         }
@@ -998,12 +1048,31 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_drops_test_temp_projects() {
+    fn sanitize_drops_scratch_and_demo_projects() {
         let mut config = Config::default();
         config.projects.push(crate::project::Project::new(
             "rushd-project-1-2",
             std::env::temp_dir().join("rushd-project-1-2"),
         ));
+        // `RUSH_DEMO_FULL` names its temp workspace "Aurora" — the old name-only
+        // check missed these and repeated runs filled Home with duplicate rows.
+        config.projects.push(crate::project::Project::new(
+            "Aurora",
+            std::env::temp_dir().join("rush-demo-full-1234"),
+        ));
+        // A stale temp project whose folder is gone.
+        config.projects.push(crate::project::Project::new(
+            "Old scratch",
+            std::env::temp_dir().join("definitely-gone-project"),
+        ));
+        // The demo's fake Home-rail roots.
+        config
+            .projects
+            .push(crate::project::Project::new("Aurora", "C:/demo/Aurora"));
+        config
+            .projects
+            .push(crate::project::Project::new("Tide", "C:/demo/Tide"));
+        // A real project survives.
         config
             .projects
             .push(crate::project::Project::new("real", "C:/real"));
@@ -1011,6 +1080,28 @@ mod tests {
         assert_eq!(config.projects.len(), 1);
         assert_eq!(config.projects[0].name, "real");
         assert!(!config.sanitize_projects());
+    }
+
+    #[test]
+    fn remember_project_dedupes_path_variants() {
+        let mut config = Config::default();
+        let base = std::env::temp_dir().join("rush-dedupe-project");
+        let first = config.remember_project(&base);
+        let with_separator = std::path::PathBuf::from(format!("{}/", base.display()));
+        let second = config.remember_project(&with_separator);
+        assert_eq!(first, second);
+        assert_eq!(config.projects.len(), 1);
+
+        #[cfg(windows)]
+        {
+            let upper = base.to_string_lossy().to_uppercase();
+            let third = config.remember_project(upper);
+            let mixed = base.to_string_lossy().replace('\\', "/");
+            let fourth = config.remember_project(mixed);
+            assert_eq!(first, third);
+            assert_eq!(first, fourth);
+            assert_eq!(config.projects.len(), 1);
+        }
     }
 
     #[test]

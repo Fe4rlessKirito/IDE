@@ -190,8 +190,15 @@ CI's perf gate is the authoritative check.
   project (global `UiPrefs` otherwise) and holds `extra_roots`. Loaded in
   `open_project`; the budget is sent to the daemon via `agent_start`.
   `Config::sanitize_projects()` runs in `Core::boot`/`boot_thin` and drops
-  `rushd-project-…` test projects plus temp `rush-…` paths so harness runs never
-  clutter Home.
+  `rushd-project-…` test projects plus **any** temp-rooted scratch/demo project
+  that is gone or under a `rush-demo` root (the demo names its temp workspace
+  "Aurora", so a name-only check let repeated `RUSH_DEMO_FULL` runs fill Home
+  with duplicate "Aurora" rows), plus the demo's fake `C:/demo/…` rail entries.
+  `remember_project` compares paths via `project_path_key` (case-insensitive,
+  separator-normalised, `\\?\`-stripped on Windows), so the same folder opened as
+  `C:\Repo`, `c:/repo` or with a trailing slash reuses one row. `RUSH_DEMO_FULL`
+  uses a **stable** `%TEMP%\rush-demo-full` root so repeat demo runs don't add a
+  project per PID.
 - **Restore open files**: `UiPrefs::open_files` / `active_file` mirror the editor's
   open files whenever that set changes (`persist_open_files` in `open_file` /
   `do_close_file`); `restore_open_files` reopens them at launch (existing text
