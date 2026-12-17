@@ -70,6 +70,7 @@ pub enum Icon {
     Gear,
     Grid,
     Panel,
+    ChatPanel,
     Edit,
     Help,
     Alert,
@@ -80,7 +81,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 52] = [
+    pub const ALL: [Icon; 53] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
@@ -127,6 +128,7 @@ impl Icon {
         Icon::Gear,
         Icon::Grid,
         Icon::Panel,
+        Icon::ChatPanel,
         Icon::Edit,
         Icon::Help,
         Icon::Alert,
@@ -184,6 +186,7 @@ impl Icon {
             Icon::Gear => "gear",
             Icon::Grid => "grid",
             Icon::Panel => "panel",
+            Icon::ChatPanel => "chat-panel",
             Icon::Edit => "edit",
             Icon::Help => "help",
             Icon::Alert => "alert",
@@ -244,6 +247,7 @@ impl Icon {
             Icon::Gear => "Settings",
             Icon::Grid => "Tools",
             Icon::Panel => "Toggle panel",
+            Icon::ChatPanel => "Toggle chat panel",
             Icon::Edit => "Edit",
             Icon::Help => "Help",
             Icon::Alert => "Problem",
@@ -695,6 +699,14 @@ fn primitives(icon: Icon) -> Vec<Prim> {
         Icon::Panel => vec![
             Stroke(rect(3.5, 4.5, 20.5, 19.5), true),
             Stroke(vec![(15.0, 4.5), (15.0, 19.5)], false),
+        ],
+        // The chat side panel: a framed body with a left column and a small
+        // collapse chevron pointing into that column (distinct from `Panel`,
+        // whose divider is on the right, and from the chat bubble).
+        Icon::ChatPanel => vec![
+            Stroke(rect(3.5, 4.5, 20.5, 19.5), true),
+            Stroke(vec![(9.5, 4.5), (9.5, 19.5)], false),
+            Stroke(vec![(16.6, 9.7), (13.9, 12.0), (16.6, 14.3)], false),
         ],
         Icon::Edit => vec![
             Stroke(

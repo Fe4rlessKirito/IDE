@@ -678,6 +678,36 @@ impl Effort {
     }
 }
 
+/// Which tab strip a drag is reordering (chat tabs, editor file tabs, or the
+/// extras tool tabs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabStrip {
+    Chat,
+    File,
+    Tool,
+}
+
+/// Move `items[from]` to `to`, keeping `active` pointing at the same item.
+fn reorder_tabs<T>(items: &mut Vec<T>, from: usize, to: usize, active: &mut Option<usize>) {
+    let len = items.len();
+    if from >= len || to >= len || from == to {
+        return;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    if let Some(index) = active {
+        *index = if *index == from {
+            to
+        } else if from < *index && *index <= to {
+            *index - 1
+        } else if to <= *index && *index < from {
+            *index + 1
+        } else {
+            *index
+        };
+    }
+}
+
 /// A kind of tool a side-panel tab can show. The agent chat is the main
 /// surface; these are the tools the user (and the agent) drive alongside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -848,6 +878,8 @@ pub struct RushApp {
     /// The open tabs in the right "extras" panel and which one is active.
     extra_tabs: Vec<ToolTab>,
     active_extra: Option<usize>,
+    /// The tab currently being dragged to reorder it: the strip and its index.
+    tab_drag: Option<(TabStrip, usize)>,
     /// Measured height of the composer tray, used as bottom padding in the
     /// transcript so the last message can scroll clear of the floating tray.
     composer_tray_height: f32,
@@ -1262,6 +1294,7 @@ impl RushApp {
 
             extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
+            tab_drag: None,
             composer_tray_height: 132.0,
 
             show_home: false,
@@ -1592,6 +1625,9 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_CLOSED").is_some() {
             app.show_extras = false;
+        }
+        if std::env::var_os("RUSH_DEMO_CHAT_CLOSED").is_some() {
+            app.show_chat_panel = false;
         }
         if std::env::var_os("RUSH_DEMO_EFFORT").is_some() {
             app.effort_menu_open = true;
@@ -6736,31 +6772,9 @@ impl RushApp {
                                                 self.model_menu_open = false;
                                             }
 
-                                            // While a file is open the chat
-                                            // lives in a panel on the left;
-                                            // this collapses/expands it.
-                                            if self.active_file.is_some() {
-                                                ui.add_space(4.0);
-                                                let shown = self.show_chat_panel;
-                                                if icons::icon_button(
-                                                    ui,
-                                                    icons::Icon::Chat,
-                                                    34.0,
-                                                    if shown { theme::TEXT } else { theme::MUTED },
-                                                )
-                                                .on_hover_text(if shown {
-                                                    "Hide chat panel"
-                                                } else {
-                                                    "Show chat panel"
-                                                })
-                                                .clicked()
-                                                {
-                                                    self.show_chat_panel = !self.show_chat_panel;
-                                                    self.show_home = false;
-                                                    self.model_menu_open = false;
-                                                }
-                                            }
-
+                                            // The chat-panel toggle now lives in
+                                            // the Agent header (see `agent_body`),
+                                            // so the top bar stays home + tabs.
                                             ui.add_space(6.0);
 
                                             self.chat_tabs(ui);
@@ -6795,28 +6809,78 @@ impl RushApp {
             return;
         };
         // The tab strip shows the open chats of the active project, in order.
+        // Each entry keeps its position in `open_chats` so a drag can reorder
+        // that vector while other projects' ids stay where they are.
         let sessions: Vec<ide_core::Session> = self.project_sessions(project);
-        let open: Vec<ide_core::Session> = self
+        let open: Vec<(usize, ide_core::Session)> = self
             .open_chats
             .iter()
-            .filter_map(|id| sessions.iter().find(|session| session.id == *id).cloned())
+            .enumerate()
+            .filter_map(|(position, id)| {
+                sessions
+                    .iter()
+                    .find(|session| session.id == *id)
+                    .cloned()
+                    .map(|session| (position, session))
+            })
             .collect();
 
         let mut activate: Option<SessionId> = None;
         let mut close: Option<SessionId> = None;
-        for session in &open {
+        let mut drag = self.tab_drag;
+        let mut hover_index: Option<usize> = None;
+        for (display_index, (_, session)) in open.iter().enumerate() {
             // Stop before the tabs eat the window controls' drag area.
             if ui.available_width() < 150.0 {
                 break;
             }
             let selected = self.session_id == Some(session.id);
             let (tab, shut) = chat_tab(ui, session.id, &session.title, selected);
+            if tab.drag_started() {
+                drag = Some((TabStrip::Chat, display_index));
+            }
+            let dragging = matches!(drag, Some((TabStrip::Chat, _)));
+            let hovered = ui
+                .ctx()
+                .pointer_latest_pos()
+                .map(|pointer| tab.rect.contains(pointer))
+                .unwrap_or(false);
+            if dragging && hovered {
+                hover_index = Some(display_index);
+                ui.painter().rect_stroke(
+                    tab.rect,
+                    egui::CornerRadius::same(9),
+                    egui::Stroke::new(1.5_f32, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
             if shut.clicked() {
                 close = Some(session.id);
             } else if tab.clicked() {
                 activate = Some(session.id);
             }
         }
+        if matches!(drag, Some((TabStrip::Chat, _))) {
+            if ui.ctx().input(|i| i.pointer.primary_down()) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else {
+                // Drop on release: move the dragged tab to the hovered slot.
+                if let (Some((TabStrip::Chat, from)), Some(to)) = (drag, hover_index) {
+                    if from != to && from < open.len() && to < open.len() {
+                        let positions: Vec<usize> =
+                            open.iter().map(|(position, _)| *position).collect();
+                        let from_pos = positions[from];
+                        let to_pos = positions[to];
+                        let item = self.open_chats.remove(from_pos);
+                        let to_pos = to_pos.min(self.open_chats.len());
+                        self.open_chats.insert(to_pos, item);
+                    }
+                }
+                drag = None;
+            }
+        }
+        self.tab_drag = drag;
         if icons::icon_button(ui, icons::Icon::Plus, 28.0, theme::MUTED)
             .on_hover_text("New chat")
             .clicked()
@@ -6826,7 +6890,7 @@ impl RushApp {
         if let Some(id) = close {
             self.close_chat(id);
         } else if let Some(id) = activate {
-            if let Some(session) = open.into_iter().find(|session| session.id == id) {
+            if let Some((_, session)) = open.into_iter().find(|(_, session)| session.id == id) {
                 self.resume_session(session);
             }
         }
@@ -6945,6 +7009,8 @@ impl RushApp {
                             // of widening the panel or wrapping to a new row.
                             let mut activate: Option<usize> = None;
                             let mut close: Option<usize> = None;
+                            let mut drag = self.tab_drag;
+                            let mut hover_index: Option<usize> = None;
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
@@ -6961,10 +7027,36 @@ impl RushApp {
                                                     let selected = self.active_extra == Some(index);
                                                     let (open, shut) = tool_tab(
                                                         ui,
+                                                        index,
                                                         tab.kind.icon(),
                                                         &tab.title,
                                                         selected,
                                                     );
+                                                    if open.drag_started() {
+                                                        drag = Some((TabStrip::Tool, index));
+                                                    }
+                                                    let dragging =
+                                                        matches!(drag, Some((TabStrip::Tool, _)));
+                                                    let hovered = ui
+                                                        .ctx()
+                                                        .pointer_latest_pos()
+                                                        .map(|pointer| open.rect.contains(pointer))
+                                                        .unwrap_or(false);
+                                                    if dragging && hovered {
+                                                        hover_index = Some(index);
+                                                        ui.painter().rect_stroke(
+                                                            open.rect,
+                                                            egui::CornerRadius::same(8),
+                                                            egui::Stroke::new(
+                                                                1.5_f32,
+                                                                theme::ACCENT,
+                                                            ),
+                                                            egui::StrokeKind::Inside,
+                                                        );
+                                                        ui.ctx().set_cursor_icon(
+                                                            egui::CursorIcon::Grabbing,
+                                                        );
+                                                    }
                                                     if open.clicked() {
                                                         activate = Some(index);
                                                     }
@@ -6976,6 +7068,24 @@ impl RushApp {
                                         });
                                 },
                             );
+                            if matches!(drag, Some((TabStrip::Tool, _))) {
+                                if ui.ctx().input(|i| i.pointer.primary_down()) {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                } else {
+                                    if let (Some((TabStrip::Tool, from)), Some(to)) =
+                                        (drag, hover_index)
+                                    {
+                                        reorder_tabs(
+                                            &mut self.extra_tabs,
+                                            from,
+                                            to,
+                                            &mut self.active_extra,
+                                        );
+                                    }
+                                    drag = None;
+                                }
+                            }
+                            self.tab_drag = drag;
 
                             if let Some(index) = activate {
                                 self.active_extra = Some(index);
@@ -7047,6 +7157,53 @@ impl RushApp {
             });
     }
 
+    /// When the chat panel is hidden, keep a slim collapsed rail on the left so
+    /// it can be reopened without covering the editor's file tabs.
+    fn chat_collapsed_rail(&mut self, ctx: &egui::Context) {
+        if self.show_home
+            || self.show_settings
+            || self.show_agent_setup
+            || self.show_chat_panel
+            || self.active_file.is_none()
+        {
+            return;
+        }
+        egui::SidePanel::left("agent-chat-collapsed")
+            .show_separator_line(false)
+            .resizable(false)
+            .exact_width(40.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::BG)
+                    .inner_margin(egui::Margin {
+                        left: 8,
+                        right: 0,
+                        top: 8,
+                        bottom: 8,
+                    }),
+            )
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(theme::PANEL)
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::symmetric(4, 8))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.set_min_height(ui.available_height());
+                        ui.vertical_centered(|ui| {
+                            if icons::icon_button(ui, icons::Icon::ChatPanel, 22.0, theme::ACCENT)
+                                .on_hover_text("Show chat panel")
+                                .clicked()
+                            {
+                                self.show_chat_panel = true;
+                                self.show_home = false;
+                                self.model_menu_open = false;
+                            }
+                        });
+                    });
+            });
+    }
+
     /// Turn the active tab into `kind` — the blank tab becomes the chosen tool.
     fn set_active_tool_tab(&mut self, kind: SidebarTab) {
         match self.active_extra {
@@ -7112,6 +7269,8 @@ impl RushApp {
     fn editor_content(&mut self, ui: &mut egui::Ui) {
         let mut activate = None;
         let mut close_tab = None;
+        let mut drag = self.tab_drag;
+        let mut hover_index: Option<usize> = None;
         ui.horizontal_wrapped(|ui| {
             if self.files.is_empty() {
                 ui.label(
@@ -7128,6 +7287,25 @@ impl RushApp {
                     .unwrap_or_else(|| file.path.display().to_string());
                 let selected = self.active_file == Some(index);
                 let (open, shut) = file_tab(ui, index, &name, file.dirty, selected);
+                if open.drag_started() {
+                    drag = Some((TabStrip::File, index));
+                }
+                let dragging = matches!(drag, Some((TabStrip::File, _)));
+                let hovered = ui
+                    .ctx()
+                    .pointer_latest_pos()
+                    .map(|pointer| open.rect.contains(pointer))
+                    .unwrap_or(false);
+                if dragging && hovered {
+                    hover_index = Some(index);
+                    ui.painter().rect_stroke(
+                        open.rect,
+                        egui::CornerRadius::same(9),
+                        egui::Stroke::new(1.5_f32, theme::ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
                 if open.clicked() {
                     activate = Some(index);
                 }
@@ -7136,6 +7314,17 @@ impl RushApp {
                 }
             }
         });
+        if matches!(drag, Some((TabStrip::File, _))) {
+            if ui.ctx().input(|i| i.pointer.primary_down()) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else {
+                if let (Some((TabStrip::File, from)), Some(to)) = (drag, hover_index) {
+                    reorder_tabs(&mut self.files, from, to, &mut self.active_file);
+                }
+                drag = None;
+            }
+        }
+        self.tab_drag = drag;
         if let Some(index) = activate {
             self.active_file = Some(index);
         }
@@ -8164,7 +8353,30 @@ impl RushApp {
     fn agent_body(&mut self, ui: &mut egui::Ui) {
         let panel_rect = ui.max_rect();
         ui.horizontal(|ui| {
-            theme::section_label(ui, "Agent");
+            // While a file owns the centre the chat rides in the left panel, so
+            // the show/hide toggle sits where the "Agent" label used to be.
+            if self.active_file.is_some() {
+                let shown = self.show_chat_panel;
+                if icons::icon_button(
+                    ui,
+                    icons::Icon::ChatPanel,
+                    22.0,
+                    if shown { theme::TEXT } else { theme::MUTED },
+                )
+                .on_hover_text(if shown {
+                    "Hide chat panel"
+                } else {
+                    "Show chat panel"
+                })
+                .clicked()
+                {
+                    self.show_chat_panel = !self.show_chat_panel;
+                    self.show_home = false;
+                    self.model_menu_open = false;
+                }
+            } else {
+                theme::section_label(ui, "Agent");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.busy {
                     theme::pill(ui, "working", theme::ACCENT, theme::ACCENT_DIM);
@@ -11937,6 +12149,14 @@ impl eframe::App for RushApp {
         {
             self.chat_side_panel(ctx);
         }
+        if !self.show_home
+            && !self.show_settings
+            && !self.show_agent_setup
+            && self.active_file.is_some()
+            && !self.show_chat_panel
+        {
+            self.chat_collapsed_rail(ctx);
+        }
         if !self.show_home && !self.show_settings && !self.show_agent_setup {
             self.extra_panel(ctx);
         }
@@ -15435,6 +15655,7 @@ fn project_color(name: &str) -> egui::Color32 {
 /// response for the title (to activate) and for the ✕ (to close).
 fn tool_tab(
     ui: &mut egui::Ui,
+    index: usize,
     icon: icons::Icon,
     title: &str,
     selected: bool,
@@ -15466,21 +15687,26 @@ fn tool_tab(
                         theme::MUTED
                     },
                 );
-                let open = ui.add(
-                    egui::Label::new(egui::RichText::new(title).size(12.5).color(if selected {
-                        theme::TEXT
-                    } else {
-                        theme::MUTED
-                    }))
-                    .sense(egui::Sense::click()),
-                );
-                let shut = icons::icon_button(ui, icons::Icon::Close, 17.0, theme::MUTED)
-                    .on_hover_text("Close tab");
-                (open, shut)
+                ui.label(egui::RichText::new(title).size(12.5).color(if selected {
+                    theme::TEXT
+                } else {
+                    theme::MUTED
+                }));
+                icons::icon_button(ui, icons::Icon::Close, 17.0, theme::MUTED)
+                    .on_hover_text("Close tab")
             })
             .inner
         });
-    frame.inner
+    let shut = frame.inner;
+    // The whole tab body (minus the ✕) switches / drags.
+    let mut select_rect = frame.response.rect;
+    select_rect.max.x = (shut.rect.left() - 2.0).max(select_rect.min.x);
+    let open = ui.interact(
+        select_rect,
+        ui.id().with(("tool-tab", index)),
+        egui::Sense::click_and_drag(),
+    );
+    (open, shut)
 }
 
 /// A big option row on the blank tab's canvas: icon, label and a shortcut.
@@ -16121,7 +16347,7 @@ fn file_tab(
     let open = ui.interact(
         select_rect,
         ui.id().with(("file-tab", index)),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
     );
     (open, shut)
 }
@@ -16183,7 +16409,7 @@ fn chat_tab(
     let open = ui.interact(
         select_rect,
         ui.id().with(("chat-tab", id)),
-        egui::Sense::click(),
+        egui::Sense::click_and_drag(),
     );
     (open, shut)
 }
@@ -16508,6 +16734,32 @@ fn spawn_mcp_connect(configs: Vec<McpServerConfig>) -> Receiver<McpResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_tabs_moves_items_and_follows_the_active_index() {
+        let mut items = vec!["a", "b", "c", "d"];
+        let mut active = Some(2); // c
+        reorder_tabs(&mut items, 2, 0, &mut active);
+        assert_eq!(items, vec!["c", "a", "b", "d"]);
+        assert_eq!(active, Some(0), "active item moved with the tab");
+
+        let mut active = Some(1); // a
+        reorder_tabs(&mut items, 3, 1, &mut active);
+        assert_eq!(items, vec!["c", "d", "a", "b"]);
+        assert_eq!(active, Some(2), "a shifted right by the inserted tab");
+
+        let mut active = Some(0); // c
+        reorder_tabs(&mut items, 0, 3, &mut active);
+        assert_eq!(items, vec!["d", "a", "b", "c"]);
+        assert_eq!(active, Some(3));
+
+        // No-op / out-of-bounds.
+        let mut active = Some(1);
+        reorder_tabs(&mut items, 9, 0, &mut active);
+        reorder_tabs(&mut items, 1, 1, &mut active);
+        assert_eq!(items, vec!["d", "a", "b", "c"]);
+        assert_eq!(active, Some(1));
+    }
 
     #[test]
     fn text_file_filter_skips_binaries() {

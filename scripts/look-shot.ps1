@@ -56,7 +56,8 @@ $shotSpecs = @(
     @{ Out = 'shot-image-sent.png'; Env = @{ RUSH_DEMO_IMAGE_SENT = '1' }; Args = @() },
     @{ Out = 'shot-memory.png'; Env = @{ RUSH_DEMO_MEMORY = '1' }; Args = @() },
     @{ Out = 'shot-mention.png'; Env = @{ RUSH_DEMO_FULL = '1'; RUSH_DEMO_MENTION = '1' }; Args = @() },
-    @{ Out = 'shot-full.png'; Env = @{ RUSH_DEMO_FULL = '1' }; Args = @() }
+    @{ Out = 'shot-full.png'; Env = @{ RUSH_DEMO_FULL = '1' }; Args = @() },
+    @{ Out = 'shot-chat-closed.png'; Env = @{ RUSH_DEMO_FULL = '1'; RUSH_DEMO_CHAT_CLOSED = '1' }; Args = @() }
 )
 
 $groups = @{
@@ -66,7 +67,7 @@ $groups = @{
     onboarding = @('shot-agent-setup*.png')
     pills      = @('shot-error.png', 'shot-success.png')
     editor     = @('shot.png', 'shot-explorer.png', 'shot-review.png', 'shot-terminal.png', 'shot-search.png')
-    panels     = @('shot-diff.png', 'shot-browser.png', 'shot-terminal.png', 'shot-explorer.png', 'shot-memory.png', 'shot-full.png')
+    panels     = @('shot-diff.png', 'shot-browser.png', 'shot-terminal.png', 'shot-explorer.png', 'shot-memory.png', 'shot-full.png', 'shot-chat-closed.png')
     home       = @('shot-home.png', 'shot-dashboard.png', 'shot-wide.png', 'shot-help.png')
     tabs       = @('shot-tabs.png', 'shot-icons.png')
 }

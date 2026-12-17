@@ -6,7 +6,7 @@ Working notes for any agent (human or model) editing **Rush IDE**. This file is 
 them. If a change alters a decision below, edit the relevant section in the same
 commit.
 
-Last updated: 2026-12-15.
+Last updated: 2026-12-18.
 
 ---
 
@@ -40,11 +40,14 @@ remainder is polish on the 1.x line.
 - Boxes/windows are **readable, not movable**. Dropdowns get a mild scrim;
   dialogs get a full scrim.
 - **No logo/brand cluster; no right-side text buttons.** The top bar is exactly:
-  home · **chat-panel toggle** (only while a file is open) · chat tabs ·
-  tools-panel toggle · classic 3 window buttons. **No footer/status bar.**
+  home · chat tabs · classic 3 window buttons. **No footer/status bar.** (The
+  tools-panel toggle lives in the tools panel header; the chat-panel toggle
+  lives in the Agent header — see below.)
 - **Three panes while editing.** With a file open the layout is **chat (left) ·
-  editor (centre) · tools (right)**; the top-bar toggle collapses/expands the
-  left chat panel. With no file open the agent chat is the centre surface. The
+  editor (centre) · tools (right)**. The **chat-panel toggle sits in the Agent
+  header** (the `ChatPanel` icon where the "Agent" label was, only while a file
+  is open); hiding the panel leaves a slim collapsed rail on the left with the
+  same toggle. With no file open the agent chat is the centre surface. The
   right side panel is **per-chat** and **must not stay open on Home**.
 - The AI may drive the extras tabs but **must never steal focus**.
 - Text is **not selectable on controls** (globally); the **agent conversation is
@@ -149,8 +152,9 @@ CI's perf gate is the authoritative check.
   The top strip is **one tab per *open* chat** plus a bare `+` for a new chat.
   `open_chats: Vec<SessionId>` drives it: a session gets a tab when it is opened
   (new chat, resume, or clicking it on Home). Each tab switches on click and has
-  an **✕ to close**; closing only removes the tab (the chat stays on Home),
-  closing the active tab moves to a neighbour, and closing the last one returns
+  an **✕ to close**; closing only removes the tab (the chat stays on Home).
+  Tabs can be **dragged to reorder** them (drop on another tab); closing the
+  active tab moves to a neighbour, and closing the last one returns
   Home. Tab ids are per `SessionId`, so duplicate titles ("New session") no
   longer break switching. `ensure_open_chat` caps the strip at 8 tabs. The strip
   is in-memory (not persisted): a fresh launch opens just the resumed session.
@@ -158,10 +162,13 @@ CI's perf gate is the authoritative check.
   `SidePanel::left("agent-chat")` running `agent_body`) · the editor in the
   central card · `extra_panel` on the right. `main_panel` shows the editor
   whenever `active_file.is_some()` (after settings/home). The left panel is
-  gated on `show_chat_panel` (app-level, default on); the top-bar chat toggle
-  flips it, and `+` / "New session" turn it back on. Widths: `chat_panel_width`
-  (left, ~340) and `panel_open_width` (right, ~380); both resizable. Opening a
-  file focuses the explorer. With no file open the chat takes the centre. The old
+  gated on `show_chat_panel` (app-level, default on); the **Agent-header
+  `ChatPanel` toggle** (a custom icon — left sidebar + left chevron, not the
+  chat bubble) flips it, and when hidden a slim **collapsed rail** on the left
+  shows the same toggle to reopen it. `+` / "New session" turn it back on.
+  Widths: `chat_panel_width` (left, ~340) and `panel_open_width` (right, ~380);
+  both resizable. Opening a file focuses the explorer. With no file open the chat
+  takes the centre. The old
   `SidebarTab::Editor` tools tab is gone.
 - **File explorer is a folder tree** (`files_pane` + `file_tree`) in the right
   panel: folders expand/collapse (state in `ChatWorkspace::expanded_dirs`,
@@ -449,6 +456,14 @@ CI's perf gate is the authoritative check.
   height above them. Diff lines are highlighted by **background** (a green/red
   tint over the whole line for accepted adds/removes) with the text left in the
   normal foreground colour — the line is coloured, not the glyphs (`diff_line`).
+- **All tab strips are drag-reorderable.** Chat tabs (`open_chats` order), editor
+  file tabs (`files`, with `active_file` following the moved tab) and extras tool
+  tabs (`extra_tabs`, with `active_extra` following) share one drag state
+  (`RushApp::tab_drag: Option<(TabStrip, usize)>`, `TabStrip::Chat/File/Tool`).
+  Tabs use `Sense::click_and_drag`; while dragging, the tab under the pointer is
+  outlined in accent and the cursor is `Grabbing`; the reorder is applied **on
+  release** (a live reorder would oscillate as the dragged tab lands back under
+  the pointer). `reorder_tabs` moves an item and fixes up the active index.
 - **Editor file tabs** (`file_tab`): one tab per open file in a wrapped strip
   above the editor. A tab is a raised card (accent underline when active) holding
   the file name (with a `●` when dirty) and a **✕ right next to it**, browser

@@ -42,6 +42,18 @@
 
 ### Changed
 
+- **Tab strips can be reordered by dragging** — chat tabs (top strip), editor
+  file tabs, and the extras tool tabs all support drag-to-reorder. Grab a tab and
+  drop it on another slot; the tab under the pointer gets an accent outline while
+  you drag (cursor `Grabbing`). Reordering keeps the active chat/file/tool
+  selected when it moves.
+- **Chat-panel toggle moved into the Agent header** — the top bar no longer
+  carries a chat icon. While a file is open the Agent header shows a new
+  **`ChatPanel` icon** (a hand-drawn left-sidebar glyph with a collapse chevron,
+  not the chat bubble) where the "Agent" label used to be; hiding the panel
+  leaves a slim collapsed rail on the left with the same toggle to reopen it, so
+  the editor's file tabs are never covered. `RUSH_DEMO_CHAT_CLOSED` and
+  `shot-chat-closed.png` cover the collapsed state.
 - **Help is a real reference now, with no version string** — the Help dialog was
   a seven-line list stamped `MIT licensed · v0.1`. It is now a two-column
   reference grouped into **Getting around · Agent · Panels & tools · Code
