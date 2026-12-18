@@ -82,7 +82,7 @@ impl RushApp {
                             &mut self.transcript_images,
                             &mut clicked_file,
                         ) {
-                            self.preview = Some(image);
+                            self.set_preview(Some(image));
                         }
                         if clicked_file.is_some() {
                             open_request = clicked_file;

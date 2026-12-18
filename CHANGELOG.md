@@ -98,10 +98,12 @@
 ### Changed
 
 - **Composer image chips are hover-first** — the thumbnail is shown alone until
-  hover, when an animated border/background lift reveals the filename and a ✕
-  remove control; clicking the thumbnail opens the preview. The preview now
-  starts small (42% size) and eases out to full size over 280 ms, and a click
-  anywhere outside the image/controls (or Esc/the ✕) closes it.
+  hover, when an animated border/background lift reveals a large-hit ✕ remove
+  control (no filename); clicking the thumbnail opens the preview. The preview
+  starts small (42% size) and eases out to full size over 280 ms, supports
+  **wheel zoom (0.5×–8×) around the pointer**, **drag to pan**, and
+  **double-click to reset**; the ✕/Copy controls stay pinned to the screen, and
+  a click anywhere outside the image/controls (or Esc/the ✕) closes it.
 - **No orange focus ring around the code editor** — the custom editor reports its
   widget id through `EditorOut::focus_id`, and the app's foreground focus-ring
   pass skips it (the caret shows focus instead). Other keyboard-focusable

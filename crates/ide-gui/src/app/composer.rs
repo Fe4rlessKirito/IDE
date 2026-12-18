@@ -270,22 +270,25 @@ impl RushApp {
                     ui.horizontal_wrapped(|ui| {
                         for index in 0..self.attachments.len() {
                             if self.attachments[index].image.is_some() {
-                                let label = self.attachments[index].label.clone();
                                 let texture = self.attachments[index]
                                     .image
                                     .as_mut()
                                     .and_then(|image| image.texture(ui.ctx()).cloned());
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(66.0, 66.0),
+                                    egui::vec2(76.0, 76.0),
                                     egui::Layout::top_down(egui::Align::Center),
                                     |ui| {
                                         let (rect, response) = ui.allocate_exact_size(
-                                            egui::vec2(64.0, 64.0),
+                                            egui::vec2(74.0, 74.0),
                                             egui::Sense::click(),
                                         );
+                                        // Use the rect test (not `response.hovered`) so
+                                        // the hover/✕ stay visible while the pointer is
+                                        // over the close button (a separate widget).
+                                        let hovered = ui.rect_contains_pointer(rect);
                                         let hover = ui.ctx().animate_bool_with_time(
                                             ui.id().with(("image-chip-hover", index)),
-                                            response.hovered(),
+                                            hovered,
                                             0.14,
                                         );
                                         if hover > 0.0 {
@@ -309,7 +312,7 @@ impl RushApp {
                                             );
                                         }
                                         if let Some(texture) = texture {
-                                            let image_size = 56.0 + 5.0 * hover;
+                                            let image_size = 64.0 + 6.0 * hover;
                                             let image_rect = egui::Rect::from_center_size(
                                                 rect.center(),
                                                 egui::vec2(image_size, image_size),
@@ -324,11 +327,11 @@ impl RushApp {
                                                 egui::Color32::WHITE,
                                             );
                                         }
-                                        if response.hovered() {
+                                        if hovered {
                                             ui.ctx()
                                                 .set_cursor_icon(egui::CursorIcon::PointingHand);
                                         }
-                                        // Name + remove control appear only on hover.
+                                        // Remove control appears only on hover (no filename).
                                         if hover > 0.02 {
                                             let alpha = (225.0 * hover) as u8;
                                             let text_color = egui::Color32::from_rgba_unmultiplied(
@@ -337,47 +340,31 @@ impl RushApp {
                                                 230,
                                                 (255.0 * hover) as u8,
                                             );
-                                            let strip = egui::Rect::from_min_max(
-                                                egui::pos2(rect.left() + 3.0, rect.bottom() - 19.0),
-                                                egui::pos2(rect.right() - 3.0, rect.bottom() - 3.0),
-                                            );
-                                            ui.painter().rect_filled(
-                                                strip,
-                                                egui::CornerRadius::same(6),
-                                                egui::Color32::from_black_alpha(alpha),
-                                            );
-                                            ui.painter().text(
-                                                strip.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                shorten(&label, 10),
-                                                egui::FontId::proportional(9.0),
-                                                text_color,
-                                            );
                                             let close_center =
-                                                egui::pos2(rect.right() - 11.0, rect.top() + 11.0);
+                                                egui::pos2(rect.right() - 14.0, rect.top() + 14.0);
                                             ui.painter().circle_filled(
                                                 close_center,
-                                                7.5,
+                                                9.5,
                                                 egui::Color32::from_black_alpha(alpha),
                                             );
                                             ui.painter().line_segment(
                                                 [
-                                                    close_center + egui::vec2(-3.0, -3.0),
-                                                    close_center + egui::vec2(3.0, 3.0),
+                                                    close_center + egui::vec2(-3.5, -3.5),
+                                                    close_center + egui::vec2(3.5, 3.5),
                                                 ],
-                                                egui::Stroke::new(1.3_f32, text_color),
+                                                egui::Stroke::new(1.4_f32, text_color),
                                             );
                                             ui.painter().line_segment(
                                                 [
-                                                    close_center + egui::vec2(3.0, -3.0),
-                                                    close_center + egui::vec2(-3.0, 3.0),
+                                                    close_center + egui::vec2(3.5, -3.5),
+                                                    close_center + egui::vec2(-3.5, 3.5),
                                                 ],
-                                                egui::Stroke::new(1.3_f32, text_color),
+                                                egui::Stroke::new(1.4_f32, text_color),
                                             );
                                         }
                                         let close_rect = egui::Rect::from_center_size(
-                                            egui::pos2(rect.right() - 11.0, rect.top() + 11.0),
-                                            egui::vec2(18.0, 18.0),
+                                            egui::pos2(rect.right() - 14.0, rect.top() + 14.0),
+                                            egui::vec2(26.0, 26.0),
                                         );
                                         let close_response = ui.interact(
                                             close_rect,
@@ -424,10 +411,11 @@ impl RushApp {
                         self.attachments.remove(index);
                     }
                     if let Some(index) = preview {
-                        self.preview = self
+                        let image = self
                             .attachments
                             .get(index)
                             .and_then(|attachment| attachment.image.clone());
+                        self.set_preview(image);
                     }
                     ui.add_space(4.0);
                 }

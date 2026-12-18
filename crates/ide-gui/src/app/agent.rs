@@ -29,7 +29,7 @@ impl RushApp {
             }
         }
         self.attachments.clear();
-        self.preview = None;
+        self.set_preview(None);
         // Busy but listening: queue the message for after the current turn.
         if self.busy {
             self.queued.push(Message {

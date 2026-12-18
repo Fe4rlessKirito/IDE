@@ -890,6 +890,9 @@ pub struct RushApp {
     attachments: Vec<Attachment>,
     /// Image shown in the full-screen preview (composer chip or transcript).
     preview: Option<ImageAttachment>,
+    /// Zoom factor and pan offset for the full-screen image preview.
+    preview_zoom: f32,
+    preview_pan: egui::Vec2,
     /// Decoded transcript images, keyed by a hash of their bytes.
     transcript_images: HashMap<u64, ImageAttachment>,
 

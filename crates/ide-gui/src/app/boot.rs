@@ -222,6 +222,8 @@ impl RushApp {
             pending_selection: None,
             attachments: Vec::new(),
             preview: None,
+            preview_zoom: 1.0,
+            preview_pan: egui::Vec2::ZERO,
             transcript_images: HashMap::new(),
             last_backup: HashMap::new(),
             pending_restore: crate::backup::scan(),

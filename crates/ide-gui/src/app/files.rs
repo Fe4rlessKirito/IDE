@@ -349,6 +349,13 @@ impl RushApp {
         self.report_success("Image pasted");
     }
 
+    /// Open/close the full-screen image preview and reset its zoom/pan.
+    pub(super) fn set_preview(&mut self, image: Option<ImageAttachment>) {
+        self.preview = image;
+        self.preview_zoom = 1.0;
+        self.preview_pan = egui::Vec2::ZERO;
+    }
+
     /// Full-screen, animated image preview for an attachment.
     pub(super) fn image_preview(&mut self, ctx: &egui::Context) {
         let Some(attachment) = self.preview.as_mut() else {
@@ -374,8 +381,31 @@ impl RushApp {
         } else {
             egui::vec2(max.x, max.x / aspect)
         };
-        // Start small and ease out to full size.
-        let size = base * (0.42 + 0.58 * eased);
+        // Wheel zooms around the pointer; drag pans (see the image Area below).
+        let wheel = ctx.input(|input| input.smooth_scroll_delta.y);
+        if wheel.abs() > 0.0 {
+            let old_zoom = self.preview_zoom;
+            let new_zoom = (old_zoom * (1.0 + wheel * 0.0018)).clamp(0.5, 8.0);
+            if (new_zoom - old_zoom).abs() > f32::EPSILON {
+                if let Some(pointer) = ctx.pointer_latest_pos() {
+                    let center = screen.center() + self.preview_pan;
+                    let rel = pointer - center;
+                    self.preview_pan += rel - rel * (new_zoom / old_zoom);
+                }
+                self.preview_zoom = new_zoom;
+                ctx.request_repaint();
+            }
+        }
+        // Start small and ease out to full size, then apply user zoom.
+        let size = base * (0.42 + 0.58 * eased) * self.preview_zoom;
+        // Keep at least the image edges reachable when it is larger than the screen.
+        let max_pan = egui::vec2(
+            ((size.x - screen.width()).max(0.0)) * 0.5,
+            ((size.y - screen.height()).max(0.0)) * 0.5,
+        );
+        self.preview_pan.x = self.preview_pan.x.clamp(-max_pan.x, max_pan.x);
+        self.preview_pan.y = self.preview_pan.y.clamp(-max_pan.y, max_pan.y);
+        let image_center = screen.center() + self.preview_pan;
         let mut close = false;
         let mut copy = false;
         let mut image_rect = egui::Rect::NOTHING;
@@ -401,9 +431,23 @@ impl RushApp {
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                image_rect = egui::Rect::from_center_size(screen.center(), size);
-                // Swallow clicks on the image so the backdrop does not close it.
-                ui.allocate_rect(image_rect, egui::Sense::click());
+                image_rect = egui::Rect::from_center_size(image_center, size);
+                let image_response = ui.allocate_rect(image_rect, egui::Sense::click_and_drag());
+                if image_response.dragged() {
+                    self.preview_pan += image_response.drag_delta();
+                    ctx.request_repaint();
+                }
+                if image_response.double_clicked() {
+                    self.preview_zoom = 1.0;
+                    self.preview_pan = egui::Vec2::ZERO;
+                }
+                if image_response.hovered() {
+                    ui.ctx().set_cursor_icon(if image_response.dragged() {
+                        egui::CursorIcon::Grabbing
+                    } else {
+                        egui::CursorIcon::Grab
+                    });
+                }
                 ui.painter().image(
                     texture.id(),
                     image_rect,
@@ -416,9 +460,11 @@ impl RushApp {
                     egui::Stroke::new(1.0_f32, theme::BORDER),
                     egui::StrokeKind::Inside,
                 );
+                // Controls stay pinned to the screen so zoom/pan cannot move them
+                // out of reach.
                 close_rect = egui::Rect::from_min_size(
-                    image_rect.right_top() - egui::vec2(34.0, 0.0),
-                    egui::vec2(34.0, 34.0),
+                    egui::pos2(screen.right() - 42.0, screen.top() + 8.0),
+                    egui::vec2(32.0, 32.0),
                 );
                 let response = ui.put(
                     close_rect,
@@ -428,8 +474,8 @@ impl RushApp {
                 if response.clicked() {
                     close = true;
                 }
-                copy_rect = egui::Rect::from_min_size(
-                    egui::pos2(image_rect.center().x - 52.0, image_rect.bottom() + 12.0),
+                copy_rect = egui::Rect::from_center_size(
+                    egui::pos2(screen.center().x, screen.bottom() - 38.0),
                     egui::vec2(104.0, 28.0),
                 );
                 let response = ui.put(
@@ -447,7 +493,7 @@ impl RushApp {
                     copy = true;
                 }
                 ui.painter().text(
-                    egui::pos2(image_rect.left(), image_rect.top() - 20.0),
+                    egui::pos2(screen.left() + 24.0, screen.top() + 64.0),
                     egui::Align2::LEFT_CENTER,
                     &label,
                     egui::FontId::proportional(12.0),
@@ -493,7 +539,7 @@ impl RushApp {
             }
         }
         if close {
-            self.preview = None;
+            self.set_preview(None);
         }
     }
 }
