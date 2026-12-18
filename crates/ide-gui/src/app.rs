@@ -44,6 +44,19 @@ struct McpResult {
     errors: Vec<(String, String)>,
 }
 
+/// A finished background load for a Home project selection.
+struct ProjectLoad {
+    project: ProjectId,
+    sessions: Vec<ide_core::Session>,
+}
+
+/// A finished background `git status` refresh.
+struct GitSnapshot {
+    root: PathBuf,
+    git: Option<ide_vcs::GitStatus>,
+    remote: Option<String>,
+}
+
 /// A tool awaiting the user's approval, from the in-process agent or the daemon.
 struct PendingApproval {
     tool: String,
@@ -875,6 +888,14 @@ pub struct RushApp {
     search_case: bool,
     search_results: Vec<SearchHit>,
 
+    /// Background Home project load: session metadata is read off the UI thread
+    /// (opening the SQLite store on click froze the whole app on big stores).
+    project_load_rx: Option<std::sync::mpsc::Receiver<ProjectLoad>>,
+    project_loading: Option<ProjectId>,
+    /// Background `git status` / remote refresh (spawns `git`; never on the UI
+    /// thread).
+    git_refresh_rx: Option<std::sync::mpsc::Receiver<GitSnapshot>>,
+
     /// The open tabs in the right "extras" panel and which one is active.
     extra_tabs: Vec<ToolTab>,
     active_extra: Option<usize>,
@@ -1291,6 +1312,10 @@ impl RushApp {
             search_query: String::new(),
             search_case: false,
             search_results: Vec::new(),
+
+            project_load_rx: None,
+            project_loading: None,
+            git_refresh_rx: None,
 
             extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
@@ -4820,19 +4845,38 @@ impl RushApp {
     }
 
     fn refresh_git(&mut self) {
+        // `git status` spawns processes; running it inline froze the UI on large
+        // repos (and on every Home project click). Do it on a worker thread.
         let root = self.active_project_path();
-        if ide_vcs::is_repo(&root) {
-            match ide_vcs::status(&root) {
-                Ok(status) => self.git = Some(status),
-                Err(err) => {
-                    self.git = None;
-                    self.report_error(format!("git: {err}"));
-                }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.git_refresh_rx = Some(rx);
+        std::thread::spawn(move || {
+            let git = ide_vcs::status(&root).ok();
+            let remote = if git.is_some() {
+                ide_vcs::remote_url(&root).ok().flatten()
+            } else {
+                None
+            };
+            let _ = tx.send(GitSnapshot { root, git, remote });
+        });
+    }
+
+    /// Apply a finished background git refresh (ignoring a stale project root).
+    fn poll_git(&mut self) {
+        let Some(rx) = &self.git_refresh_rx else {
+            return;
+        };
+        let received = match rx.try_recv() {
+            Ok(snapshot) => Some(snapshot),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.git_refresh_rx = None;
+        if let Some(snapshot) = received {
+            if path_key(&snapshot.root) == path_key(&self.active_project_path()) {
+                self.git = snapshot.git;
+                self.git_remote = snapshot.remote;
             }
-            self.git_remote = ide_vcs::remote_url(&root).ok().flatten();
-        } else {
-            self.git = None;
-            self.git_remote = None;
         }
     }
 
@@ -9819,7 +9863,19 @@ impl RushApp {
                                         })
                                         .cloned()
                                         .collect();
-                                    if sessions.is_empty() {
+                                    let loading = self.project_loading == Some(project_id);
+                                    if loading {
+                                        ui.horizontal(|ui| {
+                                            ui.add(egui::Spinner::new().size(12.0));
+                                            ui.label(
+                                                egui::RichText::new("Loading sessions…")
+                                                    .color(theme::MUTED)
+                                                    .size(12.0),
+                                            );
+                                        });
+                                        ui.add_space(6.0);
+                                    }
+                                    if sessions.is_empty() && !loading {
                                         ui.label(
                                             egui::RichText::new("No sessions yet")
                                                 .color(theme::MUTED)
@@ -9898,10 +9954,52 @@ impl RushApp {
         if let Some(project) = self.core.config().projects.iter().find(|p| p.id == id) {
             self.project_path = project.path.display().to_string();
         }
-        self.core.load_sessions(id);
+        // Never block the UI on SQLite or `git`: load both in the background and
+        // paint a "Loading sessions…" row until the worker reports back.
+        self.git = None;
+        self.git_remote = None;
         self.refresh_git();
+        self.start_project_load(id);
         self.ensure_lsp();
-        self.status = "project selected".into();
+        self.status = "loading project…".into();
+    }
+
+    /// Read a project's session metadata on a worker thread. Opening the SQLite
+    /// store inline was the source of the Home-project freeze.
+    fn start_project_load(&mut self, id: ProjectId) {
+        let root = self.core.sessions_root().to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.project_load_rx = Some(rx);
+        self.project_loading = Some(id);
+        std::thread::spawn(move || {
+            let sessions = ide_app::load_sessions_snapshot(&root, id);
+            let _ = tx.send(ProjectLoad {
+                project: id,
+                sessions,
+            });
+        });
+    }
+
+    /// Apply a finished background project load.
+    fn poll_project_load(&mut self) {
+        let Some(rx) = &self.project_load_rx else {
+            return;
+        };
+        let received = match rx.try_recv() {
+            Ok(load) => Some(load),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.project_load_rx = None;
+        if let Some(load) = received {
+            self.core.set_sessions(load.project, load.sessions);
+            if self.active_project == Some(load.project) {
+                self.project_loading = None;
+                self.status = "project selected".into();
+            }
+        } else {
+            self.project_loading = None;
+        }
     }
 
     /// Capture the current tools-side state for the active chat.
@@ -11952,6 +12050,8 @@ impl eframe::App for RushApp {
             }
         }
         self.poll_agent();
+        self.poll_project_load();
+        self.poll_git();
         self.poll_mcp();
         self.poll_approval();
         self.poll_probe();

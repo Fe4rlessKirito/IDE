@@ -30,6 +30,9 @@ impl SessionDb {
             tracing::warn!(error = %err, "could not create sessions dir");
         }
         let conn = Connection::open(Self::path(root))?;
+        // The GUI's background project loader and `rushd` share this file; wait
+        // briefly instead of failing on a concurrent write lock.
+        let _ = conn.busy_timeout(std::time::Duration::from_millis(2000));
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
              PRAGMA synchronous=NORMAL;

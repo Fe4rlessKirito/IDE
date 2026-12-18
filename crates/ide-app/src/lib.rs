@@ -19,6 +19,48 @@ use tokio::sync::Mutex;
 mod session_db;
 use session_db::SessionDb;
 
+/// Load a project's session **metadata** without a `Core` instance, so a
+/// frontend can do it on a worker thread. Opens the SQLite store, migrates a
+/// legacy JSONL/JSON log on first load, and returns metadata-only rows. The
+/// running `Core` re-reads the same store, so this is safe alongside it (WAL).
+pub fn load_sessions_snapshot(sessions_root: &Path, project_id: ProjectId) -> Vec<Session> {
+    fn legacy_sessions(sessions_root: &Path, project_id: ProjectId) -> Vec<Session> {
+        let log = sessions_root.join(format!("{project_id}.jsonl"));
+        if log.exists() {
+            return replay_log(&log);
+        }
+        std::fs::read_to_string(sessions_root.join(format!("{project_id}.json")))
+            .ok()
+            .and_then(|text| {
+                serde_json::from_str::<Vec<Session>>(text.trim_start_matches('\u{feff}')).ok()
+            })
+            .unwrap_or_default()
+    }
+
+    if let Ok(db) = SessionDb::open(sessions_root) {
+        let mut sessions = db.load_meta(project_id);
+        if sessions.is_empty() {
+            let fallback = legacy_sessions(sessions_root, project_id);
+            if !fallback.is_empty() {
+                db.insert_all(&fallback);
+                for path in [
+                    sessions_root.join(format!("{project_id}.jsonl")),
+                    sessions_root.join(format!("{project_id}.json")),
+                ] {
+                    if path.exists() {
+                        let mut dest = path.clone().into_os_string();
+                        dest.push(".migrated");
+                        let _ = std::fs::rename(&path, PathBuf::from(dest));
+                    }
+                }
+                sessions = fallback;
+            }
+        }
+        return sessions;
+    }
+    legacy_sessions(sessions_root, project_id)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CoreInitError {
     #[error("failed to load config: {0}")]
@@ -535,6 +577,11 @@ impl Core {
         session
     }
 
+    /// Root of the session store (the GUI uses it for background loads).
+    pub fn sessions_root(&self) -> &Path {
+        &self.sessions_root
+    }
+
     pub fn sessions(&self, project_id: ProjectId) -> &[Session] {
         self.sessions
             .get(&project_id)
@@ -1024,6 +1071,24 @@ mod tests {
         assert_eq!(alpha[0], first_id);
         assert_eq!(reloaded.search_sessions(project, "").len(), 2);
         assert!(reloaded.search_sessions(project, "zzzz").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn snapshot_load_reads_sessions_without_a_core() {
+        let root = temp_root("snapshot");
+        let project = ProjectId::new();
+        {
+            let mut core = Core::from_config_with_root(Config::default(), root.clone());
+            let session = core.create_session(project, "Snapshot me");
+            core.save_messages(project, session.id, vec![ide_core::Message::user("hello")])
+                .unwrap();
+        }
+        let sessions = load_sessions_snapshot(&root, project);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].title, "Snapshot me");
+        // Another project (or an empty store) yields nothing.
+        assert!(load_sessions_snapshot(&root, ProjectId::new()).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

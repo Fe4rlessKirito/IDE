@@ -821,7 +821,12 @@ CI's perf gate is the authoritative check.
   (`message_search_text`). `RUSH_DEMO_HOME` seeds demo projects + sessions.
   Sessions are read from an in-process cache (`project_sessions`); `refresh_sessions`
   pulls the daemon's (or disk's) view after writes, so the per-frame UI never
-  does IPC.
+  does IPC. **Selecting a project is async**: `select_project` spawns a worker
+  calling `ide_app::load_sessions_snapshot` (opens SQLite / migrates a legacy
+  log off the UI thread) and Home shows a **"Loading sessions…"** spinner while
+  `project_loading` is set; `poll_project_load` applies the result. `refresh_git`
+  is also background (`git_refresh_rx` / `poll_git`, stale roots dropped) — never
+  run SQLite or `git` subprocesses on the UI thread during a project click.
 - **Session store is SQLite** (`crates/ide-app/src/session_db.rs`): a
   `<sessions_root>/sessions.db` with `sessions(id, project_id, title, updated_ms,
   message_count, data)` (one row per session, `data` = the full `Session` JSON for

@@ -42,6 +42,14 @@
 
 ### Fixed
 
+- **Selecting a project on Home no longer freezes the app** — clicking a
+  project ran `load_sessions` (SQLite/legacy migration) and `refresh_git`
+  (three `git` subprocesses) synchronously on the UI thread, so the whole window
+  stopped responding while the lazy load ran. Project session metadata now loads
+  on a worker thread via `ide_app::load_sessions_snapshot` (shown as a
+  "Loading sessions…" spinner until it lands), and `refresh_git` runs in the
+  background with stale-root results dropped. The UI thread no longer touches
+  SQLite or spawns `git` on a project switch.
 - **Home no longer fills with duplicate/demo projects** — repeated
   `RUSH_DEMO_FULL` runs added a new PID-named temp workspace under the display
   name "Aurora" every launch, and `sanitize_projects` only dropped temp names
