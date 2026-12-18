@@ -506,7 +506,6 @@ impl RushApp {
             self.models.clear();
             self.fetch_models();
         }
-        self.status = format!("model: {}", short_model(&self.model));
     }
 
     /// The reasoning-effort picker: a compact list next to the composer control.

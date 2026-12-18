@@ -81,7 +81,10 @@
   `Cursor::{move_line_start, move_line_end}`; `MultiCursor::set_primary`;
   `crash::write_dump`; `AccountPool::{set_strategy, soonest_available_in}`;
   `TurnManager::cancel_flag`; `Pty::is_alive`; `Style::is_plain`. No call sites
-  existed in the workspace. `logbuf::len/is_empty` are test-only now.
+  existed in the workspace. `logbuf::len/is_empty` are test-only now. Also removed
+  `RushApp::status` and its 64 write sites (the footer was gone; the only reader
+  was the About update-check line, which now reports via the standard bottom-left
+  success/error pill). `AgentMode::label` and `review_totals` fell out with it.
 - **The egui `TextEdit` editor fallback** — `RUSH_TEXT_EDIT=1` and the
   `custom_editor` switch are gone; the custom rope-backed multi-cursor editor is
   the only editor. `paint_editor_gutter`/the fallback branch were deleted.

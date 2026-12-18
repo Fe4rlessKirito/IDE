@@ -104,34 +104,30 @@ impl RushApp {
                 LspUpdate::Definition { id, locations } => {
                     if self.definition_request == Some(id) {
                         self.definition_request = None;
-                        match locations.first() {
-                            Some(location) => self.goto_location(location),
-                            None => self.status = "no definition found".into(),
+                        if let Some(location) = locations.first() {
+                            self.goto_location(location);
                         }
                     }
                 }
                 LspUpdate::TypeDefinition { id, locations } => {
                     if self.type_definition_request == Some(id) {
                         self.type_definition_request = None;
-                        match locations.first() {
-                            Some(location) => self.goto_location(location),
-                            None => self.status = "no type definition found".into(),
+                        if let Some(location) = locations.first() {
+                            self.goto_location(location);
                         }
                     }
                 }
                 LspUpdate::Implementation { id, locations } => {
                     if self.implementation_request == Some(id) {
                         self.implementation_request = None;
-                        match locations.first() {
-                            Some(location) => self.goto_location(location),
-                            None => self.status = "no implementation found".into(),
+                        if let Some(location) = locations.first() {
+                            self.goto_location(location);
                         }
                     }
                 }
                 LspUpdate::References { id, locations } => {
                     if self.references_request == Some(id) {
                         self.references_request = None;
-                        self.status = format!("{} reference(s)", locations.len());
                         self.references = locations;
                         self.references_open = true;
                     }
@@ -145,9 +141,6 @@ impl RushApp {
                 LspUpdate::CodeActions { id, actions } => {
                     if self.code_actions_request == Some(id) {
                         self.code_actions_request = None;
-                        if actions.is_empty() {
-                            self.status = "no code actions".into();
-                        }
                         self.code_actions = actions;
                         self.code_actions_open = !self.code_actions.is_empty();
                     }
@@ -157,9 +150,6 @@ impl RushApp {
                         self.completion_request = None;
                         self.completion_resolve = None;
                         self.completion_hovered = None;
-                        if items.is_empty() {
-                            self.status = "no completions".into();
-                        }
                         self.completion_items = items;
                     }
                 }
@@ -215,7 +205,6 @@ impl RushApp {
 
     pub(super) fn apply_format(&mut self, edits: Vec<ide_lsp::TextEdit>) {
         if edits.is_empty() {
-            self.status = "already formatted".into();
             return;
         }
         let Some(index) = self.active_file else {
@@ -227,17 +216,14 @@ impl RushApp {
         let new_text = ide_lsp::apply_text_edits(&file.buffer.text(), &edits);
         file.buffer = ide_editor::TextBuffer::from_str(&new_text);
         file.dirty = true;
-        self.status = "formatted".into();
         self.lsp_dirty_at = Some(Instant::now());
     }
 
     pub(super) fn apply_rename(&mut self, files: Vec<ide_lsp::FileEdits>) {
         if files.is_empty() {
-            self.status = "nothing to rename".into();
             return;
         }
-        let changed = self.apply_file_edits(files);
-        self.status = format!("renamed {changed} file(s)");
+        self.apply_file_edits(files);
     }
 
     /// Apply a set of workspace edits across open buffers and files on disk.
@@ -358,7 +344,6 @@ impl RushApp {
         self.lsp_request_id += 1;
         let id = self.lsp_request_id;
         self.references_request = Some(id);
-        self.status = "finding references…".into();
         if let Some(lsp) = self.lsp.as_ref() {
             lsp.references(id, &path, self.lsp_position());
         }
@@ -778,8 +763,7 @@ impl RushApp {
                 .get(index)
                 .map(|action| (action.title.clone(), action.files.clone()))
                 .unwrap_or_default();
-            let changed = self.apply_file_edits(files.1);
-            self.status = format!("applied “{}” ({changed} file(s))", files.0);
+            self.apply_file_edits(files.1);
             self.code_actions_open = false;
             self.code_actions.clear();
             self.collect_changes();

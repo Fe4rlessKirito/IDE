@@ -11,7 +11,6 @@ impl RushApp {
         match Terminal::spawn(&cwd, 100, 24) {
             Ok(terminal) => {
                 self.terminal = Some(terminal);
-                self.status = "terminal started".into();
             }
             Err(err) => self.report_error(format!("terminal: {err}")),
         }
@@ -193,7 +192,6 @@ impl RushApp {
             400,
             &self.project_settings.ignore,
         );
-        self.status = format!("{} hit(s) across the project", self.search_results.len());
     }
 
     pub(super) fn open_search_hit(&mut self, index: usize) {

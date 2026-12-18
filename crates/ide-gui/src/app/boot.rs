@@ -224,7 +224,6 @@ impl RushApp {
             transcript_images: HashMap::new(),
             last_backup: HashMap::new(),
             pending_restore: crate::backup::scan(),
-            status: "ready".into(),
             toast: None,
             show_settings: false,
             logs_open: false,
@@ -992,7 +991,6 @@ impl RushApp {
             let _ = tx.send(picked);
         });
         self.folder_rx = Some(rx);
-        self.status = "choosing a project folder…".into();
     }
 
     /// Open a native folder picker and switch the project to the chosen folder.
@@ -1009,7 +1007,6 @@ impl RushApp {
             let _ = tx.send(picked);
         });
         self.folder_rx = Some(rx);
-        self.status = "choosing a folder…".into();
     }
 
     /// Poll the folder picker; a new project asks for a name, while opening a
@@ -1088,7 +1085,6 @@ impl RushApp {
         self.ensure_lsp();
         self.save_config();
         self.refresh_git();
-        self.status = format!("opened {}", self.project_path);
     }
 }
 

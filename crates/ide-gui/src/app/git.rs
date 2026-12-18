@@ -153,7 +153,6 @@ impl RushApp {
         match ide_vcs::commit(&root, &message) {
             Ok(_) => {
                 self.git_message.clear();
-                self.status = "committed".into();
                 self.refresh_git();
             }
             Err(err) => self.report_error(format!("commit failed: {err}")),

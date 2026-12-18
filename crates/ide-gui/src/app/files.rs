@@ -58,7 +58,6 @@ impl RushApp {
         self.reveal_path(&path);
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             self.active_file = Some(index);
-            self.status = format!("switched to {}", path.display());
             self.persist_open_files();
             return;
         }
@@ -71,7 +70,6 @@ impl RushApp {
                 });
                 self.active_file = Some(self.files.len() - 1);
                 self.lsp_open_active(self.files.len() - 1);
-                self.status = format!("opened {}", path.display());
                 self.persist_open_files();
             }
             Err(err) => self.report_error(format!("open failed: {err}")),
@@ -162,7 +160,6 @@ impl RushApp {
         match result {
             Ok(()) => {
                 crate::backup::remove(&path);
-                self.status = format!("saved {}", path.display());
                 self.report_success(format!(
                     "Saved {}",
                     path.file_name()

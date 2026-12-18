@@ -72,7 +72,6 @@ impl RushApp {
             self.open_integrations_for(&id);
             return true;
         }
-        self.status = format!("fetching models for {id}…");
         self.spawn_models_fetch(&id);
         false
     }
@@ -123,7 +122,6 @@ impl RushApp {
             return;
         }
         self.update_checking = true;
-        self.status = format!("checking {repo} for updates…");
         let tx = self.update_tx.clone();
         self.rt.spawn(async move {
             let result = fetch_latest_tag(&repo).await;
@@ -138,9 +136,11 @@ impl RushApp {
             match result {
                 Ok(tag) => {
                     if is_newer_version(&tag, current) {
-                        self.status = format!("Update available: {tag} (you have v{current})");
+                        self.report_success(format!(
+                            "Update available: {tag} (you have v{current})"
+                        ));
                     } else {
-                        self.status = format!("Up to date (v{current})");
+                        self.report_success(format!("Up to date (v{current})"));
                     }
                 }
                 Err(err) => self.report_error(format!("update check: {err}")),
@@ -156,7 +156,6 @@ impl RushApp {
                     models.dedup();
                     self.models_cache.insert(provider.clone(), models.clone());
                     if provider == self.provider_id {
-                        self.status = format!("{} models", models.len());
                         self.models = models;
                     }
                 }
@@ -514,7 +513,6 @@ impl RushApp {
         self.settings_provider = id.to_string();
         self.connect_provider = None;
         let name = integration.map(|i| i.name).unwrap_or(id);
-        self.status = format!("connected {name}");
         self.report_success(format!("Connected {name}"));
         // Make it the active provider so its models load into the selector.
         self.provider_id = id.to_string();

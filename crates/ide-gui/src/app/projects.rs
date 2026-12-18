@@ -19,7 +19,6 @@ impl RushApp {
                 self.switch_to_session(session.id);
                 self.ensure_open_chat(session.id);
                 self.chat = session.messages;
-                self.status = format!("resumed “{}”", session.title);
             }
             None => {
                 let Some(session) = self.new_session(project_id, "New session") else {
@@ -144,7 +143,7 @@ impl RushApp {
         self.project_settings.extra_roots.push(folder.clone());
         let root = self.active_project_path();
         match self.project_settings.save(&root) {
-            Ok(()) => self.status = format!("added {} to the workspace", folder.display()),
+            Ok(()) => {}
             Err(err) => self.report_error(format!("could not save project settings: {err}")),
         }
         // Rebuild the LSP manager so the new root gets its own servers lazily.
@@ -199,7 +198,7 @@ impl RushApp {
         }
         let root = self.active_project_path();
         match self.project_settings.save(&root) {
-            Ok(()) => self.status = format!("ignoring \"{name}\""),
+            Ok(()) => {}
             Err(err) => self.report_error(format!("could not save project settings: {err}")),
         }
     }
@@ -216,7 +215,6 @@ impl RushApp {
         self.refresh_git();
         self.start_project_load(id);
         self.ensure_lsp();
-        self.status = "loading project…".into();
     }
 
     /// Read a project's session metadata on a worker thread. Opening the SQLite
@@ -250,7 +248,6 @@ impl RushApp {
             self.core.set_sessions(load.project, load.sessions);
             if self.active_project == Some(load.project) {
                 self.project_loading = None;
-                self.status = "project selected".into();
             }
         } else {
             self.project_loading = None;

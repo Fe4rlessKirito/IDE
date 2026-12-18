@@ -50,18 +50,6 @@ impl RushApp {
         self.review = review;
         self.show_review = true;
         self.reload_changed();
-        let (added, removed) = self.review_totals();
-        self.status = format!(
-            "{} file(s) changed · +{added} −{removed}",
-            self.review.len()
-        );
-    }
-
-    pub(super) fn review_totals(&self) -> (usize, usize) {
-        (
-            self.review.iter().map(ReviewFile::added).sum(),
-            self.review.iter().map(ReviewFile::removed).sum(),
-        )
     }
 
     /// Refresh any open tab whose file the agent just edited.
@@ -138,14 +126,13 @@ impl RushApp {
             })
             .collect();
         match crate::review_apply::apply_many(&writes) {
-            Ok(outcome) => {
+            Ok(_) => {
                 for entry in &mut self.review {
                     let content = entry.current();
                     entry.captured = content;
                 }
                 self.reload_changed();
                 self.refresh_git();
-                self.status = format!("applied {} file(s)", outcome.written);
             }
             Err(err) if !err.conflicts.is_empty() => {
                 let names: Vec<String> = err
@@ -175,14 +162,11 @@ impl RushApp {
             }
         }
         self.write_review_file(file);
-        let (added, removed) = self.review_totals();
-        self.status = format!("review · +{added} −{removed}");
     }
 
     pub(super) fn review_keep_file(&mut self, index: usize) {
         if index < self.review.len() {
-            let entry = self.review.remove(index);
-            self.status = format!("kept {}", entry.display);
+            self.review.remove(index);
         }
         if self.review.is_empty() {
             self.show_review = false;
@@ -195,9 +179,6 @@ impl RushApp {
             entry.accepted.fill(false);
         }
         self.write_review_file(index);
-        if let Some(entry) = self.review.get(index) {
-            self.status = format!("reverted {}", entry.display);
-        }
     }
 
     pub(super) fn review_window(&mut self, ctx: &egui::Context) {
@@ -598,7 +579,6 @@ impl RushApp {
         if keep_all {
             self.review.clear();
             self.show_review = false;
-            self.status = "all changes kept".into();
         }
         if apply_all {
             self.review_apply_all();
@@ -623,7 +603,6 @@ impl RushApp {
     pub(super) fn revert_agent_changes(&mut self) {
         let changes = self.change_ledger.snapshot();
         if changes.is_empty() {
-            self.status = "nothing to revert".into();
             return;
         }
         let mut reverted = 0;
@@ -653,7 +632,6 @@ impl RushApp {
         self.change_ledger.clear();
         self.review.clear();
         self.refresh_git();
-        self.status = format!("reverted {reverted} file(s)");
         self.report_success(format!("Reverted {reverted} file(s)"));
     }
 }

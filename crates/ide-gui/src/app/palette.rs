@@ -72,7 +72,6 @@ impl RushApp {
             "Refresh git" => self.refresh_git(),
             "Review changes" => {
                 if self.review.is_empty() {
-                    self.status = "no changes to review".into();
                 } else {
                     self.show_review = true;
                 }

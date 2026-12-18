@@ -38,7 +38,6 @@ impl RushApp {
                 meta: None,
             });
             self.input.clear();
-            self.status = format!("queued · {} waiting", self.queued.len());
             return;
         }
         self.start_turn(content);
@@ -144,7 +143,6 @@ impl RushApp {
         self.last_estimate = None;
         self.turn_started = Some(Instant::now());
         self.busy = true;
-        self.status = format!("running · {} mode", self.mode.label());
 
         let history = self.chat.clone();
         let (tx, rx) = std::sync::mpsc::channel::<UiMsg>();
@@ -211,12 +209,10 @@ impl RushApp {
         self.last_estimate = None;
         self.turn_started = Some(Instant::now());
         self.busy = true;
-        self.status = format!("running · {} mode · daemon", self.mode.label());
 
         let history = self.chat.clone();
         let (project, session) = (self.active_project, self.session_id);
-        let status = self.status.clone();
-        self.drive_daemon_turn(Some(history), project, session, status);
+        self.drive_daemon_turn(Some(history), project, session);
     }
 
     /// Attach to a turn already running in the daemon (after a GUI restart), so
@@ -240,8 +236,7 @@ impl RushApp {
         self.last_estimate = None;
         self.turn_started = Some(Instant::now());
         self.busy = true;
-        self.status = "reattached to a running turn".into();
-        self.drive_daemon_turn(None, project, session, self.status.clone());
+        self.drive_daemon_turn(None, project, session);
     }
 
     /// Ask the daemon whether a turn is still running and, if so, attach to it.
@@ -283,7 +278,6 @@ impl RushApp {
         history: Option<Vec<Message>>,
         project: Option<ProjectId>,
         session: Option<SessionId>,
-        status: String,
     ) {
         let provider = self.provider_id.clone();
         let model = self.model.clone();
@@ -302,7 +296,6 @@ impl RushApp {
         let ui_tx: Sender<UiMsg> = tx;
         let (approval_tx, approval_rx) = std::sync::mpsc::channel::<bool>();
         self.daemon_approval_tx = Some(approval_tx);
-        self.status = status;
 
         std::thread::spawn(move || {
             let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -413,7 +406,6 @@ impl RushApp {
         if let Some(pending) = self.pending_approval.take() {
             pending.responder.send(false);
         }
-        self.status = "stopping…".into();
     }
 
     pub(super) fn poll_agent(&mut self) {
@@ -456,7 +448,6 @@ impl RushApp {
                         self.streaming.clear();
                         self.reasoning.clear();
                         self.activity.clear();
-                        self.status = format!("rotating key: {reason}");
                         self.retrying = Some(reason);
                     }
                     AgentEvent::Usage(usage) => {
@@ -479,7 +470,6 @@ impl RushApp {
                 UiMsg::Approval(view) => {
                     if self.pending_approval.is_none() {
                         if let Some(tx) = self.daemon_approval_tx.clone() {
-                            self.status = format!("approval needed: {}", view.tool);
                             self.pending_approval = Some(PendingApproval {
                                 tool: view.tool,
                                 path: view.path,
@@ -532,13 +522,10 @@ impl RushApp {
                             }
                             self.refresh_git();
                             self.collect_changes();
-                            if !stopped {
-                                self.status = "ready".into();
-                            }
+                            if !stopped {}
                         }
                         Err(err) => {
                             if stopped {
-                                self.status = "stopped".into();
                             } else {
                                 self.report_error(format!("error: {err}"));
                             }
@@ -567,7 +554,6 @@ impl RushApp {
         self.core.install_mcp(result.direct, result.discovery);
         let tools = self.core.tool_count();
         if result.errors.is_empty() {
-            self.status = format!("mcp connected — {tools} tools available");
         } else {
             let failed = result
                 .errors
@@ -591,7 +577,6 @@ impl RushApp {
             None => None,
         };
         if let Some(request) = received {
-            self.status = format!("approval needed: {}", request.tool);
             self.pending_approval = Some(PendingApproval {
                 tool: request.tool,
                 path: request.path,
@@ -711,14 +696,6 @@ impl RushApp {
             if let Some(request) = self.pending_approval.take() {
                 request.responder.send(approved);
             }
-            self.status = match (approved, allow_tool, allow_path) {
-                (true, true, _) => format!("approved · always allow {tool}"),
-                (true, false, true) => {
-                    format!("approved · always allow {tool} here")
-                }
-                (true, false, false) => "approved".into(),
-                (false, _, _) => "denied".into(),
-            };
         }
     }
 }

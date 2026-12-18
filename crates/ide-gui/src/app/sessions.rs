@@ -34,7 +34,6 @@ impl RushApp {
         };
         match std::fs::write(&path, contents) {
             Ok(()) => {
-                self.status = format!("exported {}", path.display());
                 self.report_success("Session exported");
             }
             Err(err) => self.report_error(format!("export failed: {err}")),
@@ -71,7 +70,6 @@ impl RushApp {
         };
         match std::fs::write(&path, json) {
             Ok(()) => {
-                self.status = format!("exported config to {}", path.display());
                 self.report_success("Config exported");
             }
             Err(err) => self.report_error(format!("config export failed: {err}")),
@@ -101,7 +99,6 @@ impl RushApp {
                 self.show_extras = prefs.show_side_panel;
                 self.reduce_motion = prefs.reduce_motion;
                 self.save_config();
-                self.status = format!("imported config from {}", path.display());
                 self.report_success("Config imported");
             }
             Err(err) => self.report_error(format!("config import failed: {err}")),
@@ -224,7 +221,6 @@ impl RushApp {
         self.ensure_open_chat(session.id);
         self.plan = plan_from_history(&session.messages);
         self.chat = session.messages;
-        self.status = format!("resumed “{}”", session.title);
         self.show_home = false;
     }
 
@@ -252,6 +248,5 @@ impl RushApp {
         // visible (when a file is open it lives on the left).
         self.show_chat_panel = true;
         self.show_home = false;
-        self.status = "new session".into();
     }
 }

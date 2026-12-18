@@ -771,12 +771,6 @@ impl RushApp {
                         .color(theme::MUTED)
                         .size(11.5),
                 );
-            } else if !self.status.is_empty() {
-                ui.label(
-                    egui::RichText::new(self.status.clone())
-                        .color(theme::MUTED)
-                        .size(11.5),
-                );
             }
         });
     }
@@ -881,7 +875,6 @@ impl RushApp {
             .cloned()
             .collect();
         self.mcp_rx = Some(spawn_mcp_connect(configs));
-        self.status = "connecting mcp…".into();
         // The daemon connects MCP servers at boot; push the new config and
         // restart it so its turns see the change too.
         if self.daemon {
@@ -891,15 +884,12 @@ impl RushApp {
     }
 
     pub(super) fn save_all(&mut self) {
-        let mut saved = 0;
         for file in &mut self.files {
             if file.dirty && std::fs::write(&file.path, file.buffer.text().as_bytes()).is_ok() {
                 file.dirty = false;
                 crate::backup::remove(&file.path);
-                saved += 1;
             }
         }
-        self.status = format!("saved {saved} file(s)");
     }
 }
 

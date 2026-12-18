@@ -291,14 +291,6 @@ enum AgentMode {
 }
 
 impl AgentMode {
-    fn label(self) -> &'static str {
-        match self {
-            AgentMode::Plan => "Plan",
-            AgentMode::Ask => "Ask",
-            AgentMode::Auto => "Auto",
-        }
-    }
-
     fn next(self) -> Self {
         match self {
             AgentMode::Plan => AgentMode::Ask,
@@ -904,9 +896,6 @@ pub struct RushApp {
     /// Backups found at startup whose files had unsaved changes.
     pending_restore: Vec<crate::backup::Backup>,
 
-    /// Last status message. Kept for future surfacing (the footer is gone).
-    #[allow(dead_code)]
-    status: String,
     /// The bottom-left error pill, if one is showing.
     toast: Option<Toast>,
     show_settings: bool,

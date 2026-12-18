@@ -58,7 +58,6 @@ impl RushApp {
             self.project_path = path.display().to_string();
             self.resume_newest_session(id);
             self.show_home = false;
-            self.status = format!("created project “{name}”");
             self.pending_project = None;
         } else if cancel || closed {
             self.pending_project = None;
@@ -165,7 +164,6 @@ impl RushApp {
                     self.files[index].dirty = true;
                 }
             }
-            self.status = "restored unsaved changes".into();
         } else if discard {
             for backup in &self.pending_restore {
                 crate::backup::remove(&backup.path);
