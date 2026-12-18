@@ -72,8 +72,28 @@
   `C:\Repo\`), so opening the same folder a different way no longer creates a
   second entry.
 
+### Removed
+
+- **The egui `TextEdit` editor fallback** — `RUSH_TEXT_EDIT=1` and the
+  `custom_editor` switch are gone; the custom rope-backed multi-cursor editor is
+  the only editor. `paint_editor_gutter`/the fallback branch were deleted.
+- **The JSONL/JSON session store and migration path** — SQLite
+  (`sessions/sessions.db`) is the only session store. `replay_log`,
+  `rewrite_log`, `log_line_count`, `from_config_with_root_jsonl`,
+  `read_legacy_sessions`, `retire_legacy_files` and the legacy tests were
+  removed. The one remaining `.json` on this machine was imported before removal
+  (a `.pre-jsonl-removal.bak` copy is kept).
+
 ### Changed
 
+- **The GUI monolith is split into modules** — `crates/ide-gui/src/app.rs`
+  (17.2k lines) is now `crates/ide-gui/src/app/`: `mod.rs` holds the shared state
+  types, and `boot`, `update`, `agent`, `projects`, `sessions`, `files`, `lsp`,
+  `git`, `review`, `home`, `chat`, `composer`, `panels`, `extras`, `settings`,
+  `setup`, `modals`, `integrations`, `palette`, `demo`, `toast`, `format`,
+  `keys`, `text`, `images`, `fs`, `terminal_style`, `transcript`, `widgets` and
+  `tests` own the implementation. No behavior change; max file is ~1.2k lines.
+  `docs/ARCHITECTURE.md` documents the map and “where to add X”.
 - **Tab strips can be reordered by dragging** — chat tabs (top strip), editor
   file tabs, and the extras tool tabs all support drag-to-reorder. Grab a tab and
   drop it on another slot; the tab under the pointer gets an accent outline while

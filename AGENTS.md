@@ -122,8 +122,7 @@ tool list), `RUSH_HIGH_CONTRAST` (high-contrast chrome),
 `RUSH_TEXT_SCALE=<n>` (UI zoom), `RUSH_DEMO_IGNORE` + `RUSH_IGNORE=<name>` (seed a
 project ignore rule), `RUSH_DEMO_TYPING=type|scroll` (per-frame latency harness),
 `RUSH_DEMO_GOTO=<line>` (jump the caret), `RUSH_DEMO_SAMPLE` (open the bundled
-sample project). The custom multi-cursor editor is the
-default; `RUSH_TEXT_EDIT=1` falls back to the egui `TextEdit` widget. Agent turns
+sample project). The custom multi-cursor editor is the only editor. Agent turns
 run in the `rushd` daemon
 over the pipe **by default**; `RUSH_DAEMON=0` forces in-process (and any
 `RUSH_DEMO*` flag keeps the demo harness in-process). `RUSH_CONFIG_DIR`
@@ -148,6 +147,15 @@ CI's perf gate is the authoritative check.
 
 ## 5. Current UI decisions (living)
 
+- **GUI module layout** (see `docs/ARCHITECTURE.md`): `crates/ide-gui/src/app/`
+  is a directory. `app/mod.rs` is the **state root** (RushApp + shared types,
+  constants, glob imports); implementation is split into `boot`, `update`,
+  `agent`, `projects`, `sessions`, `files`, `lsp`, `git`, `review`, `home`,
+  `chat`, `composer`, `panels`, `extras`, `settings`, `setup`, `modals`,
+  `integrations`, `palette`, `demo`, `toast`, plus helper modules `format`,
+  `keys`, `text`, `images`, `fs`, `terminal_style`, `transcript`, `widgets` and
+  `tests`. Child modules use `super::*`; moved methods are `pub(super)`. Keep
+  files under ~1,200 lines when adding code.
 - **Chat-first layout.** The agent conversation is the centre column (max 880px).
   The top strip is **one tab per *open* chat** plus a bare `+` for a new chat.
   `open_chats: Vec<SessionId>` drives it: a session gets a tab when it is opened
@@ -500,10 +508,8 @@ CI's perf gate is the authoritative check.
   with whole-buffer layout). Caret/selection map through a `base_char` offset and
   caret reveal uses line math. Measured/gated via `RUSH_DEMO_TYPING` +
   `scripts/check-gates.ps1`; `RUSH_DEMO_GOTO=<line>` jumps the caret for visual
-  checks. It is
-  enabled by
-  `custom_editor` (on by default; set
-  `RUSH_TEXT_EDIT=1` to fall back to the egui `TextEdit` path). Pointer input
+  checks. There is no `TextEdit` fallback (the `RUSH_TEXT_EDIT` path was removed
+  in v1.0). Pointer input
   places the caret on click, **anchors a selection on drag** (double-click selects
   the word, **triple-click selects the line**), IME commits insert text, and the
   minimap is click-to-scroll. A **draggable scrollbar** appears on the right edge
@@ -826,8 +832,8 @@ CI's perf gate is the authoritative check.
   Sessions are read from an in-process cache (`project_sessions`); `refresh_sessions`
   pulls the daemon's (or disk's) view after writes, so the per-frame UI never
   does IPC. **Selecting a project is async**: `select_project` spawns a worker
-  calling `ide_app::load_sessions_snapshot` (opens SQLite / migrates a legacy
-  log off the UI thread) and Home shows a **"Loading sessions…"** spinner while
+  calling `ide_app::load_sessions_snapshot` (opens SQLite off the UI thread) and
+  Home shows a **"Loading sessions…"** spinner while
   `project_loading` is set; `poll_project_load` applies the result. `refresh_git`
   is also background (`git_refresh_rx` / `poll_git`, stale roots dropped) — never
   run SQLite or `git` subprocesses on the UI thread during a project click.
@@ -843,21 +849,15 @@ CI's perf gate is the authoritative check.
   full `data` when a chat opens and caches it. WAL mode +
   synchronous=NORMAL; the connection is wrapped in a `std::sync::Mutex` because
   `rusqlite::Connection` is `Send` but not `Sync` (the daemon shares `Core`
-  across async tasks). A legacy `<project>.jsonl` log or `<project>.json` array is
-  **migrated on first load** (renamed `*.migrated`), and `Core::from_config_with_
-  root_jsonl` keeps the pure-JSONL path for tests. Both daemon and GUI use this
-  Core.
-- **Legacy append-only log (fallback)**: one JSON `Session` per line in
-  `<project>.jsonl`; `load_sessions` replays it (last write per id wins) and
-  `append_session` compacts once it outgrows `max(8·sessions, 64)·4` lines. Used
-  only when the SQLite store can't be opened or via `..._jsonl`.
+  across async tasks). SQLite is the **only** session store; the old JSONL/JSON
+  logs and migration path were removed in v1.0. Both daemon and GUI use this Core.
 - **Structured log viewer**: `ide-gui/src/logbuf.rs` tees `tracing` output (stdout
   preserved) into a bounded ring buffer (`LogBuffer`, 500 lines); the palette's
   "Show logs" opens `logs_window` listing it. `RUSH_DEMO_LOGS` seeds the modal.
 - **Command palette file mode**: a non-empty query also lists project files whose
   name contains it (`find_files`, ignores `IGNORED_DIRS`/hidden, capped at 40);
   selecting one opens it. Commands still match too.
-- **Headless UI snapshot tests** (`ide-gui/src/app.rs` `mod tests`): a `modal_at`
+- **Headless UI snapshot tests** (`ide-gui/src/app/tests.rs`): a `modal_at`
   render off a default `egui::Context` is run for a few passes, the painted text is
   extracted from the `Shape::Text` galleys (`painted_text`) and asserted for
   content **and determinism** (two renders equal); icons are asserted to paint as

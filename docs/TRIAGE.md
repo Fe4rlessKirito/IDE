@@ -50,8 +50,6 @@ Scope: `AGENTS.md` (gotchas / open questions / rejected), `docs/V1_ROADMAP.md`,
   there is no default repository, so it reports "set an update repository" until
   configured. The `scripts/update.ps1` `-Repo` GitHub path is unverified until a
   release exists (the `-BaseUrl` local-fixture path is verified).
-- **Session store is an append-only JSONL log**, not an SQLite index. Fine at
-  current scale; the roadmap flags SQLite as future work.
 - **LSP e2e uses a fake server** in tests; real `rust-analyzer`/`tsserver` aren't
   exercised in CI (no GPU/CI setup for them).
 - **Nested-project heuristic**: opening a subfolder of an open project reuses the

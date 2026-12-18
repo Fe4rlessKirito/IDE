@@ -222,9 +222,10 @@ milestone is done only when those are met and tests cover them.
 - **Session store:** ✅ **SQLite** (`sessions/sessions.db`: one row per session +
   an FTS5 message index; WAL). `upsert` writes one row and indexes only new
   messages; `Core::search_sessions` does indexed full-text search (title + message
-  text) and Home uses it. ✅ legacy `.jsonl`/`.json` **migrated** on first load;
-  the JSONL log remains as a fallback. ✅ session export (Markdown/JSON); ✅
-  in-process cache (no per-frame IPC). ✅ palette **file mode**.
+  text) and Home uses it. ✅ SQLite is the **only** session store (the legacy
+  `.jsonl`/`.json` logs and migration path were removed in v1.0). ✅ session
+  export (Markdown/JSON); ✅ in-process cache (no per-frame IPC). ✅ palette
+  **file mode**.
 - **Workspace:** ✅ per-project settings (`<root>/.rush/settings.json` →
   `ProjectSettings`: default mode, input budget, extra roots); ✅ **multi-root**
   (extra roots render in the explorer; palette "Add folder to workspace"); ✅

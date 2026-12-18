@@ -217,8 +217,8 @@ are not a meaningful share of input.
    (`ide-gui/src/editor.rs`) with internal scrolling, multiple carets/selections,
    edits at every caret, edit-group undo/redo, copy/cut/paste, click/drag
    selection, double-click word select, IME commit and minimap click-scroll; it
-   is **the default editor** now (`RUSH_TEXT_EDIT=1` falls back), and `OpenFile`
-   is **backed by the rope `ide_editor::TextBuffer`** — edits go through rope
+   is **the only editor** now (the `RUSH_TEXT_EDIT` fallback was removed in v1.0),
+   and `OpenFile` is **backed by the rope `ide_editor::TextBuffer`** — edits go through rope
    `insert`/`remove`/`replace` in char indices.)**
 4. `rushd` socket transport + a `CoreClient` so the GUI can run out-of-process
    and reattach. **(Landed: named-pipe JSON-RPC transport (`serve`/`serve_one`,
