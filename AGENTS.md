@@ -284,7 +284,8 @@ CI's perf gate is the authoritative check.
   no scope label, no chevrons, no sliders icon, no filled chips/boxes, and no
   placeholder text. The `+` attaches the **active file**'s contents to the next
   message (a removable chip above the field; the file is wrapped in an
-  `<attachment name="…">` block in the user turn, capped at 24k chars). The
+  `<attachment name="…">` block in the user turn, capped at 24k chars); with no
+  active file it opens a file picker to attach a text file instead. The
   `Image` button attaches a PNG/JPEG as a real image block (thumbnail-only chip,
   aspect ratio preserved when fitted; hover animates a border/lift and reveals
   only a large-hit ✕ — no filename;

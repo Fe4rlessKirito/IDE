@@ -452,8 +452,13 @@ impl RushApp {
                     |ui| {
                         // Keep the controls close together.
                         ui.spacing_mut().item_spacing.x = 4.0;
+                        let attach_hint = if self.active_file.is_some() {
+                            "Attach the active file as context"
+                        } else {
+                            "Attach a file as context"
+                        };
                         if icons::icon_button(ui, icons::Icon::Plus, 24.0, theme::MUTED)
-                            .on_hover_text("Attach the active file as context")
+                            .on_hover_text(attach_hint)
                             .clicked()
                         {
                             self.attach_active_file();

@@ -97,6 +97,8 @@
 
 ### Changed
 
+- **Composer `+` with no open file** now opens a file picker to attach a text
+  file as context instead of showing an "open a file" error pill.
 - **Composer image chips are hover-first** — the thumbnail is shown alone until
   hover, when an animated border/background lift reveals a large-hit ✕ remove
   control (no filename); clicking the thumbnail opens the preview. The thumbnail

@@ -215,10 +215,11 @@ impl RushApp {
     }
 
     /// Attach the active file's current contents to the next message (capped so
-    /// one big file can't blow the context).
+    /// one big file can't blow the context). With no open file, let the user
+    /// pick a file instead of showing an error for an attach action.
     pub(super) fn attach_active_file(&mut self) {
         let Some(index) = self.active_file else {
-            self.report_error("open a file to attach it as context");
+            self.attach_file_dialog();
             return;
         };
         let Some(file) = self.files.get(index) else {
@@ -229,10 +230,36 @@ impl RushApp {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".to_string());
+        self.push_text_attachment(label, file.buffer.text());
+    }
+
+    /// Pick a text file and attach its contents as context.
+    fn attach_file_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Attach file as context")
+            .pick_file()
+        else {
+            return;
+        };
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.report_error(format!("could not read file: {err}"));
+                return;
+            }
+        };
+        let label = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        self.push_text_attachment(label, String::from_utf8_lossy(&bytes).into_owned());
+    }
+
+    /// Add a text attachment, skipping duplicates and capping its size.
+    fn push_text_attachment(&mut self, label: String, mut text: String) {
         if self.attachments.iter().any(|item| item.label == label) {
             return;
         }
-        let mut text = file.buffer.text();
         if text.chars().count() > MAX_ATTACH_CHARS {
             text = text.chars().take(MAX_ATTACH_CHARS).collect();
             text.push_str("\n… (truncated)");
