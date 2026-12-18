@@ -97,6 +97,10 @@
 
 ### Changed
 
+- **No orange focus ring around the code editor** — the custom editor reports its
+  widget id through `EditorOut::focus_id`, and the app's foreground focus-ring
+  pass skips it (the caret shows focus instead). Other keyboard-focusable
+  controls keep their accessible focus ring.
 - **Shared row-hover helper** — `app::widgets::row_hover` now owns the animated
   background/border/cursor used by Home project rows, Home session rows, the
   settings nav and Home actions, removing four near-identical hover blocks.

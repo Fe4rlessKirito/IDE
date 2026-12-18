@@ -837,6 +837,7 @@ impl RushApp {
                     scroll_y = out.scroll_y;
                     content_height = out.content_height;
                     viewport_height = out.viewport_height;
+                    self.editor_focus_id = Some(out.focus_id);
                 },
             );
             ui.add_space(4.0);

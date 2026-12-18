@@ -746,6 +746,8 @@ pub struct RushApp {
     completion_items: Vec<ide_lsp::CompletionItem>,
     /// Screen rect of the editor body, for positioning the completion popup.
     editor_rect: Option<egui::Rect>,
+    /// The editor widget's egui id, skipped when painting the focus ring.
+    editor_focus_id: Option<egui::Id>,
     /// Per-file custom-editor cursor state.
     editor_states: HashMap<String, crate::editor::EditorState>,
 

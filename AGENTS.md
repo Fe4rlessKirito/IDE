@@ -783,7 +783,9 @@ CI's perf gate is the authoritative check.
   **Escape releases focus** (no trap). A single foreground pass
   (`paint_focus_ring` at the end of `update`) draws an accent ring around whatever
   widget has keyboard focus, so even custom-painted controls (tabs, file/session
-  rows, composer labels) show focus. The walkthrough is documented in
+  rows, composer labels) show focus. **The code editor is excluded** (its
+  `EditorOut::focus_id` is in the skip list; the caret shows focus) so the large
+  editor area does not get an orange border. The walkthrough is documented in
   `docs/ACCESSIBILITY.md`.
 - **Help is a two-column reference, never stamped with a version.** The Help
   dialog (`help_window`) opens from Home's **Help** row (and `RUSH_DEMO_HELP`).

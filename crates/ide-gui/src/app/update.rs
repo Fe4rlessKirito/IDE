@@ -275,10 +275,14 @@ impl eframe::App for RushApp {
 
         // One foreground pass gives every focused control (including custom-
         // painted ones) a visible focus ring for keyboard navigation.
-        let skip: Vec<egui::Id> = [self.composer_input_id, self.terminal_input_id]
-            .into_iter()
-            .flatten()
-            .collect();
+        let skip: Vec<egui::Id> = [
+            self.composer_input_id,
+            self.terminal_input_id,
+            self.editor_focus_id,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         paint_focus_ring(ctx, &skip);
 
         // Poll the shell while the terminal tab is visible; egui otherwise

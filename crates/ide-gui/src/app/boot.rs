@@ -133,6 +133,7 @@ impl RushApp {
             hover_text: None,
             completion_items: Vec::new(),
             editor_rect: None,
+            editor_focus_id: None,
             editor_states: HashMap::new(),
 
             pending_caret: None,

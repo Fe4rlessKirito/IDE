@@ -8,6 +8,8 @@ pub struct EditorOut {
     pub scroll_y: f32,
     pub content_height: f32,
     pub viewport_height: f32,
+    /// The editor widget's egui id (the app skips its accessibility focus ring).
+    pub focus_id: egui::Id,
 }
 
 /// Draw and drive the editor. Fills the available space and owns its scrolling.
@@ -455,6 +457,7 @@ pub fn show(
         scroll_y: state.scroll.y,
         content_height: content_h,
         viewport_height: viewport.y,
+        focus_id: response.id,
     }
 }
 
