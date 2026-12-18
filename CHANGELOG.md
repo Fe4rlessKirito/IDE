@@ -42,11 +42,13 @@
 
 ### Added
 
-- **Browser tab is a full-bleed, chrome-less WebView2 page** — Rush draws no
-  browser chrome (no icon/heading, URL bar, controls or tabs); the page fills
-  the right panel edge to edge and opening the tab auto-loads Google. The
-  native view's bounds are only pushed when the rect actually changes, so it
-  no longer flashes on mouse movement.
+- **Browser tab is a full-bleed WebView2 page with a slim hotbar** — Back /
+  Forward / Reload buttons and a rounded address bar (globe + live URL, Enter
+  to navigate) sit above the page, separated from the tab strip and the page by
+  hairline dividers. The page itself has no tabs or extra chrome and fills the
+  panel edge to edge; opening the tab auto-loads Google. The native view's
+  bounds are only pushed when the rect actually changes, so it no longer
+  flashes on mouse movement.
 - **The right panel no longer force-opens when a file opens** — clicking a
   file/agent tool target only reveals it in the Explorer if the tools panel is
   already open; the panel stays closed otherwise.

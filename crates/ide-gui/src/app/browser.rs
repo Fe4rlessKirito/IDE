@@ -78,6 +78,24 @@ impl RushApp {
         self.browser_started = true;
     }
 
+    pub(super) fn browser_back(&mut self) {
+        if let Some(view) = &self.browser {
+            let _ = view.webview.evaluate_script("history.back()");
+        }
+    }
+
+    pub(super) fn browser_forward(&mut self) {
+        if let Some(view) = &self.browser {
+            let _ = view.webview.evaluate_script("history.forward()");
+        }
+    }
+
+    pub(super) fn browser_reload(&mut self) {
+        if let Some(view) = &self.browser {
+            let _ = view.webview.reload();
+        }
+    }
+
     /// Drain URL updates from wry (link clicks, redirects, new windows).
     pub(super) fn poll_browser(&mut self) {
         let events = match &self.browser_nav_rx {

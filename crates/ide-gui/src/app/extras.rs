@@ -226,15 +226,77 @@ impl RushApp {
         self.render_terminal(ui);
     }
 
-    /// The Browser tools tab: the Brave browser window (WebView2 fallback)
-    /// embedded over the whole panel content area. Brave owns its own tabs,
-    /// address bar and search; Rush draws no browser chrome.
+    /// The Browser tools tab: a slim hotbar (back/forward/reload + address bar)
+    /// over the chrome-less WebView2 page. Hairline dividers separate it from
+    /// the tab strip above and the page below.
     pub(super) fn browser_content(&mut self, ui: &mut egui::Ui) {
         // Open the chosen search engine automatically the first time the tab
         // is shown (and whenever it has no address yet).
         if !self.browser_started && self.browser_url.is_empty() {
             self.browser_navigate(BROWSER_HOME);
         }
+
+        // Divider between the tool-tab strip and the hotbar.
+        let stroke = egui::Stroke::new(1.0_f32, theme::BORDER);
+        let top = ui.cursor().top();
+        ui.painter()
+            .hline(ui.max_rect().x_range(), top + 0.5, stroke);
+
+        ui.add_space(5.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if icons::icon_button(ui, icons::Icon::ArrowLeft, 24.0, theme::MUTED)
+                .on_hover_text("Back")
+                .clicked()
+            {
+                self.browser_back();
+            }
+            if icons::icon_button(ui, icons::Icon::ArrowRight, 24.0, theme::MUTED)
+                .on_hover_text("Forward")
+                .clicked()
+            {
+                self.browser_forward();
+            }
+            if icons::icon_button(ui, icons::Icon::Refresh, 24.0, theme::MUTED)
+                .on_hover_text("Reload")
+                .clicked()
+            {
+                self.browser_reload();
+            }
+            ui.add_space(6.0);
+            // Address bar: a soft pill with a globe and the live URL.
+            let bar_width = ui.available_width();
+            egui::Frame::NONE
+                .fill(theme::PANEL_ALT)
+                .corner_radius(egui::CornerRadius::same(9))
+                .inner_margin(egui::Margin::symmetric(9, 4))
+                .show(ui, |ui| {
+                    ui.set_min_width(bar_width - 18.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 7.0;
+                        icons::icon(ui, icons::Icon::Globe, 14.0, theme::MUTED);
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.browser_url)
+                                .font(egui::FontId::proportional(12.5))
+                                .text_color(theme::TEXT)
+                                .hint_text("Search or enter address")
+                                .desired_width(ui.available_width()),
+                        );
+                        if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            let raw = self.browser_url.clone();
+                            self.browser_navigate(&raw);
+                            response.request_focus();
+                        }
+                    });
+                });
+        });
+        ui.add_space(5.0);
+
+        // Divider between the hotbar and the page.
+        let divider_y = ui.cursor().top();
+        ui.painter()
+            .hline(ui.max_rect().x_range(), divider_y + 0.5, stroke);
+
         let rect = ui.available_rect_before_wrap();
         if self.browser_should_show() {
             self.attach_browser(ui.ctx(), rect);
