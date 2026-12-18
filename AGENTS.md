@@ -185,8 +185,9 @@ CI's perf gate is the authoritative check.
   chat bubble) flips it, and when hidden a slim **collapsed rail** on the left
   shows the same toggle to reopen it. `+` / "New session" turn it back on.
   Widths: `chat_panel_width` (left, ~340) and `panel_open_width` (right, ~380);
-  both resizable. Opening a file focuses the explorer. With no file open the chat
-  takes the centre. The old
+  both resizable. Opening a file **never force-opens the right panel**; it only
+  reveals the path in the explorer if the panel is already open. With no file
+  open the chat takes the centre. The old
   `SidebarTab::Editor` tools tab is gone.
 - **File explorer is a folder tree** (`files_pane` + `file_tree`) in the right
   panel: folders expand/collapse (state in `ChatWorkspace::expanded_dirs`,
@@ -256,7 +257,9 @@ CI's perf gate is the authoritative check.
   Windows in `app/browser.rs`). It has back/forward/reload/home controls, an
   address bar (`http`/`https` only), an "Open externally" escape hatch, and a
   start page with local dev-server shortcuts (3000/5173/8080/8000), a GitHub
-  link and Recent URLs. The native view is created lazily on first navigation,
+  link and Recent URLs. Opening the Browser tab **automatically loads the home
+  page** (`BROWSER_HOME`, Google) the first time; Home returns there. Address-
+  bar text that is not URL-like is sent to Google search (`search?q=…`). The native view is created lazily on first navigation,
   hidden whenever the tab/panel is not the visible surface or an egui modal /
   palette / image preview is open, and resized every frame to the panel's
   content rect (physical pixels; `window_hwnd` captured from `CreationContext`).
@@ -848,8 +851,9 @@ CI's perf gate is the authoritative check.
   cursor or steals focus, so the user keeps working. `foreground: true` is the
   opt-in `SendInput` fallback. The overlay draws an **amber border** around the
   target window or **whole virtual screen** for "everything" (clamped to screen
-  for maximized windows), the **agent's own cursor** arrow + expanding click
-  ring, and **no button boxes**. A top-center clickable **pill** shows the
+  for maximized windows), the **agent's own cursor** arrow (it eases from its
+  last position to each click target over ~280 ms; a first read places it on
+  the target) + expanding click ring, and **no button boxes**. A top-center clickable **pill** shows the
   global kill switch **`Ctrl+Alt+Shift+D`** ("Desktop control ON … to disable")
   **only while the agent is actively using desktop control** (live overlay
   target/cursor/flash); it is hidden otherwise. Clicking it or the hotkey

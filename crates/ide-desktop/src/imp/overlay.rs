@@ -40,6 +40,7 @@ pub const PILL_CLASS: &str = "RushDesktopPill";
 
 const HOTKEY_ID: i32 = 0x5253; // 'RS'
 const FLASH_MS: u64 = 650;
+const CURSOR_MOVE_MS: u64 = 280;
 const HIGHLIGHT_IDLE_MS: u64 = 12_000;
 const DISABLED_PILL_SHOW_MS: u64 = 2_500;
 // COLORREF is 0x00BBGGRR, so warm amber RGB(240,160,64) is 0x0040A0F0.
@@ -58,6 +59,8 @@ struct Flash {
 struct Shared {
     target: Option<ScreenRect>,
     cursor: Option<(i32, i32)>,
+    cursor_from: Option<(i32, i32)>,
+    cursor_started: Option<Instant>,
     flashes: Vec<Flash>,
     last_touch: Instant,
     disabled_pill_until: Option<Instant>,
@@ -69,11 +72,19 @@ impl Shared {
         Self {
             target: None,
             cursor: None,
+            cursor_from: None,
+            cursor_started: None,
             flashes: Vec::new(),
             last_touch: Instant::now(),
             disabled_pill_until: None,
             rev: 0,
         }
+    }
+
+    fn clear_cursor(&mut self) {
+        self.cursor = None;
+        self.cursor_from = None;
+        self.cursor_started = None;
     }
 }
 
@@ -153,6 +164,10 @@ pub fn show_target(rect: ScreenRect) {
     };
     if let Ok(mut shared) = state().lock() {
         shared.target = Some(clamped);
+        // Give a first-time observer a visible agent cursor on the target.
+        if shared.cursor.is_none() {
+            shared.cursor = Some((clamped.x + clamped.w / 2, clamped.y + clamped.h / 2));
+        }
         shared.last_touch = Instant::now();
         shared.rev = shared.rev.wrapping_add(1);
     }
@@ -160,12 +175,17 @@ pub fn show_target(rect: ScreenRect) {
 
 pub fn flash_cursor(x: i32, y: i32) {
     if let Ok(mut shared) = state().lock() {
+        let now = Instant::now();
+        let from = shared.cursor.unwrap_or((x + 56, y + 40));
+        if from != (x, y) {
+            shared.cursor_from = Some(from);
+            shared.cursor_started = Some(now);
+        } else {
+            shared.cursor_from = None;
+            shared.cursor_started = None;
+        }
         shared.cursor = Some((x, y));
-        shared.flashes.push(Flash {
-            x,
-            y,
-            born: Instant::now(),
-        });
+        shared.flashes.push(Flash { x, y, born: now });
         if shared.flashes.len() > 6 {
             shared.flashes.remove(0);
         }
@@ -178,7 +198,7 @@ pub fn on_armed_changed(armed: bool) {
     if let Ok(mut shared) = state().lock() {
         if !armed {
             shared.target = None;
-            shared.cursor = None;
+            shared.clear_cursor();
             shared.flashes.clear();
             shared.disabled_pill_until =
                 Some(Instant::now() + Duration::from_millis(DISABLED_PILL_SHOW_MS));
@@ -365,7 +385,7 @@ fn thread_main() {
                         || !shared.flashes.is_empty())
                 {
                     shared.target = None;
-                    shared.cursor = None;
+                    shared.clear_cursor();
                     shared.flashes.clear();
                     touched = true;
                 }
@@ -458,9 +478,25 @@ unsafe fn paint_overlay(hwnd: HWND) {
             let _ = EndPaint(hwnd, &ps);
             return;
         };
+        let now = Instant::now();
+        let cursor = shared
+            .cursor
+            .map(|to| match (shared.cursor_from, shared.cursor_started) {
+                (Some(from), Some(started)) => {
+                    let t = (now.saturating_duration_since(started).as_millis() as f32
+                        / CURSOR_MOVE_MS as f32)
+                        .clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - t).powi(3);
+                    (
+                        (from.0 as f32 + (to.0 - from.0) as f32 * eased).round() as i32,
+                        (from.1 as f32 + (to.1 - from.1) as f32 * eased).round() as i32,
+                    )
+                }
+                _ => to,
+            });
         (
             shared.target,
-            shared.cursor,
+            cursor,
             shared
                 .flashes
                 .iter()

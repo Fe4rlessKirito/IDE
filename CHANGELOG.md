@@ -46,9 +46,17 @@
   panel via WebView2 (`wry`, Windows), with back/forward/reload/home controls,
   an address bar (http/https), a start page with local-server shortcuts and
   Recent URLs, address updates as you navigate links/redirects, and
-  `target=_blank` redirected into the same view. The native view is hidden
+  `target=_blank` redirected into the same view. Opening the Browser tab
+  automatically loads **Google** (`BROWSER_HOME`); Home returns there, and
+  non-URL address-bar text runs a Google search. The native view is hidden
   whenever the tab is not visible or a modal/palette/image preview covers the
   UI, and "Open externally" remains available.
+- **The right panel no longer force-opens when a file opens** — clicking a
+  file/agent tool target only reveals it in the Explorer if the tools panel is
+  already open; the panel stays closed otherwise.
+- **Visible moving agent cursor** — desktop control now eases the agent's drawn
+  cursor from its last position to each click target (and places it on the
+  target on a read), so you can watch where it is pointing while it works.
 - **Read-only text previews in the right panel** — clicking a readable non-code
   file (Markdown, logs, config, data, diffs, …) in agent chat opens a wrapped,
   selectable **Reader** tab in the right side panel instead of the editor; code

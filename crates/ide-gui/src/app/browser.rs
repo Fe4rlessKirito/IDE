@@ -14,6 +14,44 @@ pub(super) enum BrowserNav {
     NewWindow(String),
 }
 
+/// The page the Browser opens to automatically and returns to on Home.
+pub(super) const BROWSER_HOME: &str = "https://www.google.com/";
+
+/// Turn address-bar text into a URL: real URLs get a scheme, anything else is
+/// searched with Google.
+pub(super) fn browser_target(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let looks_like_url = lower.contains("://")
+        || lower.starts_with("localhost")
+        || lower.starts_with("127.")
+        || lower.starts_with("0.0.0.0")
+        || lower.starts_with('[')
+        || (trimmed.contains('.') && !trimmed.chars().any(char::is_whitespace));
+    if looks_like_url {
+        normalize_url(trimmed)
+    } else {
+        format!("{BROWSER_HOME}search?q={}", encode_query(trimmed))
+    }
+}
+
+fn encode_query(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
 #[cfg(windows)]
 pub(super) struct BrowserView {
     webview: wry::WebView,
@@ -44,9 +82,9 @@ impl raw_window_handle::HasWindowHandle for ParentWindow {
 impl RushApp {
     /// Navigate the embedded browser (opening it on the first call).
     pub(super) fn browser_navigate(&mut self, raw: &str) {
-        let url = normalize_url(raw);
+        let url = browser_target(raw);
         if url.is_empty() {
-            self.report_error("enter a URL first");
+            self.report_error("enter a URL or search first");
             return;
         }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -81,10 +119,9 @@ impl RushApp {
         }
     }
 
-    /// Return to the start page without destroying the webview.
+    /// Go back to the browser's home page (the chosen search engine).
     pub(super) fn browser_home(&mut self) {
-        self.browser_started = false;
-        self.hide_browser();
+        self.browser_navigate(BROWSER_HOME);
     }
 
     pub(super) fn browser_open_external(&mut self) {

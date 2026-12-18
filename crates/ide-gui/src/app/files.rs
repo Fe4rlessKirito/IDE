@@ -51,11 +51,13 @@ impl RushApp {
     }
 
     pub(super) fn open_file(&mut self, path: PathBuf) {
-        // Opening a file is a user action: the editor owns the centre, and the
-        // explorer comes forward on the right so the tree is visible.
+        // Opening a file is a user action: the editor owns the centre. The
+        // right panel is never force-opened; the tree is only revealed if the
+        // user already has the tools panel open.
         self.show_home = false;
-        self.focus_explorer();
-        self.reveal_path(&path);
+        if self.show_extras {
+            self.reveal_path(&path);
+        }
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             self.active_file = Some(index);
             self.persist_open_files();

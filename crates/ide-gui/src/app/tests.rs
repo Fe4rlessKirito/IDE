@@ -1193,4 +1193,11 @@ fn browser_urls_get_a_scheme() {
     assert_eq!(normalize_url("example.com"), "https://example.com");
     assert_eq!(normalize_url("http://a.test/x"), "http://a.test/x");
     assert_eq!(normalize_url("  "), "");
+    assert_eq!(browser_target("localhost:5173"), "http://localhost:5173");
+    assert_eq!(browser_target("example.com"), "https://example.com");
+    assert_eq!(
+        browser_target("rust egui tips"),
+        "https://www.google.com/search?q=rust+egui+tips"
+    );
+    assert_eq!(browser_target("  "), "");
 }

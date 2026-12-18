@@ -230,6 +230,11 @@ impl RushApp {
     /// back/forward/reload/home controls, and a start page with local servers and
     /// recent URLs.
     pub(super) fn browser_content(&mut self, ui: &mut egui::Ui) {
+        // Open the chosen search engine automatically the first time the tab
+        // is shown (and whenever it has no address yet).
+        if !self.browser_started && self.browser_url.is_empty() {
+            self.browser_navigate(BROWSER_HOME);
+        }
         let mut to_open: Option<String> = None;
         let mut back = false;
         let mut forward = false;

@@ -733,11 +733,9 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_BROWSER").is_some() {
             app.open_tool_tab(SidebarTab::Browser);
-            if let Ok(url) = std::env::var("RUSH_BROWSER_URL") {
-                app.browser_navigate(&url);
-            } else {
-                app.browser_url = "localhost:5173".into();
-            }
+            let url =
+                std::env::var("RUSH_BROWSER_URL").unwrap_or_else(|_| BROWSER_HOME.to_string());
+            app.browser_navigate(&url);
         }
         if std::env::var_os("RUSH_DEMO_DIFF").is_some() {
             app.open_tool_tab(SidebarTab::Review);
