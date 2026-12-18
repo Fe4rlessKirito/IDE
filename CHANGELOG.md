@@ -86,6 +86,10 @@
 
 ### Changed
 
+- **Home project rows have a soft hover effect** — hover now animates (140 ms)
+  from the page background to `PANEL_ALT` with a faint border and a pointing-hand
+  cursor, so the row is clearly interactive instead of the old near-invisible
+  `PANEL` fill.
 - **The GUI monolith is split into modules** — `crates/ide-gui/src/app.rs`
   (17.2k lines) is now `crates/ide-gui/src/app/`: `mod.rs` holds the shared state
   types, and `boot`, `update`, `agent`, `projects`, `sessions`, `files`, `lsp`,
