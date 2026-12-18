@@ -1,3 +1,5 @@
+//! Python declaration scanner.
+
 use super::*;
 
 /// Scan Python (`.py`, `.pyi`). Bodies are found by dedent, not braces.

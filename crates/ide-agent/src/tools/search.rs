@@ -1,3 +1,5 @@
+//! Read-only search tools: search_symbols/read_symbol, archive search, read_skill.
+
 use super::*;
 
 pub struct SearchSymbolsTool;

@@ -1,3 +1,5 @@
+//! Memory prompt injection and vault directory helpers.
+
 use super::parse::truncate_chars;
 use super::*;
 

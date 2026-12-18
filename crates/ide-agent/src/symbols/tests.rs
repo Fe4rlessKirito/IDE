@@ -1,3 +1,5 @@
+//! Symbol scanner and index tests.
+
 use super::*;
 
 const SOURCE: &str = r#"

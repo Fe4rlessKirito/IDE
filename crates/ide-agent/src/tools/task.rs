@@ -1,3 +1,5 @@
+//! The task (sub-agent delegation) tool.
+
 use super::*;
 
 /// Delegate a self-contained subtask to a fresh agent with isolated context.

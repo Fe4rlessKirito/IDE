@@ -1,3 +1,5 @@
+//! Model metadata, price/context estimates and model-name normalization.
+
 use super::*;
 
 /// Capabilities and limits for one model, either fetched from a provider

@@ -1,3 +1,5 @@
+//! Memory tools: remember/forget/read_note/search_memory.
+
 use super::*;
 
 pub struct RememberTool;

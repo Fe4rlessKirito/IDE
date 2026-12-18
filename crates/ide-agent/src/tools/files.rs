@@ -1,3 +1,5 @@
+//! File tools: read_file, write_file, list_dir, replace_in_file.
+
 use super::*;
 
 pub struct ReadFileTool;

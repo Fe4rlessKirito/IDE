@@ -1,3 +1,5 @@
+//! Config root: providers/MCP/skills/UI fields and load/save, context budget and sanitization methods.
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};

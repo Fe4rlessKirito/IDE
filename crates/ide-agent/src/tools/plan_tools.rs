@@ -1,3 +1,5 @@
+//! The todo_write plan tool.
+
 use super::*;
 
 /// Records the agent's task plan. The plan lives in the conversation (as this

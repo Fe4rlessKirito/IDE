@@ -1,3 +1,5 @@
+//! LSP server configuration and defaults.
+
 use super::default_true;
 use super::*;
 

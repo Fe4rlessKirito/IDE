@@ -1,3 +1,5 @@
+//! Per-project settings and path normalization.
+
 use super::*;
 
 /// Optional per-project overrides, read from `<root>/.rush/settings.json`.

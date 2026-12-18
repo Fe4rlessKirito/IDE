@@ -93,7 +93,11 @@
   `setup`, `modals`, `integrations`, `palette`, `demo`, `toast`, `format`,
   `keys`, `text`, `images`, `fs`, `terminal_style`, `transcript`, `widgets` and
   `tests` own the implementation. No behavior change; max file is ~1.2k lines.
-  `docs/ARCHITECTURE.md` documents the map and “where to add X”.
+  `docs/ARCHITECTURE.md` documents the map and “where to add X”. The same pass
+  split `ide-agent/tools` into files/search/task/memory modules,
+  `ide-agent/symbols` per language, `ide-agent/memory` into
+  parse/vault/search/prompt, `ide-core/config` into lsp/models/project, and the
+  custom editor into state/view.
 - **Tab strips can be reordered by dragging** — chat tabs (top strip), editor
   file tabs, and the extras tool tabs all support drag-to-reorder. Grab a tab and
   drop it on another slot; the tab under the pointer gets an accent outline while

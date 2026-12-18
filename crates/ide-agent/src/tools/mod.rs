@@ -1,3 +1,5 @@
+//! Tool trait, registry, context, permissions, path sandbox and shared helpers. Tool families live in sibling modules.
+
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;

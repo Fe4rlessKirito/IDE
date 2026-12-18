@@ -1,3 +1,5 @@
+//! Go declaration scanner.
+
 use super::*;
 
 /// Scan Go (`.go`): `func`, receiver methods, `type` structs/interfaces,

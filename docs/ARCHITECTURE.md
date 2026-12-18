@@ -79,6 +79,18 @@ sibling modules. Child modules can read private parent items with
 `main.rs` still does `mod app; use app::RushApp;`, so the public entry point is
 stable.
 
+### Secondary module maps
+
+| Area | Modules |
+|---|---|
+| `ide-agent/tools/` | `mod` (trait/registry/context/sandbox), `files`, `search`, `plan_tools`, `task`, `memory_tools` |
+| `ide-agent/symbols/` | `mod` (types/index/lexer), `rust`, `typescript`, `python`, `go`, `tests` |
+| `ide-agent/memory/` | `mod` (types), `parse`, `vault`, `search`, `prompt`, `tests` |
+| `ide-core/config/` | `mod` (Config), `lsp`, `models`, `project`, `tests` |
+| `ide-gui/editor/` | `mod` (state/motions/undo), `view` (rendering/input), `tests` |
+
+Every module starts with a `//!` purpose line; keep files under ~1,200 lines.
+
 ## Adding a feature
 
 - **New screen/panel**: add a method module under `app/`, wire it from

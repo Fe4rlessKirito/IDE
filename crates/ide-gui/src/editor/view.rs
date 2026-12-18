@@ -1,3 +1,5 @@
+//! Editor rendering/input widget (`show`) and caret/selection painting.
+
 use super::*;
 
 pub struct EditorOut {

@@ -1,3 +1,5 @@
+//! Note frontmatter parsing/rendering and generated hub sections.
+
 use super::*;
 
 pub(crate) fn load_note(path: &Path) -> Result<Note, MemoryError> {

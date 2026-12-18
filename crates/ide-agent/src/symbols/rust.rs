@@ -1,3 +1,5 @@
+//! Rust declaration scanner.
+
 use super::*;
 
 /// Scan Rust source for declarations, with their line ranges.

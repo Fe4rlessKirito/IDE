@@ -1,3 +1,5 @@
+//! TypeScript/JavaScript declaration scanner.
+
 use super::*;
 
 /// Scan TypeScript / JavaScript (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`).

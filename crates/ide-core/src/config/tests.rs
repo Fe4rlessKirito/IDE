@@ -1,3 +1,5 @@
+//! Config tests.
+
 use super::*;
 
 fn temp_dir(tag: &str) -> PathBuf {

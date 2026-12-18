@@ -1,3 +1,5 @@
+//! Vault operations: load/save/list/members/backlinks/index regeneration.
+
 use super::parse::{load_note, render_note, with_members_section};
 use super::search::{normalize_name, slugify};
 use super::*;

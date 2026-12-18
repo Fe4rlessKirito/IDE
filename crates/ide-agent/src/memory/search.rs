@@ -1,3 +1,5 @@
+//! Memory search, link extraction and slug helpers.
+
 use super::parse::truncate_chars;
 use super::*;
 

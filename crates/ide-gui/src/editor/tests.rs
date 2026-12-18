@@ -1,3 +1,5 @@
+//! Editor state tests.
+
 use super::*;
 
 fn buffer(text: &str) -> TextBuffer {
