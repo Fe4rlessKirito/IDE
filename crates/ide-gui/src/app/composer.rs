@@ -312,11 +312,18 @@ impl RushApp {
                                             );
                                         }
                                         if let Some(texture) = texture {
-                                            let image_size = 64.0 + 6.0 * hover;
-                                            let image_rect = egui::Rect::from_center_size(
-                                                rect.center(),
-                                                egui::vec2(image_size, image_size),
-                                            );
+                                            // Fit inside the chip without changing the
+                                            // image's aspect ratio.
+                                            let max_side = 64.0 + 6.0 * hover;
+                                            let tex = texture.size();
+                                            let aspect = tex[0] as f32 / tex[1].max(1) as f32;
+                                            let fitted = if aspect >= 1.0 {
+                                                egui::vec2(max_side, max_side / aspect)
+                                            } else {
+                                                egui::vec2(max_side * aspect, max_side)
+                                            };
+                                            let image_rect =
+                                                egui::Rect::from_center_size(rect.center(), fitted);
                                             ui.painter().image(
                                                 texture.id(),
                                                 image_rect,

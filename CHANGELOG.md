@@ -99,7 +99,8 @@
 
 - **Composer image chips are hover-first** — the thumbnail is shown alone until
   hover, when an animated border/background lift reveals a large-hit ✕ remove
-  control (no filename); clicking the thumbnail opens the preview. The preview
+  control (no filename); clicking the thumbnail opens the preview. The thumbnail
+  fits inside its square chip without changing the image's aspect ratio. The preview
   starts small (42% size) and eases out to full size over 280 ms, supports
   **wheel zoom (0.5×–8×) around the pointer**, **drag to pan**, and
   **double-click to reset**; the ✕/Copy controls stay pinned to the screen, and

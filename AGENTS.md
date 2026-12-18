@@ -285,8 +285,9 @@ CI's perf gate is the authoritative check.
   placeholder text. The `+` attaches the **active file**'s contents to the next
   message (a removable chip above the field; the file is wrapped in an
   `<attachment name="…">` block in the user turn, capped at 24k chars). The
-  `Image` button attaches a PNG/JPEG as a real image block (thumbnail-only chip;
-  hover animates a border/lift and reveals only a large-hit ✕ — no filename;
+  `Image` button attaches a PNG/JPEG as a real image block (thumbnail-only chip,
+  aspect ratio preserved when fitted; hover animates a border/lift and reveals
+  only a large-hit ✕ — no filename;
   clicking opens a preview that starts small and eases out to full size). The
   preview supports **wheel zoom** (0.5×–8×, around the pointer), **drag to pan**,
   **double-click to reset**, and fixed screen-pinned ✕/Copy controls; a click
