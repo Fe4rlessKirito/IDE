@@ -352,6 +352,8 @@ impl RushApp {
     /// Full-screen, animated image preview for an attachment.
     pub(super) fn image_preview(&mut self, ctx: &egui::Context) {
         let Some(attachment) = self.preview.as_mut() else {
+            // Reset the open animation so the next preview grows from small again.
+            ctx.animate_bool_with_time(egui::Id::new("image-preview-open"), false, 0.18);
             return;
         };
         let label = attachment.label.clone();
@@ -359,8 +361,11 @@ impl RushApp {
         let Some(texture) = texture else {
             return;
         };
-        let t = ctx.animate_bool_with_time(egui::Id::new("image-preview-open"), true, 0.18);
-        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        let t = ctx.animate_bool_with_time(egui::Id::new("image-preview-open"), true, 0.28);
+        let eased = ease_out(t);
+        if t < 1.0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
         let screen = ctx.screen_rect();
         let max = screen.size() * 0.78;
         let aspect = texture.size()[0] as f32 / texture.size()[1].max(1) as f32;
@@ -369,9 +374,13 @@ impl RushApp {
         } else {
             egui::vec2(max.x, max.x / aspect)
         };
-        let size = base * (0.94 + 0.06 * t);
+        // Start small and ease out to full size.
+        let size = base * (0.42 + 0.58 * eased);
         let mut close = false;
         let mut copy = false;
+        let mut image_rect = egui::Rect::NOTHING;
+        let mut close_rect = egui::Rect::NOTHING;
+        let mut copy_rect = egui::Rect::NOTHING;
 
         // Dim the whole window first; the image Area is created afterwards so it
         // sits on top of this scrim.
@@ -380,29 +389,26 @@ impl RushApp {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let rect = egui::Rect::from_min_size(screen.min, screen.size());
-                let response = ui.allocate_rect(rect, egui::Sense::click());
+                ui.allocate_rect(rect, egui::Sense::hover());
                 ui.painter().rect_filled(
                     rect,
                     egui::CornerRadius::ZERO,
-                    egui::Color32::from_black_alpha((180.0 * t) as u8),
+                    egui::Color32::from_black_alpha((180.0 * eased) as u8),
                 );
-                if response.clicked() {
-                    close = true;
-                }
             });
 
         egui::Area::new(egui::Id::new("image-preview"))
             .order(egui::Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                let image_rect = egui::Rect::from_center_size(screen.center(), size);
+                image_rect = egui::Rect::from_center_size(screen.center(), size);
                 // Swallow clicks on the image so the backdrop does not close it.
                 ui.allocate_rect(image_rect, egui::Sense::click());
                 ui.painter().image(
                     texture.id(),
                     image_rect,
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::from_white_alpha((255.0 * t) as u8),
+                    egui::Color32::from_white_alpha((255.0 * eased) as u8),
                 );
                 ui.painter().rect_stroke(
                     image_rect,
@@ -410,7 +416,7 @@ impl RushApp {
                     egui::Stroke::new(1.0_f32, theme::BORDER),
                     egui::StrokeKind::Inside,
                 );
-                let close_rect = egui::Rect::from_min_size(
+                close_rect = egui::Rect::from_min_size(
                     image_rect.right_top() - egui::vec2(34.0, 0.0),
                     egui::vec2(34.0, 34.0),
                 );
@@ -422,7 +428,7 @@ impl RushApp {
                 if response.clicked() {
                     close = true;
                 }
-                let copy_rect = egui::Rect::from_min_size(
+                copy_rect = egui::Rect::from_min_size(
                     egui::pos2(image_rect.center().x - 52.0, image_rect.bottom() + 12.0),
                     egui::vec2(104.0, 28.0),
                 );
@@ -448,6 +454,23 @@ impl RushApp {
                     theme::MUTED,
                 );
             });
+
+        // Clicking anywhere outside the image (or its controls) closes it.
+        // Ignore clicks while the open animation runs so the click that opened
+        // the preview cannot immediately dismiss it.
+        if t >= 1.0 && !close && !copy {
+            let clicked =
+                ctx.input(|input| (input.pointer.any_click(), input.pointer.interact_pos()));
+            if clicked.0 {
+                let on_image = clicked.1.is_some_and(|pos| image_rect.contains(pos));
+                let on_controls = clicked
+                    .1
+                    .is_some_and(|pos| close_rect.contains(pos) || copy_rect.contains(pos));
+                if !on_image && !on_controls {
+                    close = true;
+                }
+            }
+        }
 
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             close = true;

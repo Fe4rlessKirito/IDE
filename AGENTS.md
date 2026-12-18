@@ -285,8 +285,10 @@ CI's perf gate is the authoritative check.
   placeholder text. The `+` attaches the **active file**'s contents to the next
   message (a removable chip above the field; the file is wrapped in an
   `<attachment name="…">` block in the user turn, capped at 24k chars). The
-  `Image` button attaches a PNG/JPEG as a real image block (thumbnail chip,
-  click to expand an animated preview overlay, **Copy image**); pasting a bitmap
+  `Image` button attaches a PNG/JPEG as a real image block (thumbnail-only chip;
+  hover animates a border/lift and reveals the filename + ✕; clicking opens a
+  preview that starts small and eases out to full size, closes on a click
+  anywhere outside it, Esc, or its ✕; **Copy image**); pasting a bitmap
   into the focused composer attaches it too. Sent images render as clickable
   thumbnails in the transcript (decoded cache keyed by bytes). Images and text
   can share one turn, and queued messages keep their blocks. Image tokens use a
