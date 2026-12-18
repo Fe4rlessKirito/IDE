@@ -1,3 +1,5 @@
+//! Language-server wiring and navigation: document sync, diagnostics, hover/definition/references, symbols, completion, formatting/rename and find.
+
 use super::*;
 
 impl RushApp {

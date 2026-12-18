@@ -1,3 +1,5 @@
+//! Git status refresh (background), GitHub consent/login, stage/unstage/commit and the git window.
+
 use super::*;
 
 impl RushApp {

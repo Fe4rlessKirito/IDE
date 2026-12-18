@@ -1,3 +1,5 @@
+//! Filesystem helpers: project file search, grep hits, ignore rules and text-file detection.
+
 use super::*;
 
 /// File names under `root` that contain `query` (case-insensitive), capped at

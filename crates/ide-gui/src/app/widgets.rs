@@ -1,3 +1,5 @@
+//! Shared hand-drawn widgets: tabs, buttons, badges, toggles, modal frame, rows and focus ring.
+
 use super::*;
 
 /// A classic window control (minimize / maximize / close) with a hover fill.

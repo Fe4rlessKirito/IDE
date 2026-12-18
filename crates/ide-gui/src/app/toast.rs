@@ -1,3 +1,5 @@
+//! The bottom-left error/success pill and its lifetime.
+
 use super::*;
 
 impl RushApp {

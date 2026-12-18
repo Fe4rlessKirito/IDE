@@ -1,3 +1,13 @@
+//! GUI application root.
+//!
+//! `mod.rs` owns the shared state types (`RushApp` and its enums/structs)
+//! and the cross-module glob imports; implementation lives in the sibling
+//! modules (boot, projects, sessions, files, agent, lsp, git, review, home,
+//! chat, composer, panels, extras, settings, setup, modals, integrations,
+//! palette, demo, update) and their helper modules (format, keys, text,
+//! images, fs, terminal_style, transcript, widgets). Child modules can use
+//! private parent items via `use super::*`; moved methods are `pub(super)`.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +31,6 @@ use ide_core::diff::{apply, diff_hunks, render_hunk, render_hunk_side_by_side, D
 use ide_core::ids::{ProjectId, SessionId};
 use ide_core::message::{ContentBlock, Message, MessageMeta, Role};
 
-use crate::highlight::{self, Language};
 use crate::icons;
 use crate::lsp::{language_id, path_key, LspManager, LspUpdate};
 use crate::markdown;
@@ -745,14 +754,9 @@ pub struct RushApp {
     completion_items: Vec<ide_lsp::CompletionItem>,
     /// Screen rect of the editor body, for positioning the completion popup.
     editor_rect: Option<egui::Rect>,
-    /// Use the custom multi-cursor editor instead of `egui::TextEdit`.
-    custom_editor: bool,
     /// Per-file custom-editor cursor state.
     editor_states: HashMap<String, crate::editor::EditorState>,
-    /// A minimap click asked to scroll to this fraction of the file.
-    pending_scroll_frac: Option<f32>,
-    /// Last measured editor content height (for minimap scrolling).
-    editor_content_height: f32,
+
     /// Exact caret (char index) to restore after inserting a completion.
     pending_caret: Option<usize>,
     signature_help: Vec<String>,

@@ -1,3 +1,5 @@
+//! The Home dashboard: project rail, session list, search, and the async project/session loading UI.
+
 use super::*;
 
 impl RushApp {

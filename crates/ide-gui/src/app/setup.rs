@@ -1,3 +1,5 @@
+//! First-run Agent setup wizard (code map, memory, tools/MCP) and its illustrations.
+
 use super::*;
 
 impl RushApp {

@@ -1,3 +1,5 @@
+//! Rush demo harness (`RUSH_DEMO_FULL`/`RUSH_DEMO_HOME`/…): writes throwaway temp projects, transcripts and memory; never touches the repo.
+
 use super::*;
 
 impl RushApp {

@@ -1,3 +1,5 @@
+//! The agent surface: header/context indicator, transcript container, live block, plan strip/popup, and the retry chip.
+
 use super::composer::{context_bar, draw_context_ring};
 use super::*;
 

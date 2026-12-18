@@ -1,3 +1,5 @@
+//! Chat sessions: switching/resuming, open-chat tabs, workspace snapshots and session/config export/import.
+
 use super::*;
 
 impl RushApp {

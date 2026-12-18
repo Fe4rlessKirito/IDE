@@ -1,3 +1,5 @@
+//! The composer tray: input, attachments, `@` mentions, model/effort pickers, and the context breakdown helpers.
+
 use super::*;
 
 impl RushApp {

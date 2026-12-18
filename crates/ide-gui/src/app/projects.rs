@@ -1,3 +1,5 @@
+//! Project/session metadata loading (background SQLite), project selection, session creation/persistence and project settings.
+
 use super::*;
 
 impl RushApp {

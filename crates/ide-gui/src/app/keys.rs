@@ -1,3 +1,5 @@
+//! Keybinding specs: defaults, parsing/matching, conflict detection and pretty display names.
+
 /// Turn a keybinding spec (`ctrl+shift+s`) into a display label (`Ctrl+Shift+S`)
 /// so the Help reference matches any user rebinds.
 pub(super) fn pretty_keys(spec: &str) -> String {

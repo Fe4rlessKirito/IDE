@@ -1,3 +1,5 @@
+//! Terminal ANSI palette/color mapping and key sequences for the PTY.
+
 use super::*;
 
 /// The ANSI 16-colour palette, tuned for a dark background.

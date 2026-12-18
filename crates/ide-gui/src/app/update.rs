@@ -1,3 +1,5 @@
+//! The eframe frame loop: poll ordering, startup timing, dropped-file handling, modal ordering, focus ring and frame stats.
+
 use std::time::Instant;
 
 use super::*;

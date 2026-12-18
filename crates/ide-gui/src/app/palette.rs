@@ -1,3 +1,5 @@
+//! Command palette: command list/execution and the searchable popup.
+
 use super::*;
 
 impl RushApp {

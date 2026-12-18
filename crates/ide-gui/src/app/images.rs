@@ -1,3 +1,5 @@
+//! Image helpers: base64 keys, PNG decode/encode and the demo image attachment.
+
 use super::*;
 
 /// A stable cache key for image bytes shown in the transcript.

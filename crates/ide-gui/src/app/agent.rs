@@ -1,3 +1,5 @@
+//! Agent turn lifecycle: in-process and daemon turns, approvals, retries, stopping, and polling agent/MCP events back into the UI.
+
 use super::composer::compose_user_message;
 use super::*;
 

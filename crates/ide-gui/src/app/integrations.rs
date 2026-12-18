@@ -1,3 +1,5 @@
+//! Integrations + model manager dialogs, provider probes, model fetching and metadata/update polling.
+
 use super::*;
 
 impl RushApp {

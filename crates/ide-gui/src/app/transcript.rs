@@ -1,3 +1,5 @@
+//! Transcript rendering: user/assistant turns, Thought/Used collapsibles, tool rows, footers, plan rendering, empty state and live output.
+
 use super::integrations::parse_openrouter_models;
 use super::*;
 

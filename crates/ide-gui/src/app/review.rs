@@ -1,3 +1,5 @@
+//! Agent change review: ledger snapshots, review window/panel, per-hunk keep/revert and apply-all.
+
 use super::*;
 
 impl RushApp {

@@ -1,3 +1,5 @@
+//! Right-hand tools panel contents: explorer tree, search, source control, tools/MCP, terminal, browser, problems, outline and memory.
+
 use super::*;
 
 impl RushApp {

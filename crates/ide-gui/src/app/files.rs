@@ -1,3 +1,5 @@
+//! Open-file lifecycle: opening, restoring, saving, closing, dirty checks, crash backups and scroll persistence.
+
 use super::*;
 
 impl RushApp {

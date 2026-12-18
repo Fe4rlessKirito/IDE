@@ -1,3 +1,5 @@
+//! The modal shell and the small centered dialogs: quit/close/restore confirmation, new-project/rename, Help, logs and context budget.
+
 use super::composer::context_body;
 use super::*;
 

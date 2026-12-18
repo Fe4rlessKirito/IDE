@@ -1,3 +1,5 @@
+//! Settings page and sections: General, Appearance, Controls, Extensions/MCP, Languages, Skills, About; save-all and keybinding access.
+
 use super::*;
 
 impl RushApp {

@@ -1,4 +1,7 @@
+//! Top bar, chat tabs/side panel, tools-panel shell, editor surface (custom editor + file tabs + breadcrumb) and tab management.
+
 use super::*;
+use crate::highlight::Language;
 
 impl RushApp {
     pub(super) fn top_bar(&mut self, ctx: &egui::Context) {
@@ -775,225 +778,93 @@ impl RushApp {
             }
         }
 
-        if self.custom_editor {
-            let mut state = match self.editor_states.remove(&active_key) {
-                Some(state) => state,
-                None => {
-                    // First render of this file: seed the saved scroll offset.
-                    let mut state = crate::editor::EditorState::default();
-                    if let Some(y) = self.core.config().ui.file_scroll.get(&active_key) {
-                        state.set_scroll_y(*y);
-                    }
-                    state
+        let mut state = match self.editor_states.remove(&active_key) {
+            Some(state) => state,
+            None => {
+                // First render of this file: seed the saved scroll offset.
+                let mut state = crate::editor::EditorState::default();
+                if let Some(y) = self.core.config().ui.file_scroll.get(&active_key) {
+                    state.set_scroll_y(*y);
                 }
-            };
-            let len = self.files[index].buffer.len_chars();
-            if let Some(caret) = goto_caret {
-                state.reset(caret.min(len));
-            } else if let Some(line) = goto_line {
-                let caret = char_index(&self.files[index].buffer.text(), (line, 1));
-                state.reset(caret);
+                state
             }
-            // A find selection overrides the plain caret.
-            if let Some((start, end)) = self.pending_selection.take() {
-                state.set(start.min(len), end.min(len));
-            }
-            let find_matches = if self.find_open {
-                self.find_matches.clone()
-            } else {
-                Vec::new()
-            };
-
-            let available = ui.available_size();
-            let minimap_width = if large_file { 0.0 } else { 70.0 };
-            let body_width = if large_file {
-                available.x
-            } else {
-                (available.x - minimap_width - 8.0).max(120.0)
-            };
-            let mut scroll_y = 0.0;
-            let mut content_height = 0.0;
-            let mut viewport_height = 0.0;
-            let mut minimap_target: Option<f32> = None;
-            self.editor_rect = Some(ui.available_rect_before_wrap());
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(body_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        let out = crate::editor::show(
-                            ui,
-                            &mut self.files[index].buffer,
-                            language,
-                            &mut state,
-                            &error_lines,
-                            &warn_lines,
-                            &find_matches,
-                        );
-                        changed = out.changed;
-                        cursor = out.cursor;
-                        scroll_y = out.scroll_y;
-                        content_height = out.content_height;
-                        viewport_height = out.viewport_height;
-                    },
-                );
-                ui.add_space(4.0);
-                if !large_file {
-                    minimap_target = draw_minimap(
-                        ui,
-                        &self.files[index].buffer.text(),
-                        egui::vec2(minimap_width, available.y),
-                        scroll_y,
-                        viewport_height,
-                        content_height,
-                        &error_lines,
-                        &warn_lines,
-                    );
-                }
-            });
-
-            // Click-to-scroll from the minimap: set the editor's scroll offset.
-            if let Some(frac) = minimap_target {
-                let max = (content_height - viewport_height).max(0.0);
-                state.set_scroll_y((frac * content_height).clamp(0.0, max));
-            }
-
-            self.editor_states.insert(active_key.clone(), state);
-            self.active_scroll_key = Some(active_key.clone());
-            self.active_scroll_y = scroll_y;
-            self.cursor = cursor;
-            if changed {
-                self.files[index].dirty = true;
-                self.lsp_dirty_at = Some(Instant::now());
-            }
-            return;
+        };
+        let len = self.files[index].buffer.len_chars();
+        if let Some(caret) = goto_caret {
+            state.reset(caret.min(len));
+        } else if let Some(line) = goto_line {
+            let caret = char_index(&self.files[index].buffer.text(), (line, 1));
+            state.reset(caret);
         }
+        // A find selection overrides the plain caret.
+        if let Some((start, end)) = self.pending_selection.take() {
+            state.set(start.min(len), end.min(len));
+        }
+        let find_matches = if self.find_open {
+            self.find_matches.clone()
+        } else {
+            Vec::new()
+        };
 
-        let pending_scroll = self.pending_scroll_frac.take();
-        let editor_content_height = self.editor_content_height;
-        let mut minimap_click: Option<f32> = None;
-        let mut scroll_offset = 0.0;
-        let mut viewport_height = 0.0;
+        let available = ui.available_size();
+        let minimap_width = if large_file { 0.0 } else { 70.0 };
+        let body_width = if large_file {
+            available.x
+        } else {
+            (available.x - minimap_width - 8.0).max(120.0)
+        };
+        let mut scroll_y = 0.0;
         let mut content_height = 0.0;
-        let mut text = self.files[index].buffer.text();
-        {
-            let goto_index = goto_caret.or_else(|| {
-                goto_line.map(|line| {
-                    let mut index = 0usize;
-                    for (i, part) in text.split('\n').enumerate() {
-                        if i + 1 >= line {
-                            break;
-                        }
-                        index += part.chars().count() + 1;
-                    }
-                    index
-                })
-            });
-            let mut layouter = |ui: &egui::Ui, string: &str, wrap_width: f32| {
-                let mut job = highlight::highlight(string, language);
-                job.wrap.max_width = wrap_width;
-                ui.fonts(|fonts| fonts.layout_job(job))
-            };
-
-            self.editor_rect = Some(ui.available_rect_before_wrap());
-            let minimap_width = if large_file { 0.0 } else { 70.0 };
-            let available = ui.available_size();
-            let body_width = if large_file {
-                available.x
-            } else {
-                (available.x - minimap_width - 8.0).max(120.0)
-            };
-            ui.horizontal_top(|ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(body_width, available.y),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
-                        if let Some(frac) = pending_scroll {
-                            area =
-                                area.vertical_scroll_offset(frac * editor_content_height.max(0.0));
-                        }
-                        if let Some(line) = goto_line {
-                            let row_height =
-                                ui.fonts(|fonts| fonts.row_height(&egui::FontId::monospace(13.0)));
-                            area = area
-                                .vertical_scroll_offset(row_height * line.saturating_sub(3) as f32);
-                        }
-                        let out = area.show(ui, |ui| {
-                            let output = egui::TextEdit::multiline(&mut text)
-                                .font(egui::TextStyle::Monospace)
-                                .code_editor()
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(30)
-                                .margin(egui::Margin {
-                                    left: 50,
-                                    right: 8,
-                                    top: 4,
-                                    bottom: 4,
-                                })
-                                .layouter(&mut layouter)
-                                .show(ui);
-                            changed = output.response.changed();
-                            if let Some(index) = goto_index {
-                                let mut state = output.state.clone();
-                                let position =
-                                    egui::text::CCursor::new(index.min(text.chars().count()));
-                                state
-                                    .cursor
-                                    .set_char_range(Some(egui::text::CCursorRange::one(position)));
-                                state.store(ui.ctx(), output.response.id);
-                                output.response.request_focus();
-                            }
-                            if let Some(range) = output.cursor_range {
-                                let prefix: String =
-                                    text.chars().take(range.primary.ccursor.index).collect();
-                                let line = prefix.matches('\n').count() + 1;
-                                let column = prefix
-                                    .rsplit('\n')
-                                    .next()
-                                    .map(|line| line.chars().count())
-                                    .unwrap_or(0)
-                                    + 1;
-                                cursor = (line, column);
-                            }
-                            paint_editor_gutter(
-                                ui,
-                                &output,
-                                cursor.0.saturating_sub(1),
-                                &error_lines,
-                                &warn_lines,
-                            );
-                        });
-                        scroll_offset = out.state.offset.y;
-                        viewport_height = out.inner_rect.height();
-                        content_height = out.content_size.y;
-                    },
-                );
-                ui.add_space(4.0);
-                if !large_file {
-                    minimap_click = draw_minimap(
+        let mut viewport_height = 0.0;
+        let mut minimap_target: Option<f32> = None;
+        self.editor_rect = Some(ui.available_rect_before_wrap());
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(body_width, available.y),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    let out = crate::editor::show(
                         ui,
-                        text.as_str(),
-                        egui::vec2(minimap_width, available.y),
-                        scroll_offset,
-                        viewport_height,
-                        content_height,
+                        &mut self.files[index].buffer,
+                        language,
+                        &mut state,
                         &error_lines,
                         &warn_lines,
+                        &find_matches,
                     );
-                }
-            });
+                    changed = out.changed;
+                    cursor = out.cursor;
+                    scroll_y = out.scroll_y;
+                    content_height = out.content_height;
+                    viewport_height = out.viewport_height;
+                },
+            );
+            ui.add_space(4.0);
+            if !large_file {
+                minimap_target = draw_minimap(
+                    ui,
+                    &self.files[index].buffer.text(),
+                    egui::vec2(minimap_width, available.y),
+                    scroll_y,
+                    viewport_height,
+                    content_height,
+                    &error_lines,
+                    &warn_lines,
+                );
+            }
+        });
+
+        // Click-to-scroll from the minimap: set the editor's scroll offset.
+        if let Some(frac) = minimap_target {
+            let max = (content_height - viewport_height).max(0.0);
+            state.set_scroll_y((frac * content_height).clamp(0.0, max));
         }
-        self.editor_content_height = content_height;
+
+        self.editor_states.insert(active_key.clone(), state);
         self.active_scroll_key = Some(active_key.clone());
-        self.active_scroll_y = scroll_offset;
-        if let Some(frac) = minimap_click {
-            self.pending_scroll_frac = Some(frac);
-            ui.ctx().request_repaint();
-        }
+        self.active_scroll_y = scroll_y;
         self.cursor = cursor;
         if changed {
-            self.files[index].buffer = ide_editor::TextBuffer::from_str(&text);
             self.files[index].dirty = true;
             self.lsp_dirty_at = Some(Instant::now());
         }
@@ -1136,64 +1007,6 @@ impl RushApp {
                         }
                     });
             });
-    }
-}
-
-/// Line numbers and problem dots in the editor's left gutter, plus a subtle
-/// highlight on the cursor's line. Uses the text galley's rows so wrapped lines
-/// stay aligned (only the first row of a logical line is numbered).
-pub(super) fn paint_editor_gutter(
-    ui: &egui::Ui,
-    output: &egui::text_edit::TextEditOutput,
-    cursor_line: usize,
-    error_lines: &HashSet<usize>,
-    warn_lines: &HashSet<usize>,
-) {
-    let painter = ui.painter();
-    let origin = output.galley_pos;
-    let clip = output.text_clip_rect;
-    let mut line = 0usize;
-    let mut starts_line = true;
-
-    for row in &output.galley.rows {
-        let y = origin.y + row.rect.top();
-        if y > clip.bottom() {
-            break;
-        }
-        if starts_line {
-            let visible = y + row.rect.height() >= clip.top();
-            if visible {
-                if line == cursor_line {
-                    painter.rect_filled(
-                        egui::Rect::from_min_max(
-                            egui::pos2(origin.x - 50.0, y),
-                            egui::pos2(clip.right(), y + row.rect.height()),
-                        ),
-                        egui::CornerRadius::same(0),
-                        egui::Color32::from_white_alpha(6),
-                    );
-                }
-                let problem = if error_lines.contains(&line) {
-                    Some(theme::DANGER)
-                } else if warn_lines.contains(&line) {
-                    Some(theme::WARN)
-                } else {
-                    None
-                };
-                painter.text(
-                    egui::pos2(origin.x - 10.0, y),
-                    egui::Align2::RIGHT_TOP,
-                    (line + 1).to_string(),
-                    egui::FontId::monospace(10.5),
-                    problem.unwrap_or(theme::MUTED),
-                );
-                if let Some(color) = problem {
-                    painter.circle_filled(egui::pos2(origin.x - 44.0, y + 6.0), 2.0, color);
-                }
-            }
-            line += 1;
-        }
-        starts_line = row.ends_with_newline;
     }
 }
 

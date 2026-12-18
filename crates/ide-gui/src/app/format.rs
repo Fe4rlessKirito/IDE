@@ -1,3 +1,5 @@
+//! Small display formatters: tokens, cost, durations, model/provider labels, versions, paths, GitHub URLs and context budgets.
+
 use super::integrations::integration_name;
 use super::*;
 

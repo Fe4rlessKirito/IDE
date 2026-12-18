@@ -1,3 +1,5 @@
+//! Text primitives: char<->line/column conversions, find matches, and LSP UTF-16 diff/position helpers.
+
 /// Char index for a 1-based (line, column) cursor.
 pub(super) fn char_index(text: &str, (line, column): (usize, usize)) -> usize {
     let mut index = 0;

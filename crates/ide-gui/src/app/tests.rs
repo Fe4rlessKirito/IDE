@@ -1,3 +1,5 @@
+//! Headless UI/unit tests for the split app modules.
+
 use super::composer::{apply_mention, compose_user_message, context_body, mention_at};
 use super::integrations::parse_openrouter_models;
 use super::settings::settings_search;

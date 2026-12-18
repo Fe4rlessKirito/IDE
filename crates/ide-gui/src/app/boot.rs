@@ -1,3 +1,5 @@
+//! App construction and daemon wiring: startup, `connect_or_spawn_daemon`, config save, project open/choose dialogs, and the project picker.
+
 use super::settings::spawn_mcp_connect;
 use super::update::round_window_corners;
 use super::*;
@@ -130,10 +132,8 @@ impl RushApp {
             hover_text: None,
             completion_items: Vec::new(),
             editor_rect: None,
-            custom_editor: std::env::var_os("RUSH_TEXT_EDIT").is_none(),
             editor_states: HashMap::new(),
-            pending_scroll_frac: None,
-            editor_content_height: 0.0,
+
             pending_caret: None,
             signature_help: Vec::new(),
             signature_request: None,
