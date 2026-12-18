@@ -155,7 +155,11 @@ CI's perf gate is the authoritative check.
   `integrations`, `palette`, `demo`, `toast`, plus helper modules `format`,
   `keys`, `text`, `images`, `fs`, `terminal_style`, `transcript`, `widgets` and
   `tests`. Child modules use `super::*`; moved methods are `pub(super)`. Keep
-  files under ~1,200 lines when adding code.
+  files under ~1,200 lines when adding code. The same pass split
+  `ide-agent/tools` (files/search/task/memory), `ide-agent/symbols` (per
+  language), `ide-agent/memory` (parse/vault/search/prompt), `ide-core/config`
+  (lsp/models/project) and the custom editor (state/view); see
+  `docs/ARCHITECTURE.md` for the maps.
 - **Chat-first layout.** The agent conversation is the centre column (max 880px).
   The top strip is **one tab per *open* chat** plus a bare `+` for a new chat.
   `open_chats: Vec<SessionId>` drives it: a session gets a tab when it is opened
