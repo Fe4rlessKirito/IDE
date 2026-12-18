@@ -42,15 +42,13 @@
 
 ### Added
 
-- **Embedded Browser tab** — the Browser now renders pages inside the right
-  panel via WebView2 (`wry`, Windows), with back/forward/reload/home controls,
-  an address bar (http/https), a start page with local-server shortcuts and
-  Recent URLs, address updates as you navigate links/redirects, and
-  `target=_blank` redirected into the same view. Opening the Browser tab
-  automatically loads **Google** (`BROWSER_HOME`); Home returns there, and
-  non-URL address-bar text runs a Google search. The native view is hidden
-  whenever the tab is not visible or a modal/palette/image preview covers the
-  UI, and "Open externally" remains available.
+- **Browser tab embeds Brave with its own UI** — Rush no longer draws any
+  browser chrome (icon, heading, URL bar, back/forward/reload/home controls,
+  Recent list). The Brave browser window is spawned with Google as its search
+  engine (`--search-engine-provider=google`) and **reparented into the right
+  panel**, so Brave's own tabs, address bar and search handle navigation.
+  Opening the tab auto-loads Google; WebView2 is the fallback when Brave is not
+  installed (also chrome-less).
 - **The right panel no longer force-opens when a file opens** — clicking a
   file/agent tool target only reveals it in the Explorer if the tools panel is
   already open; the panel stays closed otherwise.

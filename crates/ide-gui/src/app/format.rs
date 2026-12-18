@@ -3,15 +3,6 @@
 use super::integrations::integration_name;
 use super::*;
 
-pub(super) fn shorten(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
-
 /// `4.2s` or `1m 05s`.
 pub(super) fn fmt_duration(ms: u64) -> String {
     let secs = ms as f64 / 1000.0;

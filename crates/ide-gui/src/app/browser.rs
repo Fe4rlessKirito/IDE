@@ -1,20 +1,21 @@
-//! Embedded Browser tab (WebView2 through `wry`).
+//! Embedded Browser tab: the Brave browser window reparented into the right
+//! tools panel, with WebView2 (`wry`) as a fallback when Brave is not installed.
 //!
-//! The browser is a native child window of the eframe window, positioned over
-//! the right tools panel. It is created lazily on the first navigation, hidden
-//! whenever the tab/modal is not visible, and resized every frame to the panel
-//! content rect. `wry`/WebView2 is only built on Windows; elsewhere the tab
-//! keeps its start page (the URL bar still works with the external opener).
+//! Brave is spawned with its own chrome (tabs + address bar + search), then its
+//! top-level window is turned into a child of the eframe window and positioned
+//! over the panel's content rect. It is hidden whenever the tab/modal is not
+//! visible. `wry`/WebView2 is only built on Windows; elsewhere the tab shows
+//! nothing until a fallback view is created.
 
 use super::*;
 
-/// Wry hands navigation events back on its own thread.
+/// Wry hands navigation events back on its own thread (WebView2 fallback).
 pub(super) enum BrowserNav {
     Url(String),
     NewWindow(String),
 }
 
-/// The page the Browser opens to automatically and returns to on Home.
+/// The page the Browser opens to automatically.
 pub(super) const BROWSER_HOME: &str = "https://www.google.com/";
 
 /// Turn address-bar text into a URL: real URLs get a scheme, anything else is
@@ -52,35 +53,15 @@ fn encode_query(text: &str) -> String {
     out
 }
 
-#[cfg(windows)]
-pub(super) struct BrowserView {
-    webview: wry::WebView,
+/// A reparented Brave window (Windows only).
+pub(super) struct BraveView {
+    hwnd: isize,
     visible: bool,
 }
 
-#[cfg(not(windows))]
-pub(super) struct BrowserView;
-
-#[cfg(windows)]
-struct ParentWindow(isize);
-
-#[cfg(windows)]
-impl raw_window_handle::HasWindowHandle for ParentWindow {
-    fn window_handle(
-        &self,
-    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        let hwnd = std::num::NonZeroIsize::new(self.0)
-            .ok_or(raw_window_handle::HandleError::Unavailable)?;
-        let raw = raw_window_handle::RawWindowHandle::Win32(
-            raw_window_handle::Win32WindowHandle::new(hwnd),
-        );
-        // SAFETY: the HWND is the live eframe parent window for this app.
-        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
-    }
-}
-
 impl RushApp {
-    /// Navigate the embedded browser (opening it on the first call).
+    /// Navigate the embedded browser (opening it on the first call). Brave owns
+    /// its own address bar, so once it is attached this only seeds the URL.
     pub(super) fn browser_navigate(&mut self, raw: &str) {
         let url = browser_target(raw);
         if url.is_empty() {
@@ -94,43 +75,11 @@ impl RushApp {
         if let Some(view) = &self.browser {
             let _ = view.webview.load_url(&url);
         }
-        self.browser_url = url.clone();
+        self.browser_url = url;
         self.browser_started = true;
-        self.browser_history.retain(|seen| seen != &url);
-        self.browser_history.insert(0, url);
-        self.browser_history.truncate(8);
     }
 
-    pub(super) fn browser_back(&mut self) {
-        if let Some(view) = &self.browser {
-            let _ = view.webview.evaluate_script("history.back()");
-        }
-    }
-
-    pub(super) fn browser_forward(&mut self) {
-        if let Some(view) = &self.browser {
-            let _ = view.webview.evaluate_script("history.forward()");
-        }
-    }
-
-    pub(super) fn browser_reload(&mut self) {
-        if let Some(view) = &self.browser {
-            let _ = view.webview.reload();
-        }
-    }
-
-    /// Go back to the browser's home page (the chosen search engine).
-    pub(super) fn browser_home(&mut self) {
-        self.browser_navigate(BROWSER_HOME);
-    }
-
-    pub(super) fn browser_open_external(&mut self) {
-        if !self.browser_url.is_empty() {
-            open_url(&self.browser_url);
-        }
-    }
-
-    /// Drain URL updates from wry (link clicks, redirects, new-window requests).
+    /// Drain URL updates from wry (WebView2 fallback only).
     pub(super) fn poll_browser(&mut self) {
         let events = match &self.browser_nav_rx {
             Some(rx) => {
@@ -143,15 +92,13 @@ impl RushApp {
             None => return,
         };
         for event in events {
-            match event {
-                BrowserNav::Url(url) => self.browser_url = url,
-                BrowserNav::NewWindow(url) => self.browser_navigate(&url),
-            }
+            let (BrowserNav::Url(url) | BrowserNav::NewWindow(url)) = event;
+            self.browser_url = url;
         }
     }
 
     /// True when the Browser tab owns the visible right panel and no overlay is
-    /// covering it (native webviews always paint above egui).
+    /// covering it (native windows always paint above egui).
     pub(super) fn browser_should_show(&self) -> bool {
         self.show_extras
             && !self.show_home
@@ -171,7 +118,7 @@ impl RushApp {
             && self.active_tool_tab() == Some(SidebarTab::Browser)
     }
 
-    /// Hide the native view when the Browser tab is not the visible surface.
+    /// Hide the native browser windows when the Browser tab is not visible.
     pub(super) fn sync_browser_visibility(&mut self) {
         if !self.browser_should_show() {
             self.hide_browser();
@@ -179,6 +126,18 @@ impl RushApp {
     }
 
     pub(super) fn hide_browser(&mut self) {
+        #[cfg(windows)]
+        if let Some(view) = &mut self.brave {
+            if view.visible {
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        windows::Win32::Foundation::HWND(view.hwnd as *mut _),
+                        windows::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                    );
+                }
+                view.visible = false;
+            }
+        }
         #[cfg(windows)]
         if let Some(view) = &mut self.browser {
             if view.visible {
@@ -188,13 +147,48 @@ impl RushApp {
         }
     }
 
-    /// Place/show the webview over `rect` (egui points).
+    /// Place/show the Brave (or WebView2 fallback) window over `rect`.
     #[cfg(windows)]
     pub(super) fn attach_browser(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         if rect.width() < 2.0 || rect.height() < 2.0 {
             return;
         }
         let scale = ctx.pixels_per_point();
+        // Kick off Brave detection once (background: enumeration can take a
+        // moment while the browser starts).
+        if self.brave.is_none() && self.browser.is_none() && self.brave_rx.is_none() {
+            let url = self.browser_url.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.brave_rx = Some(rx);
+            std::thread::Builder::new()
+                .name("rush-brave-embed".into())
+                .spawn(move || {
+                    let found = spawn_brave_blocking(&url);
+                    let _ = tx.send(found);
+                })
+                .ok();
+            return;
+        }
+        let mut brave_failed = false;
+        if let Some(rx) = self.brave_rx.take() {
+            match rx.try_recv() {
+                Ok(Some(view)) => self.brave = Some(view),
+                Ok(None) => brave_failed = true,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.brave_rx = Some(rx);
+                    return;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => brave_failed = true,
+            }
+        }
+        if let Some(view) = &mut self.brave {
+            position_brave(view, self.window_hwnd.unwrap_or(0), rect, scale);
+            return;
+        }
+        if !brave_failed {
+            return;
+        }
+        // Brave is not installed: fall back to the in-process WebView2 page.
         let bounds = wry::Rect {
             position: wry::dpi::Position::Physical(wry::dpi::PhysicalPosition::new(
                 (rect.min.x * scale).round() as i32,
@@ -206,10 +200,8 @@ impl RushApp {
             )),
         };
         if self.browser.is_none() {
-            match self.create_browser(bounds) {
-                Ok(view) => {
-                    self.browser = Some(view);
-                }
+            match self.create_webview(bounds) {
+                Ok(view) => self.browser = Some(view),
                 Err(err) => {
                     self.browser_started = false;
                     self.report_error(format!("browser: {err}"));
@@ -230,7 +222,7 @@ impl RushApp {
     pub(super) fn attach_browser(&mut self, _ctx: &egui::Context, _rect: egui::Rect) {}
 
     #[cfg(windows)]
-    fn create_browser(&mut self, bounds: wry::Rect) -> Result<BrowserView, String> {
+    fn create_webview(&mut self, bounds: wry::Rect) -> Result<BrowserView, String> {
         let hwnd = self
             .window_hwnd
             .ok_or_else(|| "no window handle available".to_string())?;
@@ -258,4 +250,179 @@ impl RushApp {
             visible: true,
         })
     }
+}
+
+#[cfg(windows)]
+pub(super) struct BrowserView {
+    webview: wry::WebView,
+    visible: bool,
+}
+
+#[cfg(not(windows))]
+pub(super) struct BrowserView;
+
+#[cfg(windows)]
+struct ParentWindow(isize);
+
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for ParentWindow {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let hwnd = std::num::NonZeroIsize::new(self.0)
+            .ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = raw_window_handle::RawWindowHandle::Win32(
+            raw_window_handle::Win32WindowHandle::new(hwnd),
+        );
+        // SAFETY: the HWND is the live eframe parent window for this app.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Brave embedding (Windows)
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn brave_exe() -> Option<std::path::PathBuf> {
+    let mut candidates = vec![
+        std::path::PathBuf::from(
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ),
+        std::path::PathBuf::from(
+            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ),
+    ];
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            std::path::Path::new(&local)
+                .join("BraveSoftware")
+                .join("Brave-Browser")
+                .join("Application")
+                .join("brave.exe"),
+        );
+    }
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path) {
+            candidates.push(dir.join("brave.exe"));
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+#[cfg(windows)]
+struct EnumState {
+    before: Vec<isize>,
+    found: Vec<isize>,
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn enum_brave_window(
+    hwnd: windows::Win32::Foundation::HWND,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, IsWindowVisible};
+    let state = &mut *(lparam.0 as *mut EnumState);
+    let key = hwnd.0 as isize;
+    if IsWindowVisible(hwnd).as_bool() && !state.before.contains(&key) {
+        let mut buffer = [0_u16; 256];
+        let len = GetClassNameW(hwnd, &mut buffer);
+        if len > 0 {
+            let class = String::from_utf16_lossy(&buffer[..len as usize]);
+            if class == "Chrome_WidgetWin_1" {
+                state.found.push(key);
+            }
+        }
+    }
+    windows::Win32::Foundation::TRUE
+}
+
+#[cfg(windows)]
+fn brave_windows() -> Vec<isize> {
+    use windows::Win32::Foundation::LPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
+    let mut state = EnumState {
+        before: Vec::new(),
+        found: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(enum_brave_window),
+            LPARAM(&mut state as *mut _ as isize),
+        );
+    }
+    state.found
+}
+
+#[cfg(windows)]
+fn spawn_brave_blocking(url: &str) -> Option<BraveView> {
+    use std::os::windows::process::CommandExt;
+    let exe = brave_exe()?;
+    let before = brave_windows();
+    let mut command = std::process::Command::new(exe);
+    command
+        .arg("--new-window")
+        // Brave's default engine is Brave Search; the user asked for Google.
+        .arg("--search-engine-provider=google")
+        .arg(url)
+        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command.spawn().ok()?;
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let found = brave_windows();
+        if let Some(hwnd) = found.into_iter().find(|hwnd| !before.contains(hwnd)) {
+            return Some(BraveView {
+                hwnd,
+                visible: false,
+            });
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn position_brave(view: &mut BraveView, parent: isize, rect: egui::Rect, scale: f32) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+        GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+        SW_SHOWNOACTIVATE, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+        WS_THICKFRAME, WS_VISIBLE,
+    };
+    if parent == 0 {
+        return;
+    }
+    let hwnd = HWND(view.hwnd as *mut _);
+    let x = (rect.min.x * scale).round() as i32;
+    let y = (rect.min.y * scale).round() as i32;
+    let w = (rect.width() * scale).round().max(1.0) as i32;
+    let h = (rect.height() * scale).round().max(1.0) as i32;
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let drop = (WS_POPUP.0
+            | WS_CAPTION.0
+            | WS_THICKFRAME.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0
+            | WS_SYSMENU.0
+            | WS_VISIBLE.0) as isize;
+        let add = (WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | WS_CLIPCHILDREN.0) as isize;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !drop) | add);
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let ex_drop = (WS_EX_APPWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0) as isize;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !ex_drop);
+        let _ = SetParent(hwnd, HWND(parent as *mut _));
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            x,
+            y,
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        );
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    view.visible = true;
 }

@@ -1010,13 +1010,16 @@ pub struct RushApp {
     terminal_focus: bool,
     /// The terminal's focusable id, so the global accent ring can skip it.
     terminal_input_id: Option<egui::Id>,
-    /// The Browser tab's current URL and recent list.
+    /// The Browser tab's current URL.
     browser_url: String,
-    browser_history: Vec<String>,
     /// Whether the tab should show the embedded page (vs the start page).
     browser_started: bool,
     /// The native WebView2 child, created lazily on the first navigation.
     browser: Option<BrowserView>,
+    /// A reparented Brave window (preferred over WebView2 when installed).
+    brave: Option<BraveView>,
+    /// Background Brave-window detection result.
+    brave_rx: Option<Receiver<Option<BraveView>>>,
     /// Navigation events from wry's thread.
     browser_nav_rx: Option<Receiver<BrowserNav>>,
     /// The eframe parent HWND (Windows only), for the child webview.

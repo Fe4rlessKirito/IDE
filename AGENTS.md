@@ -256,19 +256,18 @@ CI's perf gate is the authoritative check.
   toggle). With consent it uses the signed-in `gh` CLI (`gh api user` for
   identity, `gh repo view --web` to open the repo); without consent the GitHub
   button just opens the public web page. Local git status/diff is unchanged.
-- **Browser tab is an embedded WebView2 page** (`wry` child HWND, built only on
-  Windows in `app/browser.rs`). It has back/forward/reload/home controls, an
-  address bar (`http`/`https` only), an "Open externally" escape hatch, and a
-  start page with local dev-server shortcuts (3000/5173/8080/8000), a GitHub
-  link and Recent URLs. Opening the Browser tab **automatically loads the home
-  page** (`BROWSER_HOME`, Google) the first time; Home returns there. Address-
-  bar text that is not URL-like is sent to Google search (`search?q=…`). The native view is created lazily on first navigation,
-  hidden whenever the tab/panel is not the visible surface or an egui modal /
-  palette / image preview is open, and resized every frame to the panel's
-  content rect (physical pixels; `window_hwnd` captured from `CreationContext`).
-  Link clicks/redirects update the address bar through `BrowserNav` channel
-  events; `target=_blank` is redirected into the same view. Only `http(s)` URLs
-  are loaded.
+- **Browser tab embeds the Brave browser window** (`app/browser.rs`): Rush draws
+  **no browser chrome at all** — no icon/heading row, no URL bar, no
+  back/forward/reload/home controls. Brave is launched in the background with
+  `--new-window --search-engine-provider=google <BROWSER_HOME>` (Google as the
+  search engine), its top-level `Chrome_WidgetWin_1` window is detected, then
+  **reparented** as a `WS_CHILD` of the eframe window and resized every frame to
+  the panel's content rect (physical pixels; `window_hwnd` from
+  `CreationContext`). Brave therefore owns its own tabs, address bar and search.
+  Opening the tab auto-loads Google; the window is hidden whenever the tab is
+  not the visible surface or a modal/palette/image preview covers the UI. If
+  Brave is not installed, the tab falls back to an in-process WebView2 page
+  (`wry`, Windows) with the same no-chrome layout.
 - **Terminal tab** spawns PowerShell through a PTY without probing it first (the
   old `powershell -Command exit` probe blocked the UI), polls output at ~20 fps,
   and focuses its own widget on click (auto-focus when opened), so typing works

@@ -226,149 +226,22 @@ impl RushApp {
         self.render_terminal(ui);
     }
 
-    /// The Browser tools tab: an embedded WebView2 page with an address bar,
-    /// back/forward/reload/home controls, and a start page with local servers and
-    /// recent URLs.
+    /// The Browser tools tab: the Brave browser window (WebView2 fallback)
+    /// embedded over the whole panel content area. Brave owns its own tabs,
+    /// address bar and search; Rush draws no browser chrome.
     pub(super) fn browser_content(&mut self, ui: &mut egui::Ui) {
         // Open the chosen search engine automatically the first time the tab
         // is shown (and whenever it has no address yet).
         if !self.browser_started && self.browser_url.is_empty() {
             self.browser_navigate(BROWSER_HOME);
         }
-        let mut to_open: Option<String> = None;
-        let mut back = false;
-        let mut forward = false;
-        let mut reload = false;
-        let mut home = false;
-        let mut external = false;
-        let github = self.git_remote.as_deref().and_then(github_base);
-
-        ui.horizontal(|ui| {
-            icons::icon(ui, icons::Icon::Globe, icons::GLYPH, theme::MUTED);
-            theme::section_label(ui, "Browser");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(url) = &github {
-                    if theme::ghost_button(ui, "GitHub").clicked() {
-                        self.open_github(url);
-                    }
-                }
-                if !self.browser_url.is_empty()
-                    && theme::ghost_button(ui, "Open externally").clicked()
-                {
-                    external = true;
-                }
-            });
-        });
-        self.github_access_row(ui);
-        ui.add_space(6.0);
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            if icons::icon_button(ui, icons::Icon::ArrowLeft, 22.0, theme::MUTED)
-                .on_hover_text("Back")
-                .clicked()
-            {
-                back = true;
-            }
-            if icons::icon_button(ui, icons::Icon::ArrowRight, 22.0, theme::MUTED)
-                .on_hover_text("Forward")
-                .clicked()
-            {
-                forward = true;
-            }
-            if icons::icon_button(ui, icons::Icon::Refresh, 22.0, theme::MUTED)
-                .on_hover_text("Reload")
-                .clicked()
-            {
-                reload = true;
-            }
-            if icons::icon_button(ui, icons::Icon::Home, 22.0, theme::MUTED)
-                .on_hover_text("Start page")
-                .clicked()
-            {
-                home = true;
-            }
-            let width = (ui.available_width() - 44.0).max(60.0);
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.browser_url)
-                    .hint_text("localhost:5173 or a URL")
-                    .desired_width(width),
-            );
-            let entered = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if entered || theme::primary_button(ui, "Go").clicked() {
-                to_open = Some(self.browser_url.clone());
-            }
-        });
-
-        if self.browser_started {
-            let rect = ui.available_rect_before_wrap();
-            if self.browser_should_show() {
-                self.attach_browser(ui.ctx(), rect);
-            }
-            // The native view paints over this area; reserve it so nothing
-            // else is laid out underneath it.
-            ui.allocate_rect(rect, egui::Sense::hover());
-        } else {
-            ui.label(
-                egui::RichText::new("Pages render inside the panel.")
-                    .color(theme::MUTED)
-                    .size(10.5),
-            );
-            ui.add_space(10.0);
-            theme::section_label(ui, "Local servers");
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                for (label, url) in [
-                    ("localhost:3000", "http://localhost:3000"),
-                    ("localhost:5173", "http://localhost:5173"),
-                    ("localhost:8080", "http://localhost:8080"),
-                    ("localhost:8000", "http://localhost:8000"),
-                ] {
-                    if theme::ghost_button(ui, label).clicked() {
-                        to_open = Some(url.to_string());
-                    }
-                }
-            });
-
-            if !self.browser_history.is_empty() {
-                ui.add_space(10.0);
-                theme::section_label(ui, "Recent");
-                ui.add_space(4.0);
-                for url in self.browser_history.clone() {
-                    let response = ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(shorten(&url, 44))
-                                .color(theme::MUTED)
-                                .size(11.0),
-                        )
-                        .sense(egui::Sense::click()),
-                    );
-                    if response.clicked() {
-                        to_open = Some(url.clone());
-                    }
-                    response.on_hover_text(url);
-                }
-            }
+        let rect = ui.available_rect_before_wrap();
+        if self.browser_should_show() {
+            self.attach_browser(ui.ctx(), rect);
         }
-
-        if back {
-            self.browser_back();
-        }
-        if forward {
-            self.browser_forward();
-        }
-        if reload {
-            self.browser_reload();
-        }
-        if home {
-            self.browser_home();
-        }
-        if external {
-            self.browser_open_external();
-        }
-        if let Some(raw) = to_open {
-            self.browser_navigate(&raw);
-        }
+        // The native window paints over this area; reserve it so nothing else
+        // is laid out underneath it.
+        ui.allocate_rect(rect, egui::Sense::hover());
     }
 
     /// The Problems tools tab: diagnostics reported by the language server.
