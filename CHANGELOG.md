@@ -54,6 +54,12 @@
 - **The right panel no longer force-opens when a file opens** — clicking a
   file/agent tool target only reveals it in the Explorer if the tools panel is
   already open; the panel stays closed otherwise.
+- **Side panels no longer grow on their own** — the left chat and right tools
+  panels keep a fixed width (only an explicit edge drag changes it). egui was
+  feeding the content rect's width (which a long path/diff/toolbar could make
+  wider than the panel) back into the panel's width, so the panel expanded on
+  every repaint — including repaints triggered by moving the mouse. Hover or
+  repainting can no longer resize a panel.
 - **Visible moving agent cursor** — desktop control now eases the agent's drawn
   cursor from its last position to each click target (and places it on the
   target on a read), so you can watch where it is pointing while it works.

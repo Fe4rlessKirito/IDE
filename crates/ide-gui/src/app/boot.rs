@@ -289,6 +289,8 @@ impl RushApp {
             memory_demo_dirs: None,
             memory_layout_key: None,
             panel_anim: 1.0,
+            panel_resize_active: false,
+            chat_resize_active: false,
             panel_open_width: 380.0,
             reduce_motion: false,
             folder_rx: None,

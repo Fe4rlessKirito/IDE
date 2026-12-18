@@ -185,7 +185,10 @@ CI's perf gate is the authoritative check.
   chat bubble) flips it, and when hidden a slim **collapsed rail** on the left
   shows the same toggle to reopen it. `+` / "New session" turn it back on.
   Widths: `chat_panel_width` (left, ~340) and `panel_open_width` (right, ~380);
-  both resizable. Opening a file **never force-opens the right panel**; it only
+  both resizable **by dragging their inner edge** and are otherwise pinned
+  (`exact_width`): egui's own content-rect inference used to feed a wide child
+  (long path/diff/toolbar) back into the panel width, growing the panel on every
+  repaint. Hover or repainting cannot change the width. Opening a file **never force-opens the right panel**; it only
   reveals the path in the explorer if the panel is already open. With no file
   open the chat takes the centre. The old
   `SidebarTab::Editor` tools tab is gone.

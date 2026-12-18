@@ -194,14 +194,14 @@ impl RushApp {
     /// The left agent-chat panel, shown while a file owns the centre. It is the
     /// third column: chat · editor · tools.
     pub(super) fn chat_side_panel(&mut self, ctx: &egui::Context) {
+        // Fixed width from our own state. Letting egui infer it from the content
+        // rect made a wide child (long path/diff/browser toolbar) grow the panel
+        // on every repaint. Edge dragging is handled below.
+        let width = self.chat_panel_width.clamp(CHAT_PANEL_MIN_WIDTH, 760.0);
         let panel = egui::SidePanel::left("agent-chat")
             .show_separator_line(false)
-            .resizable(true)
-            .default_width(self.chat_panel_width)
-            // The narrowest width at which the composer row (+ / image / model /
-            // effort / send) still fits without spilling past the tray. See
-            // `CHAT_PANEL_MIN_WIDTH`.
-            .width_range(CHAT_PANEL_MIN_WIDTH..=760.0)
+            .resizable(false)
+            .exact_width(width)
             .frame(
                 egui::Frame::NONE
                     .fill(theme::BG)
@@ -223,7 +223,26 @@ impl RushApp {
                     self.agent_body(ui);
                 });
         });
-        self.chat_panel_width = response.response.rect.width();
+        let _ = response;
+        // Custom resize edge (right edge of the left panel).
+        let pointer = ctx.pointer_latest_pos();
+        let down = ctx.input(|i| i.pointer.primary_down());
+        let edge = width;
+        let near = pointer.is_some_and(|p| (p.x - edge).abs() <= 8.0);
+        if self.chat_resize_active {
+            if down {
+                if let Some(p) = pointer {
+                    self.chat_panel_width = p.x.clamp(CHAT_PANEL_MIN_WIDTH, 760.0);
+                }
+            } else {
+                self.chat_resize_active = false;
+            }
+        } else if down && near {
+            self.chat_resize_active = true;
+        }
+        if near || self.chat_resize_active {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
     }
 
     /// The right "extras" panel: a browser-style tab strip of tools. Each tab
@@ -249,9 +268,10 @@ impl RushApp {
         let ease = ease_out(self.panel_anim).clamp(0.0, 1.0);
         let open = self.panel_anim >= 0.999;
 
+        let width = self.panel_open_width.clamp(320.0, 760.0);
         let mut panel = egui::SidePanel::right("extras")
             .show_separator_line(false)
-            .width_range(320.0..=1200.0)
+            .resizable(false)
             .frame(
                 egui::Frame::NONE
                     .fill(theme::BG)
@@ -263,11 +283,10 @@ impl RushApp {
                     }),
             );
         if open {
-            panel = panel.resizable(true).default_width(self.panel_open_width);
+            // Pin the width ourselves; content must never feed back into it.
+            panel = panel.exact_width(width);
         } else {
-            panel = panel
-                .resizable(false)
-                .exact_width((self.panel_open_width * ease).max(1.0));
+            panel = panel.exact_width((width * ease).max(1.0));
         }
         let response = panel.show(ctx, |ui| {
             egui::Frame::NONE
@@ -431,8 +450,29 @@ impl RushApp {
                     }
                 });
         });
+        let _ = response;
         if open {
-            self.panel_open_width = response.response.rect.width();
+            // Custom resize edge (left edge of the right panel). Only an actual
+            // pointer drag changes the width; hover/repaint cannot grow it.
+            let screen_right = ctx.screen_rect().right();
+            let edge = screen_right - width;
+            let pointer = ctx.pointer_latest_pos();
+            let down = ctx.input(|i| i.pointer.primary_down());
+            let near = pointer.is_some_and(|p| (p.x - edge).abs() <= 8.0);
+            if self.panel_resize_active {
+                if down {
+                    if let Some(p) = pointer {
+                        self.panel_open_width = (screen_right - p.x).clamp(320.0, 760.0);
+                    }
+                } else {
+                    self.panel_resize_active = false;
+                }
+            } else if down && near {
+                self.panel_resize_active = true;
+            }
+            if near || self.panel_resize_active {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
         }
     }
 

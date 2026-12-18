@@ -1039,6 +1039,10 @@ pub struct RushApp {
 
     /// Side-panel slide animation: 0 = hidden, 1 = fully open.
     panel_anim: f32,
+    /// Whether the user is dragging the right panel's edge (custom resize).
+    panel_resize_active: bool,
+    /// Whether the user is dragging the left chat panel's edge.
+    chat_resize_active: bool,
     /// The panel width when fully open (tracks the user's resize).
     panel_open_width: f32,
     /// When set, the panel snaps instead of animating.
