@@ -1,17 +1,17 @@
-//! SQLite-backed session store (replaces the append-only JSONL log as the
-//! primary persistence backend).
+//! SQLite-backed session store — the **only** session persistence backend.
 //!
-//! Why: the JSONL log appends a **full session snapshot per save** and replays
-//! the whole file on load. SQLite gives one row per session (O(new) writes),
-//! atomic/transactional saves (safe with a GUI + daemon sharing the file), and
-//! an **FTS5 index** for full-text search instead of scanning every message.
+//! Why SQLite: one row per session (O(new) writes), atomic/transactional saves
+//! (safe with a GUI + daemon sharing the file), and an **FTS5 index** for
+//! full-text search instead of scanning every message.
 //!
 //! The schema:
-//!   `sessions(id, project_id, title, updated_ms, message_count, data)`
+//!   `sessions(id, project_id, title, updated_ms, created_ms, model,
+//!   message_count, data)`
 //!     - `data` is the full `Session` JSON (so load is loss-free).
 //!   `messages_fts(session_id, text)` — an FTS5 table of message text.
 //!
-//! Legacy `<project>.jsonl` / `<project>.json` files are migrated on first load.
+//! The old `<project>.jsonl` / `<project>.json` logs were removed in v1.0;
+//! anything still on disk is ignored.
 
 use std::path::{Path, PathBuf};
 
@@ -222,15 +222,6 @@ impl SessionDb {
             }
         }
         out
-    }
-
-    /// Best-effort bulk insert (migration / import).
-    pub fn insert_all<'a>(&self, sessions: impl IntoIterator<Item = &'a Session>) {
-        for session in sessions {
-            if let Err(err) = self.upsert(session) {
-                tracing::warn!(error = %err, "session db upsert failed");
-            }
-        }
     }
 }
 

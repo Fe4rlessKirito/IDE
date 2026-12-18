@@ -19,46 +19,12 @@ use tokio::sync::Mutex;
 mod session_db;
 use session_db::SessionDb;
 
-/// Load a project's session **metadata** without a `Core` instance, so a
-/// frontend can do it on a worker thread. Opens the SQLite store, migrates a
-/// legacy JSONL/JSON log on first load, and returns metadata-only rows. The
-/// running `Core` re-reads the same store, so this is safe alongside it (WAL).
+/// Load a project's session metadata without a `Core` instance, so a
+/// frontend can do it on a worker thread. SQLite is the only session store.
 pub fn load_sessions_snapshot(sessions_root: &Path, project_id: ProjectId) -> Vec<Session> {
-    fn legacy_sessions(sessions_root: &Path, project_id: ProjectId) -> Vec<Session> {
-        let log = sessions_root.join(format!("{project_id}.jsonl"));
-        if log.exists() {
-            return replay_log(&log);
-        }
-        std::fs::read_to_string(sessions_root.join(format!("{project_id}.json")))
-            .ok()
-            .and_then(|text| {
-                serde_json::from_str::<Vec<Session>>(text.trim_start_matches('\u{feff}')).ok()
-            })
-            .unwrap_or_default()
-    }
-
-    if let Ok(db) = SessionDb::open(sessions_root) {
-        let mut sessions = db.load_meta(project_id);
-        if sessions.is_empty() {
-            let fallback = legacy_sessions(sessions_root, project_id);
-            if !fallback.is_empty() {
-                db.insert_all(&fallback);
-                for path in [
-                    sessions_root.join(format!("{project_id}.jsonl")),
-                    sessions_root.join(format!("{project_id}.json")),
-                ] {
-                    if path.exists() {
-                        let mut dest = path.clone().into_os_string();
-                        dest.push(".migrated");
-                        let _ = std::fs::rename(&path, PathBuf::from(dest));
-                    }
-                }
-                sessions = fallback;
-            }
-        }
-        return sessions;
-    }
-    legacy_sessions(sessions_root, project_id)
+    SessionDb::open(sessions_root)
+        .map(|db| db.load_meta(project_id))
+        .unwrap_or_default()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -82,7 +48,7 @@ pub struct Core {
     tools: Arc<ToolRegistry>,
     sessions: HashMap<ProjectId, Vec<Session>>,
     sessions_root: PathBuf,
-    /// SQLite-backed session store; `None` falls back to the legacy JSONL log.
+    /// SQLite-backed session store. `None` only when the database cannot open.
     /// Wrapped in a `Mutex` because `rusqlite::Connection` is `Send` but not
     /// `Sync`, and `Core` is shared across the daemon's async tasks.
     session_db: Option<std::sync::Mutex<SessionDb>>,
@@ -262,24 +228,15 @@ impl Core {
     }
 
     pub fn from_config_with_root(config: Config, sessions_root: PathBuf) -> Self {
-        Self::build(config, sessions_root, true)
+        Self::build(config, sessions_root)
     }
 
-    /// Legacy JSONL backend only (no SQLite) — used by the log-behaviour tests.
-    pub fn from_config_with_root_jsonl(config: Config, sessions_root: PathBuf) -> Self {
-        Self::build(config, sessions_root, false)
-    }
-
-    fn build(config: Config, sessions_root: PathBuf, use_db: bool) -> Self {
+    fn build(config: Config, sessions_root: PathBuf) -> Self {
         let (registry, providers) = Self::build_providers(&config);
         let skills = SkillSet::discover(&config.skills_dirs);
-        let session_db = if use_db {
-            SessionDb::open(&sessions_root)
-                .ok()
-                .map(std::sync::Mutex::new)
-        } else {
-            None
-        };
+        let session_db = SessionDb::open(&sessions_root)
+            .ok()
+            .map(std::sync::Mutex::new);
 
         Self {
             config,
@@ -439,130 +396,26 @@ impl Core {
         id
     }
 
-    /// Append-only session log for a project: one JSON `Session` per line.
-    fn session_log(&self, project_id: ProjectId) -> PathBuf {
-        self.sessions_root.join(format!("{project_id}.jsonl"))
-    }
-
-    /// The legacy whole-array file, migrated into the log on first load.
-    fn legacy_session_file(&self, project_id: ProjectId) -> PathBuf {
-        self.sessions_root.join(format!("{project_id}.json"))
-    }
-
-    /// Load persisted sessions for a project. Uses the SQLite store when present
-    /// (migrating a legacy JSONL log / JSON array on first load), else replays the
-    /// append-only log.
+    /// Load persisted session metadata for a project from SQLite.
     pub fn load_sessions(&mut self, project_id: ProjectId) {
-        if let Some(db) = &self.session_db {
-            let (loaded, migrated) = if let Ok(db) = db.lock() {
-                let mut sessions = db.load_meta(project_id);
-                let mut migrated = false;
-                if sessions.is_empty() {
-                    let legacy = self.read_legacy_sessions(project_id);
-                    if !legacy.is_empty() {
-                        db.insert_all(&legacy);
-                        sessions = legacy;
-                        migrated = true;
-                    }
-                }
-                (Some(sessions), migrated)
-            } else {
-                (None, false)
-            };
-            if let Some(sessions) = loaded {
-                if migrated {
-                    self.retire_legacy_files(project_id);
-                }
-                self.sessions.insert(project_id, sessions);
-                return;
-            }
-        }
-
-        let log = self.session_log(project_id);
-        let sessions = if log.exists() {
-            replay_log(&log)
-        } else {
-            let legacy = self.legacy_session_file(project_id);
-            let sessions = std::fs::read_to_string(&legacy)
-                .ok()
-                .and_then(|text| {
-                    serde_json::from_str::<Vec<Session>>(text.trim_start_matches('\u{feff}')).ok()
-                })
-                .unwrap_or_default();
-            if legacy.exists() {
-                if let Err(err) = rewrite_log(&log, &sessions) {
-                    tracing::warn!(error = %err, "failed to migrate session log");
-                } else {
-                    let _ = std::fs::remove_file(&legacy);
-                }
-            }
-            sessions
-        };
+        let sessions = self
+            .session_db
+            .as_ref()
+            .and_then(|db| db.lock().ok().map(|db| db.load_meta(project_id)))
+            .unwrap_or_default();
         self.sessions.insert(project_id, sessions);
     }
 
-    /// Sessions from a legacy `.jsonl` log or `.json` array (for DB migration).
-    fn read_legacy_sessions(&self, project_id: ProjectId) -> Vec<Session> {
-        let log = self.session_log(project_id);
-        if log.exists() {
-            return replay_log(&log);
-        }
-        let legacy = self.legacy_session_file(project_id);
-        std::fs::read_to_string(&legacy)
-            .ok()
-            .and_then(|text| {
-                serde_json::from_str::<Vec<Session>>(text.trim_start_matches('\u{feff}')).ok()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Rename migrated legacy files so they aren't imported twice.
-    fn retire_legacy_files(&self, project_id: ProjectId) {
-        for path in [
-            self.session_log(project_id),
-            self.legacy_session_file(project_id),
-        ] {
-            if path.exists() {
-                let mut dest = path.clone().into_os_string();
-                dest.push(".migrated");
-                let _ = std::fs::rename(&path, PathBuf::from(dest));
-            }
-        }
-    }
-
-    /// Persist one session snapshot (SQLite upsert, or append to the log).
+    /// Persist one session snapshot to SQLite.
     fn append_session(&self, session: &Session) -> ide_core::Result<()> {
-        if let Some(db) = &self.session_db {
-            let db = db
-                .lock()
-                .map_err(|_| ide_core::CoreError::other("session db lock poisoned"))?;
-            return db
-                .upsert(session)
-                .map_err(|err| ide_core::CoreError::other(format!("session db: {err}")));
-        }
-
-        use std::io::Write;
-        std::fs::create_dir_all(&self.sessions_root)?;
-        let path = self.session_log(session.project_id);
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        serde_json::to_writer(&mut file, session)?;
-        file.write_all(b"\n")?;
-        file.flush()?;
-
-        let live = self
-            .sessions
-            .get(&session.project_id)
-            .map(Vec::len)
-            .unwrap_or(0);
-        if log_line_count(&path) > (live.max(8) * 4).max(64) {
-            if let Some(sessions) = self.sessions.get(&session.project_id) {
-                let _ = rewrite_log(&path, sessions);
-            }
-        }
-        Ok(())
+        let Some(db) = &self.session_db else {
+            return Err(ide_core::CoreError::other("session store unavailable"));
+        };
+        let db = db
+            .lock()
+            .map_err(|_| ide_core::CoreError::other("session db lock poisoned"))?;
+        db.upsert(session)
+            .map_err(|err| ide_core::CoreError::other(format!("session db: {err}")))
     }
 
     pub fn create_session(&mut self, project_id: ProjectId, title: impl Into<String>) -> Session {
@@ -898,48 +751,6 @@ pub struct AccountStatus {
     pub failures: u32,
 }
 
-/// Replay an append-only JSONL session log into a list (last write per id wins,
-/// first-seen order kept). Corrupt lines are skipped, not fatal.
-fn replay_log(path: &Path) -> Vec<Session> {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let mut out: Vec<Session> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        match serde_json::from_str::<Session>(line) {
-            Ok(session) => match out.iter_mut().find(|existing| existing.id == session.id) {
-                Some(existing) => *existing = session,
-                None => out.push(session),
-            },
-            Err(err) => tracing::warn!(error = %err, "skipping corrupt session log line"),
-        }
-    }
-    out
-}
-
-/// Rewrite a session log as one line per session (used for compaction/migration).
-fn rewrite_log(path: &Path, sessions: &[Session]) -> std::io::Result<()> {
-    let mut text = String::new();
-    for session in sessions {
-        let line = serde_json::to_string(session)
-            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-        text.push_str(&line);
-        text.push('\n');
-    }
-    std::fs::write(path, text)
-}
-
-/// Non-empty line count of a session log.
-fn log_line_count(path: &Path) -> usize {
-    std::fs::read_to_string(path)
-        .map(|text| text.lines().filter(|line| !line.trim().is_empty()).count())
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -955,84 +766,6 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
-    }
-
-    #[test]
-    fn session_log_replays_into_a_fresh_core() {
-        let root = temp_root("replay");
-        let project = ProjectId::new();
-        {
-            let mut core = Core::from_config_with_root(Config::default(), root.clone());
-            let session = core.create_session(project, "hello");
-            core.save_messages(
-                project,
-                session.id,
-                vec![ide_core::Message::user("hi there")],
-            )
-            .unwrap();
-        }
-        let mut reloaded = Core::from_config_with_root(Config::default(), root.clone());
-        reloaded.load_sessions(project);
-        let sessions = reloaded.sessions(project);
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].title, "hello");
-        // Sessions load lazily: the list is metadata-only; open for messages.
-        assert!(sessions[0].messages.is_empty());
-        let full = reloaded
-            .open_session(project, sessions[0].id)
-            .expect("open");
-        assert_eq!(full.messages.len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn migrates_a_legacy_json_array() {
-        let root = temp_root("migrate");
-        std::fs::create_dir_all(&root).unwrap();
-        let project = ProjectId::new();
-        let legacy = root.join(format!("{project}.json"));
-        let sessions = vec![ide_core::Session::new(project, "legacy")];
-        std::fs::write(&legacy, serde_json::to_string(&sessions).unwrap()).unwrap();
-
-        let mut core = Core::from_config_with_root_jsonl(Config::default(), root.clone());
-        core.load_sessions(project);
-        assert_eq!(core.sessions(project).len(), 1);
-        assert!(root.join(format!("{project}.jsonl")).exists());
-        assert!(!legacy.exists(), "legacy file should be migrated away");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn compacts_a_long_log() {
-        let root = temp_root("compact");
-        let project = ProjectId::new();
-        let session = {
-            let mut core = Core::from_config_with_root_jsonl(Config::default(), root.clone());
-            let session = core.create_session(project, "s");
-            for i in 0..100 {
-                core.save_messages(
-                    project,
-                    session.id,
-                    vec![ide_core::Message::user(format!("m{i}"))],
-                )
-                .unwrap();
-            }
-            session
-        };
-        let log = root.join(format!("{project}.jsonl"));
-        assert!(
-            log_line_count(&log) <= 65,
-            "log grew unbounded: {} lines",
-            log_line_count(&log)
-        );
-
-        let mut reloaded = Core::from_config_with_root_jsonl(Config::default(), root.clone());
-        reloaded.load_sessions(project);
-        let sessions = reloaded.sessions(project);
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].id, session.id);
-        assert_eq!(sessions[0].messages[0].text_content(), "m99");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1089,32 +822,6 @@ mod tests {
         assert_eq!(sessions[0].title, "Snapshot me");
         // Another project (or an empty store) yields nothing.
         assert!(load_sessions_snapshot(&root, ProjectId::new()).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sqlite_migrates_a_legacy_jsonl_log() {
-        let root = temp_root("sqlite-migrate");
-        std::fs::create_dir_all(&root).unwrap();
-        let project = ProjectId::new();
-        let session = {
-            let mut s = ide_core::Session::new(project, "legacy log");
-            s.set_messages(vec![ide_core::Message::user("migrated message")]);
-            s
-        };
-        let log = root.join(format!("{project}.jsonl"));
-        std::fs::write(
-            &log,
-            format!("{}\n", serde_json::to_string(&session).unwrap()),
-        )
-        .unwrap();
-
-        let mut core = Core::from_config_with_root(Config::default(), root.clone());
-        core.load_sessions(project);
-        assert_eq!(core.sessions(project).len(), 1);
-        assert!(root.join("sessions.db").exists());
-        assert!(!log.exists(), "the legacy log is renamed after migration");
-        assert_eq!(core.search_sessions(project, "migrated").len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
