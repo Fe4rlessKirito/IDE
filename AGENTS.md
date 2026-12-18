@@ -256,18 +256,16 @@ CI's perf gate is the authoritative check.
   toggle). With consent it uses the signed-in `gh` CLI (`gh api user` for
   identity, `gh repo view --web` to open the repo); without consent the GitHub
   button just opens the public web page. Local git status/diff is unchanged.
-- **Browser tab embeds the Brave browser window** (`app/browser.rs`): Rush draws
-  **no browser chrome at all** — no icon/heading row, no URL bar, no
-  back/forward/reload/home controls. Brave is launched in the background with
-  `--new-window --search-engine-provider=google <BROWSER_HOME>` (Google as the
-  search engine), its top-level `Chrome_WidgetWin_1` window is detected, then
-  **reparented** as a `WS_CHILD` of the eframe window and resized every frame to
-  the panel's content rect (physical pixels; `window_hwnd` from
-  `CreationContext`). Brave therefore owns its own tabs, address bar and search.
-  Opening the tab auto-loads Google; the window is hidden whenever the tab is
-  not the visible surface or a modal/palette/image preview covers the UI. If
-  Brave is not installed, the tab falls back to an in-process WebView2 page
-  (`wry`, Windows) with the same no-chrome layout.
+- **Browser tab is a chrome-less WebView2 page** (`wry` child HWND in
+  `app/browser.rs`, Windows): Rush draws **no browser chrome at all** — no
+  icon/heading row, no URL bar, no back/forward/reload/home controls, no tabs.
+  The native view fills the right panel's content rect **edge to edge** and is
+  created lazily on the first navigation. Opening the tab auto-loads Google
+  (`BROWSER_HOME`); non-URL input still maps to Google search
+  (`browser_target`). The view is hidden whenever the tab/panel is not the
+  visible surface or a modal/palette/image preview covers the UI, and its
+  bounds are pushed to the native window **only when the rect changes** (a
+  per-frame `set_bounds` made the view flash on every mouse move).
 - **Terminal tab** spawns PowerShell through a PTY without probing it first (the
   old `powershell -Command exit` probe blocked the UI), polls output at ~20 fps,
   and focuses its own widget on click (auto-focus when opened), so typing works

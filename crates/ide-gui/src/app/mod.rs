@@ -1016,10 +1016,6 @@ pub struct RushApp {
     browser_started: bool,
     /// The native WebView2 child, created lazily on the first navigation.
     browser: Option<BrowserView>,
-    /// A reparented Brave window (preferred over WebView2 when installed).
-    brave: Option<BraveView>,
-    /// Background Brave-window detection result.
-    brave_rx: Option<Receiver<Option<BraveView>>>,
     /// Navigation events from wry's thread.
     browser_nav_rx: Option<Receiver<BrowserNav>>,
     /// The eframe parent HWND (Windows only), for the child webview.

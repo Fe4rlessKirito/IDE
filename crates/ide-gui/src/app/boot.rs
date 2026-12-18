@@ -278,8 +278,6 @@ impl RushApp {
             browser_url: String::new(),
             browser_started: false,
             browser: None,
-            brave: None,
-            brave_rx: None,
             browser_nav_rx: None,
             window_hwnd,
             show_extras: true,

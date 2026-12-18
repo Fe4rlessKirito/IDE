@@ -42,13 +42,11 @@
 
 ### Added
 
-- **Browser tab embeds Brave with its own UI** — Rush no longer draws any
-  browser chrome (icon, heading, URL bar, back/forward/reload/home controls,
-  Recent list). The Brave browser window is spawned with Google as its search
-  engine (`--search-engine-provider=google`) and **reparented into the right
-  panel**, so Brave's own tabs, address bar and search handle navigation.
-  Opening the tab auto-loads Google; WebView2 is the fallback when Brave is not
-  installed (also chrome-less).
+- **Browser tab is a full-bleed, chrome-less WebView2 page** — Rush draws no
+  browser chrome (no icon/heading, URL bar, controls or tabs); the page fills
+  the right panel edge to edge and opening the tab auto-loads Google. The
+  native view's bounds are only pushed when the rect actually changes, so it
+  no longer flashes on mouse movement.
 - **The right panel no longer force-opens when a file opens** — clicking a
   file/agent tool target only reveals it in the Explorer if the tools panel is
   already open; the panel stays closed otherwise.
