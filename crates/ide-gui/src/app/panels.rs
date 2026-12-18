@@ -290,6 +290,7 @@ impl RushApp {
                                 .clicked()
                             {
                                 self.show_extras = false;
+                                self.hide_browser();
                             }
                             // The "+" stays on the same row, next to it.
                             if icons::icon_button(ui, icons::Icon::Plus, 22.0, theme::MUTED)
@@ -390,6 +391,9 @@ impl RushApp {
                             }
                         });
                     });
+                    if self.active_tool_tab() != Some(SidebarTab::Browser) {
+                        self.hide_browser();
+                    }
                     ui.add_space(8.0);
                     let active_tab = self.active_tool_tab_data();
                     match active_tab.as_ref().map(|tab| tab.kind) {

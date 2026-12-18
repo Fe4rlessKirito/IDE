@@ -21,6 +21,8 @@ impl eframe::App for RushApp {
                 let _ = std::fs::write(path, ms.to_string());
             }
         }
+        self.poll_browser();
+        self.sync_browser_visibility();
         self.poll_agent();
         self.poll_project_load();
         self.poll_git();

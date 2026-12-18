@@ -41,6 +41,7 @@ use ide_terminal::Terminal;
 
 mod agent;
 mod boot;
+mod browser;
 mod chat;
 mod composer;
 mod demo;
@@ -69,8 +70,8 @@ mod transcript;
 mod update;
 mod widgets;
 use self::{
-    demo::*, format::*, fs::*, images::*, keys::*, terminal_style::*, text::*, transcript::*,
-    widgets::*,
+    browser::*, demo::*, format::*, fs::*, images::*, keys::*, terminal_style::*, text::*,
+    transcript::*, widgets::*,
 };
 #[cfg(test)]
 mod tests;
@@ -1009,9 +1010,17 @@ pub struct RushApp {
     terminal_focus: bool,
     /// The terminal's focusable id, so the global accent ring can skip it.
     terminal_input_id: Option<egui::Id>,
-    /// The Browser tab's last URL (opened in the default browser).
+    /// The Browser tab's current URL and recent list.
     browser_url: String,
     browser_history: Vec<String>,
+    /// Whether the tab should show the embedded page (vs the start page).
+    browser_started: bool,
+    /// The native WebView2 child, created lazily on the first navigation.
+    browser: Option<BrowserView>,
+    /// Navigation events from wry's thread.
+    browser_nav_rx: Option<Receiver<BrowserNav>>,
+    /// The eframe parent HWND (Windows only), for the child webview.
+    window_hwnd: Option<isize>,
     /// Whether the right-hand "extras" panel (tools) is expanded.
     show_extras: bool,
     terminal_scroll: usize,

@@ -81,6 +81,7 @@ egui = "0.31"
 egui-wgpu = "0.31"
 raw-window-handle = "0.6"
 rfd = "0.15"
+wry = "0.58"
 
 [profile.dev]
 opt-level = 1

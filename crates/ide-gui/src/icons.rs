@@ -28,6 +28,7 @@ pub enum Icon {
     Plus,
     ArrowUp,
     ArrowLeft,
+    ArrowRight,
     Stop,
     Close,
     Refresh,
@@ -123,11 +124,12 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 95] = [
+    pub const ALL: [Icon; 96] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
         Icon::ArrowLeft,
+        Icon::ArrowRight,
         Icon::Stop,
         Icon::Close,
         Icon::Refresh,
@@ -228,6 +230,7 @@ impl Icon {
             Icon::Plus => "plus",
             Icon::ArrowUp => "arrow-up",
             Icon::ArrowLeft => "arrow-left",
+            Icon::ArrowRight => "arrow-right",
             Icon::Stop => "stop",
             Icon::Close => "close",
             Icon::Refresh => "refresh",
@@ -331,6 +334,7 @@ impl Icon {
             Icon::Plus => "Add",
             Icon::ArrowUp => "Send",
             Icon::ArrowLeft => "Back",
+            Icon::ArrowRight => "Forward",
             Icon::Stop => "Stop",
             Icon::Close => "Close",
             Icon::Refresh => "Refresh",
@@ -656,6 +660,10 @@ fn primitives(icon: Icon) -> Vec<Prim> {
         Icon::ArrowLeft => vec![
             Stroke(vec![(19.5, 12.0), (5.0, 12.0)], false),
             Stroke(vec![(11.5, 5.5), (5.0, 12.0), (11.5, 18.5)], false),
+        ],
+        Icon::ArrowRight => vec![
+            Stroke(vec![(4.5, 12.0), (19.0, 12.0)], false),
+            Stroke(vec![(12.5, 5.5), (19.0, 12.0), (12.5, 18.5)], false),
         ],
         Icon::Stop => vec![Fill(rect(6.0, 6.0, 18.0, 18.0))],
         Icon::Close => vec![

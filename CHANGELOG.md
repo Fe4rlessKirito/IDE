@@ -42,6 +42,13 @@
 
 ### Added
 
+- **Embedded Browser tab** — the Browser now renders pages inside the right
+  panel via WebView2 (`wry`, Windows), with back/forward/reload/home controls,
+  an address bar (http/https), a start page with local-server shortcuts and
+  Recent URLs, address updates as you navigate links/redirects, and
+  `target=_blank` redirected into the same view. The native view is hidden
+  whenever the tab is not visible or a modal/palette/image preview covers the
+  UI, and "Open externally" remains available.
 - **Read-only text previews in the right panel** — clicking a readable non-code
   file (Markdown, logs, config, data, diffs, …) in agent chat opens a wrapped,
   selectable **Reader** tab in the right side panel instead of the editor; code

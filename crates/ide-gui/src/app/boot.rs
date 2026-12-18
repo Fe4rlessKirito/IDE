@@ -11,6 +11,22 @@ impl RushApp {
         theme::apply(&cc.egui_ctx);
         tracing::info!(ms = t0.elapsed().as_millis() as u64, "startup: theme");
         round_window_corners(cc);
+        let window_hwnd = {
+            #[cfg(windows)]
+            {
+                use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+                cc.window_handle()
+                    .ok()
+                    .and_then(|handle| match handle.as_raw() {
+                        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+                        _ => None,
+                    })
+            }
+            #[cfg(not(windows))]
+            {
+                None
+            }
+        };
 
         let core = {
             // In daemon mode the daemon owns providers, so the GUI boots a thin
@@ -261,6 +277,10 @@ impl RushApp {
             terminal_input_id: None,
             browser_url: String::new(),
             browser_history: Vec::new(),
+            browser_started: false,
+            browser: None,
+            browser_nav_rx: None,
+            window_hwnd,
             show_extras: true,
             terminal_scroll: 0,
             plan: Vec::new(),
@@ -713,7 +733,11 @@ impl RushApp {
         }
         if std::env::var_os("RUSH_DEMO_BROWSER").is_some() {
             app.open_tool_tab(SidebarTab::Browser);
-            app.browser_url = "localhost:5173".into();
+            if let Ok(url) = std::env::var("RUSH_BROWSER_URL") {
+                app.browser_navigate(&url);
+            } else {
+                app.browser_url = "localhost:5173".into();
+            }
         }
         if std::env::var_os("RUSH_DEMO_DIFF").is_some() {
             app.open_tool_tab(SidebarTab::Review);
