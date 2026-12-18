@@ -60,14 +60,6 @@ impl Cursor {
             self.clamp(buffer);
         }
     }
-
-    pub fn move_line_start(&mut self) {
-        self.col = 0;
-    }
-
-    pub fn move_line_end(&mut self, buffer: &TextBuffer) {
-        self.col = buffer.line_len(self.line);
-    }
 }
 
 /// An anchor plus a moving head. The normalized range is in character indices.

@@ -74,6 +74,14 @@
 
 ### Removed
 
+- **Dead public helpers** — deleted unused APIs found by a workspace-wide
+  reference scan: `Core::{provider_runtime, add_account, remove_account,
+  install_tools}`; `FoldConfig::with_percentages`; `McpToolAdapter::tool_name`;
+  `TextBuffer::{save_as, set_path, can_undo, can_redo, insert_char}`;
+  `Cursor::{move_line_start, move_line_end}`; `MultiCursor::set_primary`;
+  `crash::write_dump`; `AccountPool::{set_strategy, soonest_available_in}`;
+  `TurnManager::cancel_flag`; `Pty::is_alive`; `Style::is_plain`. No call sites
+  existed in the workspace. `logbuf::len/is_empty` are test-only now.
 - **The egui `TextEdit` editor fallback** — `RUSH_TEXT_EDIT=1` and the
   `custom_editor` switch are gone; the custom rope-backed multi-cursor editor is
   the only editor. `paint_editor_gutter`/the fallback branch were deleted.
@@ -86,6 +94,11 @@
 
 ### Changed
 
+- **Shared row-hover helper** — `app::widgets::row_hover` now owns the animated
+  background/border/cursor used by Home project rows, Home session rows, the
+  settings nav and Home actions, removing four near-identical hover blocks.
+  `background_command` is reused for the daemon spawn/taskkill paths instead of
+  duplicating `CREATE_NO_WINDOW` setup in `boot.rs`.
 - **Home project rows have a soft hover effect** — hover now animates (140 ms)
   from the page background to `PANEL_ALT` with a faint border and a pointing-hand
   cursor, so the row is clearly interactive instead of the old near-invisible

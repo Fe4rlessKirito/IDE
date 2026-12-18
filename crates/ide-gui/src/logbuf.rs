@@ -36,12 +36,12 @@ impl LogBuffer {
         self.lines.lock().unwrap().iter().cloned().collect()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.lines.lock().unwrap().len()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

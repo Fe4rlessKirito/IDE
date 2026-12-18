@@ -175,6 +175,36 @@ pub(super) fn paint_row_hover(ui: &egui::Ui, response: &egui::Response) {
     }
 }
 
+/// Animated hover for full-width list rows (Home projects/sessions, settings
+/// nav, Home actions). Selected rows keep `ELEVATED`; unselected rows fade from
+/// the background to `PANEL_ALT` with a faint border.
+pub(super) fn row_hover(ui: &egui::Ui, response: &egui::Response, selected: bool, radius: u8) {
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("row-hover"), response.hovered(), 0.14);
+    if selected || hover > 0.0 {
+        let fill = if selected {
+            theme::ELEVATED
+        } else {
+            lerp_color(theme::BG, theme::PANEL_ALT, hover)
+        };
+        ui.painter()
+            .rect_filled(response.rect, egui::CornerRadius::same(radius), fill);
+        if !selected {
+            let stroke = lerp_color(theme::BG, theme::BORDER, 0.85 * hover);
+            ui.painter().rect_stroke(
+                response.rect,
+                egui::CornerRadius::same(radius),
+                egui::Stroke::new(1.0_f32, stroke),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
 pub(super) fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
     let t = t.clamp(0.0, 1.0);
     egui::Color32::from_rgb(
@@ -624,17 +654,7 @@ pub(super) fn home_action(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> 
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     let hovered = response.hovered();
-    if hovered {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(7), theme::PANEL_ALT);
-        ui.painter().rect_stroke(
-            rect,
-            egui::CornerRadius::same(7),
-            egui::Stroke::new(1.0_f32, theme::BORDER),
-            egui::StrokeKind::Inside,
-        );
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
+    row_hover(ui, &response, false, 7);
     icons::paint(
         ui.painter(),
         egui::pos2(rect.left() + 14.0, rect.center().y),
@@ -727,26 +747,7 @@ pub(super) fn settings_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) 
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
     let hovered = response.hovered();
-    let bg = if selected {
-        theme::ELEVATED
-    } else if hovered {
-        theme::PANEL_ALT
-    } else {
-        egui::Color32::TRANSPARENT
-    };
-    if bg != egui::Color32::TRANSPARENT {
-        ui.painter()
-            .rect_filled(rect, egui::CornerRadius::same(7), bg);
-    }
-    if hovered {
-        ui.painter().rect_stroke(
-            rect,
-            egui::CornerRadius::same(7),
-            egui::Stroke::new(1.0_f32, theme::BORDER),
-            egui::StrokeKind::Inside,
-        );
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
+    row_hover(ui, &response, selected, 7);
     ui.painter().text(
         egui::pos2(rect.left() + 14.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
@@ -762,7 +763,7 @@ pub(super) fn settings_nav_item(ui: &mut egui::Ui, label: &str, selected: bool) 
 }
 
 /// Spawn a console tool without showing a console window on Windows.
-pub(super) fn background_command(program: &str) -> std::process::Command {
+pub(super) fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     #[cfg(windows)]
     {

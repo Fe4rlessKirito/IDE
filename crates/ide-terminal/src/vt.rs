@@ -31,11 +31,7 @@ pub struct Style {
     pub inverse: bool,
 }
 
-impl Style {
-    pub fn is_plain(&self) -> bool {
-        *self == Style::default()
-    }
-}
+impl Style {}
 
 /// One character cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

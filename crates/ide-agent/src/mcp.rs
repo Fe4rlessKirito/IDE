@@ -29,10 +29,6 @@ impl McpToolAdapter {
     pub fn server(&self) -> &str {
         &self.server
     }
-
-    pub fn tool_name(&self) -> &str {
-        &self.tool.name
-    }
 }
 
 #[async_trait]

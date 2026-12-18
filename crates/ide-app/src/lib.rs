@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ide_agent::{Agent, ToolRegistry};
-use ide_core::config::{AccountConfig, Config, McpServerConfig, ProviderConfig};
+use ide_core::config::{Config, McpServerConfig, ProviderConfig};
 use ide_core::ids::{ProjectId, SessionId};
 use ide_core::session::Session;
 use ide_provider::{AccountPool, Credentials, ProviderRegistry, RotatingProvider};
@@ -304,10 +304,6 @@ impl Core {
         self.config.provider(id)
     }
 
-    pub fn provider_runtime(&self, id: &str) -> Option<&ProviderRuntime> {
-        self.providers.get(id)
-    }
-
     /// The provider client, for connectivity probes.
     pub fn provider_client(&self, id: &str) -> Option<Arc<dyn ide_provider::Provider>> {
         self.registry.get(id)
@@ -323,33 +319,6 @@ impl Core {
             api_key: account.api_key.clone(),
             base_url: account.base_url.clone(),
         })
-    }
-
-    /// Add an account to a provider and rebuild its pool.
-    pub fn add_account(&mut self, provider_id: &str, account: AccountConfig) -> bool {
-        {
-            let Some(provider) = self.config.provider_mut(provider_id) else {
-                return false;
-            };
-            provider.accounts.push(account);
-        }
-        self.reload_providers();
-        true
-    }
-
-    /// Remove an account by index and rebuild the pool.
-    pub fn remove_account(&mut self, provider_id: &str, index: usize) -> bool {
-        {
-            let Some(provider) = self.config.provider_mut(provider_id) else {
-                return false;
-            };
-            if index >= provider.accounts.len() {
-                return false;
-            }
-            provider.accounts.remove(index);
-        }
-        self.reload_providers();
-        true
     }
 
     pub fn mcp_servers(&self) -> &[McpServerConfig] {
@@ -666,11 +635,6 @@ impl Core {
                 }
             })
             .collect()
-    }
-
-    /// Replace the tool registry with built-ins plus freshly connected MCP tools.
-    pub fn install_tools(&mut self, adapters: Vec<Arc<dyn ide_agent::Tool>>) {
-        self.install_mcp(adapters, None);
     }
 
     /// Replace the tool registry with built-ins, the directly-injected MCP

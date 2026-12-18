@@ -92,14 +92,7 @@ impl Default for FoldConfig {
     }
 }
 
-impl FoldConfig {
-    /// Clamp user-supplied percentages to a sane range.
-    pub fn with_percentages(mut self, trigger_pct: u64, target_pct: u64) -> Self {
-        self.trigger_pct = trigger_pct.clamp(50, 97);
-        self.target_pct = target_pct.clamp(1, self.trigger_pct);
-        self
-    }
-}
+impl FoldConfig {}
 
 pub struct Agent {
     provider: Arc<RotatingProvider>,

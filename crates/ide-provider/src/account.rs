@@ -111,10 +111,6 @@ impl AccountPool {
         self.strategy
     }
 
-    pub fn set_strategy(&mut self, strategy: RotationStrategy) {
-        self.strategy = strategy;
-    }
-
     /// Pick the next account index to use, or `None` if every account is cooling
     /// down. Callers may force an attempt anyway with `acquire_any`.
     pub fn acquire(&mut self) -> Option<usize> {
@@ -239,15 +235,6 @@ impl AccountPool {
                 self.sticky = None;
             }
         }
-    }
-
-    /// Seconds until the soonest account leaves cooldown, if any.
-    pub fn soonest_available_in(&self) -> Option<Duration> {
-        let now = Instant::now();
-        self.health
-            .iter()
-            .filter_map(|h| h.cooldown_remaining(now))
-            .min()
     }
 }
 

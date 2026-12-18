@@ -2,6 +2,7 @@
 
 use super::settings::spawn_mcp_connect;
 use super::update::round_window_corners;
+use super::widgets::background_command;
 use super::*;
 
 impl RushApp {
@@ -904,18 +905,12 @@ impl RushApp {
             tracing::warn!(path = %exe.display(), "rushd not found next to the GUI");
             return None;
         }
-        let mut command = std::process::Command::new(&exe);
+        // `rushd` is a background service: never pop a console window.
+        let mut command = background_command(&exe);
         command
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        // `rushd` is a background service: never pop a console window.
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
         match command.spawn() {
             Ok(_child) => tracing::info!(path = %exe.display(), "spawned rushd"),
             Err(err) => {
@@ -937,18 +932,12 @@ impl RushApp {
         }
         self.daemon_client = None;
         #[cfg(windows)]
-        let _ = {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let mut command = std::process::Command::new("taskkill");
-            command
-                .args(["/IM", "rushd.exe", "/F"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW)
-                .status()
-        };
+        let _ = background_command("taskkill")
+            .args(["/IM", "rushd.exe", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
         std::thread::sleep(std::time::Duration::from_millis(400));
         self.daemon_client = self.connect_or_spawn_daemon();
         self.daemon = self.daemon_client.is_some();

@@ -26,10 +26,6 @@ impl MultiCursor {
         self.primary
     }
 
-    pub fn set_primary(&mut self, selection: Selection) {
-        self.primary = selection;
-    }
-
     /// Collapse back to a single selection (e.g. on a plain click).
     pub fn reset(&mut self, selection: Selection) {
         self.primary = selection;

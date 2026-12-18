@@ -143,11 +143,6 @@ impl TurnManager {
         !self.done
     }
 
-    /// The cancel flag to hand to the agent (`Agent::with_cancel`).
-    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
-        self.cancel.clone()
-    }
-
     /// The current turn, for a client that just connected.
     pub fn status(&self) -> TurnStatus {
         TurnStatus {

@@ -77,17 +77,8 @@ impl TextBuffer {
         Ok(())
     }
 
-    pub fn save_as(&mut self, path: impl Into<PathBuf>) -> std::io::Result<()> {
-        self.path = Some(path.into());
-        self.save()
-    }
-
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
-    }
-
-    pub fn set_path(&mut self, path: Option<PathBuf>) {
-        self.path = path;
     }
 
     pub fn text(&self) -> String {
@@ -153,14 +144,6 @@ impl TextBuffer {
         self.revision
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
     // ---------------------------------------------------------------------
     // Edits
     // ---------------------------------------------------------------------
@@ -176,11 +159,6 @@ impl TextBuffer {
             removed: String::new(),
             inserted: text.to_string(),
         });
-    }
-
-    pub fn insert_char(&mut self, start: usize, ch: char) {
-        let mut buf = [0u8; 4];
-        self.insert(start, ch.encode_utf8(&mut buf));
     }
 
     pub fn remove(&mut self, start: usize, end: usize) -> String {

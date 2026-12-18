@@ -137,36 +137,7 @@ impl RushApp {
                                     // Soft, animated hover: the row lifts off the
                                     // background and gets a faint border instead
                                     // of the old near-invisible PANEL fill.
-                                    let hover = ui.ctx().animate_bool_with_time(
-                                        ui.id().with(("project-row-hover", project.id)),
-                                        response.hovered(),
-                                        0.14,
-                                    );
-                                    if selected || hover > 0.0 {
-                                        let fill = if selected {
-                                            theme::ELEVATED
-                                        } else {
-                                            lerp_color(theme::BG, theme::PANEL_ALT, hover)
-                                        };
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            egui::CornerRadius::same(7),
-                                            fill,
-                                        );
-                                        if !selected {
-                                            let stroke =
-                                                lerp_color(theme::BG, theme::BORDER, 0.85 * hover);
-                                            ui.painter().rect_stroke(
-                                                rect,
-                                                egui::CornerRadius::same(7),
-                                                egui::Stroke::new(1.0_f32, stroke),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                        }
-                                    }
-                                    if response.hovered() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    }
+                                    row_hover(ui, &response, selected, 7);
                                     letter_badge(
                                         ui.painter(),
                                         egui::pos2(rect.left() + 16.0, rect.center().y),
@@ -290,17 +261,7 @@ impl RushApp {
                                             egui::vec2(ui.available_width(), 34.0),
                                             egui::Sense::click(),
                                         );
-                                        if selected || response.hovered() {
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                egui::CornerRadius::same(7),
-                                                if selected {
-                                                    theme::ELEVATED
-                                                } else {
-                                                    theme::PANEL
-                                                },
-                                            );
-                                        }
+                                        row_hover(ui, &response, selected, 7);
                                         letter_badge(
                                             ui.painter(),
                                             egui::pos2(rect.left() + 16.0, rect.center().y),

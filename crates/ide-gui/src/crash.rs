@@ -18,12 +18,6 @@ pub fn write_dump_in(dir: &Path, payload: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Write a crash dump under the config dir's `crashes/`.
-#[allow(dead_code)]
-pub fn write_dump(payload: &str) -> std::io::Result<PathBuf> {
-    write_dump_in(&ide_core::config::Config::dir().join("crashes"), payload)
-}
-
 /// Install a panic hook that writes dumps under `dir` (then runs the previous
 /// hook).
 pub fn install_hook_in(dir: PathBuf) {

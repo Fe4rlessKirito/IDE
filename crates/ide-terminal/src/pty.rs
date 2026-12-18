@@ -179,10 +179,6 @@ impl Terminal {
         &self.cwd
     }
 
-    pub fn is_alive(&mut self) -> bool {
-        !self.closed && matches!(self.child.try_wait(), Ok(None))
-    }
-
     pub fn kill(&mut self) {
         let _ = self.child.kill();
         self.closed = true;
