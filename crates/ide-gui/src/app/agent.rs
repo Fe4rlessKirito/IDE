@@ -1,3 +1,4 @@
+use super::composer::compose_user_message;
 use super::*;
 
 impl RushApp {

@@ -1,3 +1,5 @@
+use super::settings::spawn_mcp_connect;
+use super::update::round_window_corners;
 use super::*;
 
 impl RushApp {
@@ -1098,5 +1100,17 @@ impl RushApp {
         self.save_config();
         self.refresh_git();
         self.status = format!("opened {}", self.project_path);
+    }
+}
+
+/// Whether to run agent turns in the `rushd` daemon. Defaults on for normal
+/// use; `RUSH_DAEMON=0` forces it off and `RUSH_DAEMON=1` forces it on. The
+/// visual demo harness (`RUSH_DEMO*`) stays in-process for deterministic shots
+/// unless forced on explicitly.
+pub(super) fn daemon_enabled() -> bool {
+    match std::env::var("RUSH_DAEMON").ok().as_deref() {
+        Some("0") | Some("false") | Some("off") => false,
+        Some("1") | Some("true") | Some("on") => true,
+        _ => !std::env::vars().any(|(key, _)| key.starts_with("RUSH_DEMO")),
     }
 }

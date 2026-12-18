@@ -291,3 +291,129 @@ impl eframe::App for RushApp {
         record_frame(self, frame_start, ctx);
     }
 }
+
+/// Record this frame's UI build time and, while the typing/scroll harness is
+/// active, drive continuous repaints and write the latency summary when done.
+pub(super) fn record_frame(app: &mut RushApp, start: Instant, ctx: &egui::Context) {
+    let ms = start.elapsed().as_secs_f32() * 1000.0;
+    if app.frame_ms.len() >= 1200 {
+        app.frame_ms.remove(0);
+    }
+    app.frame_ms.push(ms);
+    if app.typing_frames_left > 0 {
+        match app.typing_mode {
+            1 => {
+                // Simulate typing at a fixed spot: insert then remove a char on
+                // alternating frames, so the line stays short (measuring relayout
+                // cost, not an ever-growing line) while the revision bumps each
+                // frame and the view stays on that line.
+                if let Some(index) = app.active_file {
+                    let pos = match app.typing_pos {
+                        Some(pos) => pos,
+                        None => {
+                            let buffer = &app.files[index].buffer;
+                            let pos = buffer.line_to_char(5000).min(buffer.len_chars());
+                            app.typing_pos = Some(pos);
+                            pos
+                        }
+                    };
+                    let buffer = &mut app.files[index].buffer;
+                    let caret = if app.typing_toggle {
+                        if pos < buffer.len_chars() {
+                            buffer.remove(pos, pos + 1);
+                        }
+                        pos
+                    } else {
+                        buffer.insert(pos, "x");
+                        pos + 1
+                    };
+                    app.typing_toggle = !app.typing_toggle;
+                    if let Some(key) = app.active_scroll_key.clone() {
+                        if let Some(state) = app.editor_states.get_mut(&key) {
+                            state.reset(caret);
+                        }
+                    }
+                }
+            }
+            2 => {
+                if let Some(key) = app.active_scroll_key.clone() {
+                    if let Some(state) = app.editor_states.get_mut(&key) {
+                        state.set_scroll_y(app.active_scroll_y + 40.0);
+                    }
+                }
+            }
+            _ => {}
+        }
+        app.typing_frames_left -= 1;
+        ctx.request_repaint();
+        if app.typing_frames_left == 0 {
+            write_frame_stats(app);
+        }
+    }
+}
+
+/// Write the p50/p95/max frame times (ms) to `<config>/frame_ms.txt`.
+pub(super) fn write_frame_stats(app: &RushApp) {
+    let mut sorted = app.frame_ms.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let pick = |q: f32| -> f32 {
+        if sorted.is_empty() {
+            return 0.0;
+        }
+        let idx = ((sorted.len() as f32 - 1.0) * q).round() as usize;
+        sorted[idx.min(sorted.len() - 1)]
+    };
+    let out = format!(
+        "frames={}\np50={:.2}\np95={:.2}\nmax={:.2}\n",
+        sorted.len(),
+        pick(0.50),
+        pick(0.95),
+        sorted.last().copied().unwrap_or(0.0),
+    );
+    tracing::info!(summary = %out.replace('\n', " "), "frame latency");
+    let path = ide_core::config::Config::dir().join("frame_ms.txt");
+    let _ = std::fs::write(path, out);
+}
+
+/// Ask the desktop window manager to round the window's corners (Windows 11).
+/// A maximized window keeps square corners automatically, so this only shows
+/// while the window is floating.
+pub(super) fn round_window_corners(cc: &eframe::CreationContext<'_>) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        if let Ok(handle) = cc.window_handle() {
+            if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+                dwm_round_corners(win32.hwnd.get());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = cc;
+}
+
+#[cfg(windows)]
+pub(super) fn dwm_round_corners(hwnd: isize) {
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            attribute: u32,
+            value: *const core::ffi::c_void,
+            size: u32,
+        ) -> i32;
+    }
+    // DWMWA_WINDOW_CORNER_PREFERENCE / DWMWCP_ROUND (Windows 11 22000+).
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: u32 = 2;
+    let preference: u32 = DWMWCP_ROUND;
+    // Best-effort: older Windows just returns an error we ignore.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &preference as *const u32 as *const core::ffi::c_void,
+            core::mem::size_of::<u32>() as u32,
+        );
+    }
+}

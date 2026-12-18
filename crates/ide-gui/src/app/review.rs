@@ -614,4 +614,44 @@ impl RushApp {
             self.review_toggle_hunk(file, hunk);
         }
     }
+
+    /// Turn this turn's change ledger into reviewable hunks.
+    /// Restore every file the agent edited this turn to its pre-turn state
+    /// (from the change ledger) and refresh the UI.
+    pub(super) fn revert_agent_changes(&mut self) {
+        let changes = self.change_ledger.snapshot();
+        if changes.is_empty() {
+            self.status = "nothing to revert".into();
+            return;
+        }
+        let mut reverted = 0;
+        for change in &changes {
+            let result = match &change.before {
+                Some(text) => std::fs::write(&change.path, text.as_bytes()),
+                None => std::fs::remove_file(&change.path),
+            };
+            if result.is_ok() {
+                reverted += 1;
+            }
+            let key = path_key(&change.path);
+            if let Some(index) = self
+                .files
+                .iter()
+                .position(|file| path_key(&file.path) == key)
+            {
+                match &change.before {
+                    Some(text) => {
+                        self.files[index].buffer = ide_editor::TextBuffer::from_str(text);
+                        self.files[index].dirty = false;
+                    }
+                    None => self.do_close_file(index),
+                }
+            }
+        }
+        self.change_ledger.clear();
+        self.review.clear();
+        self.refresh_git();
+        self.status = format!("reverted {reverted} file(s)");
+        self.report_success(format!("Reverted {reverted} file(s)"));
+    }
 }
