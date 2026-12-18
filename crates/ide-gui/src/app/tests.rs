@@ -41,6 +41,30 @@ fn text_file_filter_skips_binaries() {
 }
 
 #[test]
+fn code_files_open_in_the_editor_and_text_files_preview() {
+    assert!(is_code_path(Path::new("src/main.rs")));
+    assert!(is_code_path(Path::new("web/app.tsx")));
+    assert!(is_code_path(Path::new("scripts/build.ps1")));
+    assert!(!is_code_path(Path::new("README.md")));
+    assert!(!is_code_path(Path::new("notes.txt")));
+    assert!(!is_code_path(Path::new("package.json")));
+    assert!(!is_code_path(Path::new("Cargo.toml")));
+}
+
+#[test]
+fn edit_tool_diff_carries_old_and_new_text() {
+    let input = serde_json::json!({ "old": "a\nb\n", "new": "a\nc\n" });
+    let (before, after) = tool_edit_change("replace_in_file", &input).expect("replace diff");
+    assert_eq!(before.as_deref(), Some("a\nb\n"));
+    assert_eq!(after, "a\nc\n");
+    let input = serde_json::json!({ "content": "new file\n" });
+    let (before, after) = tool_edit_change("write_file", &input).expect("write diff");
+    assert!(before.is_none());
+    assert_eq!(after, "new file\n");
+    assert!(tool_edit_change("read_file", &input).is_none());
+}
+
+#[test]
 fn pretty_keys_formats_binding_specs() {
     assert_eq!(pretty_keys("ctrl+shift+s"), "Ctrl+Shift+S");
     assert_eq!(pretty_keys("ctrl+alt+down"), "Ctrl+Alt+↓");

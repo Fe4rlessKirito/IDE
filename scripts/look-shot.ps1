@@ -51,6 +51,9 @@ $shotSpecs = @(
     @{ Out = 'shot-agent-setup-2.png'; Env = @{ RUSH_DEMO_AGENT_SETUP = '1'; RUSH_SETUP_STEP = '1' }; Args = @() },
     @{ Out = 'shot-agent-setup-3.png'; Env = @{ RUSH_DEMO_AGENT_SETUP = '1'; RUSH_SETUP_STEP = '2' }; Args = @() },
     @{ Out = 'shot-agent-setup-tools.png'; Env = @{ RUSH_DEMO_AGENT_SETUP = '1'; RUSH_SETUP_STEP = '2'; RUSH_SETUP_TOOLS = '1' }; Args = @() },
+    @{ Out = 'shot-attach.png'; Env = @{ RUSH_DEMO_ATTACH = '1' }; Args = @() },
+    @{ Out = 'shot-reader.png'; Env = @{ RUSH_DEMO_READER = '1' }; Args = @() },
+    @{ Out = 'shot-edit-diff.png'; Env = @{ RUSH_DEMO_EDITDIFF = '1' }; Args = @() },
     @{ Out = 'shot-image-attach.png'; Env = @{ RUSH_DEMO_IMAGE = '1' }; Args = @() },
     @{ Out = 'shot-image-preview.png'; Env = @{ RUSH_DEMO_IMAGE = '1'; RUSH_DEMO_IMAGE_PREVIEW = '1' }; Args = @() },
     @{ Out = 'shot-image-sent.png'; Env = @{ RUSH_DEMO_IMAGE_SENT = '1' }; Args = @() },
@@ -61,7 +64,7 @@ $shotSpecs = @(
 )
 
 $groups = @{
-    composer   = @('shot-composer-focus.png', 'shot-image-*.png', 'shot-mention.png')
+    composer   = @('shot-composer-focus.png', 'shot-attach.png', 'shot-reader.png', 'shot-edit-diff.png', 'shot-image-*.png', 'shot-mention.png')
     images     = @('shot-image-*.png')
     models     = @('shot-model.png', 'shot-manage.png', 'shot-integrations*.png')
     onboarding = @('shot-agent-setup*.png')

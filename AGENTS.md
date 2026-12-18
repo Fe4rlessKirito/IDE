@@ -50,8 +50,8 @@ remainder is polish on the 1.x line.
   same toggle. With no file open the agent chat is the centre surface. The
   right side panel is **per-chat** and **must not stay open on Home**.
 - The AI may drive the extras tabs but **must never steal focus**.
-- Text is **not selectable on controls** (globally); the **agent conversation is
-  the one exception**.
+- Text is **not selectable on controls** (globally); the **agent conversation and
+  the read-only text preview tab** are the exceptions.
 
 ## 3. Commands
 
@@ -107,7 +107,9 @@ the explorer tree shows expanded folders), `RUSH_DEMO_SEND` (send a turn at
 startup, for headless agent-path checks), `RUSH_DEMO_UNSAVED` (a file with
 unsaved edits + the close-confirmation dialog), `RUSH_DEMO_FIND` (the find bar
 with a query and highlighted matches), `RUSH_DEMO_ATTACH` (an attached-file chip
-in the composer), `RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` / `RUSH_DEMO_IMAGE_SENT` (an
+in the composer), `RUSH_DEMO_READER` (a read-only text preview tab in the right
+panel), `RUSH_DEMO_EDITDIFF` (a per-edit changed-lines diff tab),
+`RUSH_DEMO_IMAGE` / `RUSH_DEMO_IMAGE_PREVIEW` / `RUSH_DEMO_IMAGE_SENT` (an
 attached image, its full-screen preview, and a sent turn with an image),
 `RUSH_DEMO_SUCCESS` (success pill),
 `RUSH_DEMO_FOCUS_COMPOSER` (focused composer, no outline), `RUSH_DEMO_LARGE` (a synthetic >2M-char file in large-file
@@ -231,7 +233,12 @@ CI's perf gate is the authoritative check.
   offset seeds the `EditorState` on first open. Home's Projects rail is ordered by
   `last_opened_ms` (`sort_recent`).
 - **Extras panel** = right-hand side panel with **browser-style tabs**
-  (`ToolTab { kind, title }`). Each tab has an icon, a name, and an `✕`. The bare
+  (`ToolTab { kind, title, path, diff }`). Each tab has an icon, a name, and an
+  `✕`. Two extra kinds are opened from agent-chat tool rows: **Reader** (a
+  read-only, wrapped, selectable text preview of a non-code file, capped at
+  200k chars) and **EditDiff** (the changed lines of one successful
+  `write_file`/`replace_in_file` call, rendered with the shared unified diff
+  helper). The bare
   `+` **opens a blank tab**; that blank tab's canvas *is* the options page -
   **Diff · Browser · Terminal · Explorer**. Choosing one turns the blank tab into
   that tool; **Explorer** shows the file tree and brings the editor forward in
@@ -273,7 +280,13 @@ CI's perf gate is the authoritative check.
   icon, verb, target, and `+A -R` for `write_file`/`replace_in_file` — only when
   the edit succeeded, and scaling with the occurrence count for an `all: true`
   replace; result on hover), and a **`model · time · tok/s`** footer. A file
-  tool's **target is clickable** and opens that file in the editor (project-relative).
+  tool's **target is clickable** (project-relative): `read_file`/`read_symbol`
+  opens code (`is_code_path`) in the centre editor and readable non-code text in
+  a right-panel Reader tab (binaries report an error); a successful edit target
+  opens the file in the editor **and** opens an EditDiff tab for that call's
+  changed lines (`replace_in_file` uses its old/new input; `write_file` takes
+  its before-state from the change ledger when available). Explorer clicks are
+  unchanged — they always open the editor.
   The footer appears **only on the turn's final assistant message** — the
   intermediate steps of the tool loop stay clean. Both the
   `Message` and the assistant step carry `MessageMeta` (model, reasoning,
@@ -292,7 +305,10 @@ CI's perf gate is the authoritative check.
   placeholder text. The `+` attaches the **active file**'s contents to the next
   message (a removable chip above the field; the file is wrapped in an
   `<attachment name="…">` block in the user turn, capped at 24k chars); with no
-  active file it opens a file picker to attach a text file instead. The
+  active file it opens a file picker to attach a text file instead. Text
+  attachment chips are compact icon tiles like the image chips: no filename in
+  the composer until hover (an immediate floating label, not a delayed tooltip),
+  with an animated lift and ✕ remove control. The
   `Image` button attaches a PNG/JPEG as a real image block (thumbnail-only chip,
   aspect ratio preserved when fitted; hover animates a border/lift and reveals
   only a large-hit ✕ — no filename;

@@ -154,6 +154,19 @@ pub(super) fn diff_line(
         .galley(rect.left_top() + egui::vec2(3.0, 0.0), galley, color);
 }
 
+/// What a click on a tool row's file asks the chat surface to do.
+#[derive(Clone)]
+pub(super) enum ChatOpen {
+    /// Open a code file in the editor, or a readable text file as a preview.
+    File(String),
+    /// Open the edited file in the editor and show this call's changed lines.
+    Edit {
+        path: String,
+        before: Option<String>,
+        after: String,
+    },
+}
+
 /// Render the full conversation. User turns are right-aligned with a soft
 /// highlight; assistant turns are plain and left-aligned, with a collapsible
 /// `Thought` block, the step's grouped tool calls, and a metadata footer.
@@ -161,7 +174,7 @@ pub(super) fn render_chat(
     ui: &mut egui::Ui,
     messages: &[Message],
     images: &mut HashMap<u64, ImageAttachment>,
-    open: &mut Option<String>,
+    open: &mut Option<ChatOpen>,
 ) -> Option<ImageAttachment> {
     let mut results: HashMap<String, (String, bool)> = HashMap::new();
     for message in messages {
@@ -320,7 +333,7 @@ pub(super) fn render_assistant_message(
     message: &Message,
     results: &HashMap<String, (String, bool)>,
     show_footer: bool,
-    open: &mut Option<String>,
+    open: &mut Option<ChatOpen>,
 ) {
     let text = message.text_content();
     let meta = message.meta.as_ref();
@@ -381,7 +394,7 @@ pub(super) fn render_tool_group(
     index: usize,
     tools: &[(&str, &str, &serde_json::Value)],
     results: &HashMap<String, (String, bool)>,
-    open: &mut Option<String>,
+    open: &mut Option<ChatOpen>,
 ) {
     let mut kinds: Vec<String> = Vec::new();
     for (_, name, _) in tools {
@@ -407,11 +420,13 @@ pub(super) fn tool_row(
     name: &str,
     input: &serde_json::Value,
     results: &HashMap<String, (String, bool)>,
-    open: &mut Option<String>,
+    open: &mut Option<ChatOpen>,
 ) {
     let (verb, target) = describe_tool(name, input);
     let icon = icons::Icon::for_file(&target);
     let stats = tool_file_stats(name, input, results.get(id));
+    // A successful file edit can show its own diff; anything else just opens.
+    let edit = stats.as_ref().and_then(|_| tool_edit_change(name, input));
     // File-touching tools let the target be clicked to open it in the editor.
     let is_file = matches!(
         name,
@@ -449,8 +464,22 @@ pub(super) fn tool_row(
                     if label.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    if label.on_hover_text("Open in editor").clicked() {
-                        *open = Some(target.clone());
+                    let hint = if edit.is_some() {
+                        "Open in editor and show the changed lines"
+                    } else if is_code_path(Path::new(&target)) {
+                        "Open in editor"
+                    } else {
+                        "Open read-only preview"
+                    };
+                    if label.on_hover_text(hint).clicked() {
+                        *open = Some(match &edit {
+                            Some((before, after)) => ChatOpen::Edit {
+                                path: target.clone(),
+                                before: before.clone(),
+                                after: after.clone(),
+                            },
+                            None => ChatOpen::File(target.clone()),
+                        });
                     }
                 } else {
                     ui.label(egui::RichText::new(text).color(theme::MUTED).size(11.0));
@@ -475,6 +504,36 @@ pub(super) fn tool_row(
     if let Some((content, is_error)) = results.get(id) {
         let prefix = if *is_error { "error: " } else { "" };
         response.on_hover_text(truncate(&format!("{prefix}{content}"), 1500));
+    }
+}
+
+/// The `(before, after)` text an edit tool applied. `write_file` only carries
+/// the new content; its before-state comes from the change ledger at click time.
+pub(super) fn tool_edit_change(
+    name: &str,
+    input: &serde_json::Value,
+) -> Option<(Option<String>, String)> {
+    match name {
+        "write_file" => Some((
+            None,
+            input
+                .get("content")
+                .and_then(|value| value.as_str())?
+                .to_string(),
+        )),
+        "replace_in_file" => Some((
+            Some(
+                input
+                    .get("old")
+                    .and_then(|value| value.as_str())?
+                    .to_string(),
+            ),
+            input
+                .get("new")
+                .and_then(|value| value.as_str())?
+                .to_string(),
+        )),
+        _ => None,
     }
 }
 

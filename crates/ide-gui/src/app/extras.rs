@@ -845,11 +845,214 @@ impl RushApp {
         }
     }
 
+    /// A read-only, selectable preview of a text file in the right panel.
+    pub(super) fn reader_content(&mut self, ui: &mut egui::Ui, path: &Path) {
+        let root = self.active_project_path();
+        let display = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+            .replace('\\', "/");
+        ui.horizontal(|ui| {
+            icons::icon(
+                ui,
+                icons::Icon::for_file(&file_label(path)),
+                15.0,
+                theme::MUTED,
+            );
+            ui.label(egui::RichText::new(file_label(path)).strong().size(12.5));
+            theme::pill(ui, "read only", theme::ACCENT, theme::ACCENT_DIM);
+        });
+        ui.label(egui::RichText::new(display).color(theme::MUTED).size(10.5));
+        ui.add_space(6.0);
+        let mut text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) => {
+                ui.label(
+                    egui::RichText::new(format!("can't read this file: {err}"))
+                        .color(theme::DANGER)
+                        .size(12.0),
+                );
+                return;
+            }
+        };
+        if text.chars().count() > READER_MAX_CHARS {
+            text = text.chars().take(READER_MAX_CHARS).collect();
+            text.push_str("\n\n… preview truncated");
+        }
+        ui.style_mut().interaction.selectable_labels = true;
+        egui::ScrollArea::vertical()
+            .id_salt("reader-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text)
+                            .monospace()
+                            .size(11.5)
+                            .color(theme::TEXT),
+                    )
+                    .selectable(true)
+                    .wrap_mode(egui::TextWrapMode::Wrap),
+                );
+            });
+    }
+
+    /// The changed lines of one edit tool call, rendered read-only.
+    pub(super) fn edit_diff_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &Path,
+        before: &str,
+        after: &str,
+    ) {
+        let root = self.active_project_path();
+        let display = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+            .replace('\\', "/");
+        let hunks = diff_hunks(before, after);
+        let added: usize = hunks.iter().map(Hunk::added).sum();
+        let removed: usize = hunks.iter().map(Hunk::removed).sum();
+        ui.horizontal(|ui| {
+            icons::icon(
+                ui,
+                icons::Icon::for_file(&file_label(path)),
+                15.0,
+                theme::MUTED,
+            );
+            ui.label(egui::RichText::new("Changed lines").strong().size(12.5));
+            ui.label(
+                egui::RichText::new(format!("+{added}"))
+                    .color(theme::SYN_STRING)
+                    .size(11.0),
+            );
+            ui.label(
+                egui::RichText::new(format!("-{removed}"))
+                    .color(theme::DANGER)
+                    .size(11.0),
+            );
+        });
+        ui.label(egui::RichText::new(display).color(theme::MUTED).size(10.5));
+        ui.add_space(6.0);
+        if hunks.is_empty() {
+            ui.label(
+                egui::RichText::new("This tool call left the file unchanged.")
+                    .color(theme::MUTED)
+                    .size(12.0),
+            );
+            return;
+        }
+        let add_tint = egui::Color32::from_rgba_unmultiplied(
+            theme::SYN_STRING.r(),
+            theme::SYN_STRING.g(),
+            theme::SYN_STRING.b(),
+            30,
+        );
+        let del_tint = egui::Color32::from_rgba_unmultiplied(
+            theme::DANGER.r(),
+            theme::DANGER.g(),
+            theme::DANGER.b(),
+            34,
+        );
+        egui::ScrollArea::vertical()
+            .id_salt("edit-diff-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for hunk in &hunks {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "@@ −{} +{}",
+                            hunk.old_len,
+                            hunk.new_lines.len()
+                        ))
+                        .monospace()
+                        .size(10.5)
+                        .color(theme::MUTED),
+                    );
+                    egui::Frame::NONE
+                        .fill(theme::PANEL)
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for line in render_hunk(before, hunk, 3) {
+                                match line {
+                                    DiffLine::Add(text) => {
+                                        diff_line(ui, '+', &text, Some(add_tint), theme::TEXT)
+                                    }
+                                    DiffLine::Remove(text) => {
+                                        diff_line(ui, '-', &text, Some(del_tint), theme::TEXT)
+                                    }
+                                    DiffLine::Context(text) => {
+                                        diff_line(ui, ' ', &text, None, theme::MUTED)
+                                    }
+                                }
+                            }
+                        });
+                    ui.add_space(6.0);
+                }
+            });
+    }
+
     /// The kind of the active tools tab, if any.
     pub(super) fn active_tool_tab(&self) -> Option<SidebarTab> {
         self.active_extra
             .and_then(|index| self.extra_tabs.get(index))
             .map(|tab| tab.kind)
+    }
+
+    /// The active tools tab, with its file/diff payload.
+    pub(super) fn active_tool_tab_data(&self) -> Option<ToolTab> {
+        self.active_extra
+            .and_then(|index| self.extra_tabs.get(index))
+            .cloned()
+    }
+
+    /// Open a readable text file in a read-only right-panel tab. Code files keep
+    /// using the centre editor; this is the agent-chat preview surface.
+    pub(super) fn open_reader_tab(&mut self, path: PathBuf) {
+        self.show_extras = true;
+        if let Some(index) = self.extra_tabs.iter().position(|tab| {
+            tab.kind == SidebarTab::Reader && tab.path.as_deref() == Some(path.as_path())
+        }) {
+            self.active_extra = Some(index);
+            return;
+        }
+        let tab = ToolTab::reader(path);
+        if let Some(index) = self.active_extra.filter(|index| {
+            self.extra_tabs.get(*index).map(|tab| tab.kind) == Some(SidebarTab::New)
+        }) {
+            self.extra_tabs[index] = tab;
+        } else {
+            self.extra_tabs.push(tab);
+            self.active_extra = Some(self.extra_tabs.len() - 1);
+        }
+    }
+
+    /// Show just the changed lines of one edit tool call in the right panel.
+    pub(super) fn open_edit_diff_tab(&mut self, path: PathBuf, before: String, after: String) {
+        self.show_extras = true;
+        if let Some(index) = self.extra_tabs.iter().position(|tab| {
+            tab.kind == SidebarTab::EditDiff && tab.path.as_deref() == Some(path.as_path())
+        }) {
+            self.extra_tabs[index] = ToolTab::edit_diff(path, before, after);
+            self.active_extra = Some(index);
+            return;
+        }
+        let tab = ToolTab::edit_diff(path, before, after);
+        if let Some(index) = self.active_extra.filter(|index| {
+            self.extra_tabs.get(*index).map(|tab| tab.kind) == Some(SidebarTab::New)
+        }) {
+            self.extra_tabs[index] = tab;
+        } else {
+            self.extra_tabs.push(tab);
+            self.active_extra = Some(self.extra_tabs.len() - 1);
+        }
     }
 
     /// Bring a tool forward: focus an existing tab of that kind, reuse the blank

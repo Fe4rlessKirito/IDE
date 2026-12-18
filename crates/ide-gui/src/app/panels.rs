@@ -323,7 +323,7 @@ impl RushApp {
                                                     let (open, shut) = tool_tab(
                                                         ui,
                                                         index,
-                                                        tab.kind.icon(),
+                                                        tab.icon(),
                                                         &tab.title,
                                                         selected,
                                                     );
@@ -391,7 +391,8 @@ impl RushApp {
                         });
                     });
                     ui.add_space(8.0);
-                    match self.active_tool_tab() {
+                    let active_tab = self.active_tool_tab_data();
+                    match active_tab.as_ref().map(|tab| tab.kind) {
                         Some(SidebarTab::New) => self.new_tab_page(ui),
                         Some(SidebarTab::Review) => self.review_body(ui),
                         Some(SidebarTab::Files) => self.files_pane(ui),
@@ -403,6 +404,18 @@ impl RushApp {
                         Some(SidebarTab::Diagnostics) => self.diagnostics_content(ui),
                         Some(SidebarTab::Outline) => self.outline_content(ui),
                         Some(SidebarTab::Memory) => self.memory_content(ui),
+                        Some(SidebarTab::Reader) => {
+                            if let Some(path) = active_tab.and_then(|tab| tab.path) {
+                                self.reader_content(ui, &path);
+                            }
+                        }
+                        Some(SidebarTab::EditDiff) => {
+                            if let Some((path, (before, after))) =
+                                active_tab.and_then(|tab| tab.path.zip(tab.diff))
+                            {
+                                self.edit_diff_content(ui, &path, &before, &after);
+                            }
+                        }
                         None => {
                             ui.add_space(8.0);
                             ui.label(

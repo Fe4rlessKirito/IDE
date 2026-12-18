@@ -235,6 +235,10 @@ const CHAT_PANEL_MIN_WIDTH: f32 = 320.0;
 /// Cap on one file attached to a chat message.
 const MAX_ATTACH_CHARS: usize = 24_000;
 
+/// Cap on the read-only text preview (keeps one huge file from stalling the
+/// right panel's layout every frame).
+const READER_MAX_CHARS: usize = 200_000;
+
 /// One file under review after a turn: its base, its hunks, and which hunks the
 /// user has accepted so far.
 struct ReviewFile {
@@ -619,6 +623,10 @@ enum SidebarTab {
     Diagnostics,
     Outline,
     Memory,
+    /// A read-only text file preview opened from an agent-chat file link.
+    Reader,
+    /// The changed lines of one edit tool call, opened from its summary row.
+    EditDiff,
 }
 
 impl SidebarTab {
@@ -636,6 +644,8 @@ impl SidebarTab {
             SidebarTab::Diagnostics => "Problems",
             SidebarTab::Outline => "Outline",
             SidebarTab::Memory => "Memory",
+            SidebarTab::Reader => "Preview",
+            SidebarTab::EditDiff => "Diff",
         }
     }
 
@@ -652,16 +662,22 @@ impl SidebarTab {
             SidebarTab::Diagnostics => icons::Icon::Alert,
             SidebarTab::Outline => icons::Icon::List,
             SidebarTab::Memory => icons::Icon::Branch,
+            SidebarTab::Reader => icons::Icon::FileText,
+            SidebarTab::EditDiff => icons::Icon::List,
         }
     }
 }
 
 /// One open tab in the right tools panel: a kind (which picks the content and
-/// the icon) plus a title, closed with the ✕ on the tab itself.
+/// the icon) plus a title, closed with the ✕ on the tab itself. Reader and
+/// edit-diff tabs also carry the file they show.
 #[derive(Clone)]
 struct ToolTab {
     kind: SidebarTab,
     title: String,
+    path: Option<PathBuf>,
+    /// `(before, after)` for a per-edit diff tab.
+    diff: Option<(String, String)>,
 }
 
 impl ToolTab {
@@ -669,8 +685,47 @@ impl ToolTab {
         Self {
             kind,
             title: kind.title().to_string(),
+            path: None,
+            diff: None,
         }
     }
+
+    /// A read-only preview of one text file.
+    fn reader(path: PathBuf) -> Self {
+        let title = file_label(&path);
+        Self {
+            kind: SidebarTab::Reader,
+            title,
+            path: Some(path),
+            diff: None,
+        }
+    }
+
+    /// The changed lines of one edit tool call.
+    fn edit_diff(path: PathBuf, before: String, after: String) -> Self {
+        let title = format!("Diff · {}", file_label(&path));
+        Self {
+            kind: SidebarTab::EditDiff,
+            title,
+            path: Some(path),
+            diff: Some((before, after)),
+        }
+    }
+
+    /// The tab's glyph follows the file it shows, so previews read like files.
+    fn icon(&self) -> icons::Icon {
+        match &self.path {
+            Some(path) => icons::Icon::for_file(&file_label(path)),
+            None => self.kind.icon(),
+        }
+    }
+}
+
+/// A file's display name, for tab titles.
+fn file_label(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// What the native folder picker is for.

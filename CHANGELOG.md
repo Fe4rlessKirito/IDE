@@ -42,6 +42,16 @@
 
 ### Added
 
+- **Read-only text previews in the right panel** — clicking a readable non-code
+  file (Markdown, logs, config, data, diffs, …) in agent chat opens a wrapped,
+  selectable **Reader** tab in the right side panel instead of the editor; code
+  files and files the agent edited still open in the centre editor. Clicking a
+  successful edit tool's target also opens an **EditDiff** tab showing that
+  call's changed lines (old/new for `replace_in_file`; before-state from the
+  change ledger for `write_file`). Explorer clicks still always open the editor.
+- **Composer text attachments are compact icon tiles** — matching the image
+  chips, the filename is no longer shown in the tray; hover lifts the tile,
+  reveals a large-hit ✕, and shows the filename in an immediate floating label.
 - **A file-type icon for nearly every file** — 42 new hand-drawn 24×24 glyphs
   cover Java, Kotlin, C#, PHP, Swift, Lua, Perl, R, Scala, Dart, Elixir, Erlang,
   Haskell, Clojure, F#, Zig, assembly, Julia, Solidity, GraphQL, Protobuf,

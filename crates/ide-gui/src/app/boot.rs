@@ -775,12 +775,31 @@ impl RushApp {
         // Attach the active file to the composer as context.
         if std::env::var_os("RUSH_DEMO_ATTACH").is_some() {
             let root = std::env::current_dir().unwrap_or_default();
-            let file = root.join("src/theme.rs");
+            let file = root.join("crates/ide-gui/src/theme.rs");
             if file.is_file() {
                 app.open_file(file);
             }
             app.input = "Summarize the attached file.".into();
             app.attach_active_file();
+        }
+        if std::env::var_os("RUSH_DEMO_READER").is_some() {
+            let root = std::env::current_dir().unwrap_or_default();
+            app.project_path = root.display().to_string();
+            app.open_project();
+            let file = root.join("docs/ARCHITECTURE.md");
+            if file.is_file() {
+                app.open_reader_tab(file);
+            }
+        }
+        if std::env::var_os("RUSH_DEMO_EDITDIFF").is_some() {
+            let root = std::env::current_dir().unwrap_or_default();
+            app.project_path = root.display().to_string();
+            app.open_project();
+            let file = root.join("crates/ide-gui/src/app/transcript.rs");
+            let before =
+                "fn tool_row() {\n    let stats = tool_file_stats();\n    show_row();\n}\n";
+            let after = "fn tool_row() {\n    let stats = tool_file_stats();\n    let edit = tool_edit_change();\n    show_row();\n}\n";
+            app.open_edit_diff_tab(file, before.into(), after.into());
         }
         if std::env::var_os("RUSH_DEMO_IMAGE").is_some() {
             let image = demo_image_attachment();

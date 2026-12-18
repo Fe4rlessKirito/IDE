@@ -53,7 +53,7 @@ impl RushApp {
         let model_name = self.model.clone();
         let retrying = self.retrying.clone();
         let mut empty_action: Option<EmptyChoice> = None;
-        let mut open_request: Option<String> = None;
+        let mut open_request: Option<ChatOpen> = None;
         // Whether the active provider has a usable key (drives the onboarding CTA).
         // Reads config/env only, so it works with a thin core.
         let provider_ready = self.core.provider_has_key(&self.provider_id);
@@ -75,7 +75,7 @@ impl RushApp {
                         }
                         // The conversation is the one place text is selectable.
                         ui.style_mut().interaction.selectable_labels = true;
-                        let mut clicked_file: Option<String> = None;
+                        let mut clicked_file: Option<ChatOpen> = None;
                         if let Some(image) = render_chat(
                             ui,
                             &history,
@@ -117,13 +117,45 @@ impl RushApp {
             }
             None => {}
         }
-        // A click on a tool row's file path opens it in the editor.
-        if let Some(target) = open_request {
-            let path = self.active_project_path().join(&target);
-            if path.is_file() {
-                self.open_file(path);
-            } else {
-                self.report_error(format!("can't open {target}"));
+        // A click on a tool row's file path opens code in the editor and readable
+        // text in a right-panel preview; an edit tool also opens its changed lines.
+        if let Some(request) = open_request {
+            let root = self.active_project_path();
+            match request {
+                ChatOpen::File(target) => {
+                    let path = root.join(&target);
+                    if !path.is_file() {
+                        self.report_error(format!("can't open {target}"));
+                    } else if is_code_path(&path) {
+                        self.open_file(path);
+                    } else if is_text_file(&path) {
+                        self.open_reader_tab(path);
+                    } else {
+                        self.report_error(format!("{target} is not a readable text file"));
+                    }
+                }
+                ChatOpen::Edit {
+                    path: target,
+                    before,
+                    after,
+                } => {
+                    let path = root.join(&target);
+                    if path.is_file() {
+                        self.open_file(path.clone());
+                    } else {
+                        self.report_error(format!("can't open {target}"));
+                    }
+                    let before = before
+                        .or_else(|| {
+                            self.change_ledger
+                                .snapshot()
+                                .into_iter()
+                                .find(|change| path_key(&change.path) == path_key(&path))
+                                .and_then(|change| change.before)
+                        })
+                        .unwrap_or_default();
+                    self.open_edit_diff_tab(path, before, after);
+                }
             }
         }
     }
