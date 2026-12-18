@@ -258,16 +258,21 @@ CI's perf gate is the authoritative check.
   button just opens the public web page. Local git status/diff is unchanged.
 - **Browser tab is a chrome-less WebView2 page with a slim hotbar** (`wry`
   child HWND in `app/browser.rs`, Windows): Rush draws no page chrome (no tabs,
-  no heading row). Above the page sits a hotbar — **Back / Forward / Reload**
-  icon buttons plus a rounded **address bar** (globe + live URL, Enter
-  navigates, non-URL input maps to Google search via `browser_target`) — with
-  **hairline dividers** between the tool-tab strip and the hotbar, and between
-  the hotbar and the page. The native view fills the remaining content rect
-  **edge to edge** and is created lazily on the first navigation; opening the
-  tab auto-loads Google (`BROWSER_HOME`). The view is hidden whenever the
-  tab/panel is not the visible surface or a modal/palette/image preview covers
-  the UI, and its bounds are pushed to the native window **only when the rect
-  changes** (a per-frame `set_bounds` made the view flash on every mouse move).
+  no heading row). Above the page sits a **horizontally centred** hotbar —
+  **Back / Forward / Reload** icon buttons plus a rounded **address bar**
+  (globe + live URL, Enter navigates, non-URL input maps to Google search via
+  `browser_target`) — laid out with equal 16px side margins (the bar's width
+  accounts for the row's icons, gaps and frame padding). A **global hairline**
+  runs under the tool-tab strip for **every** side-panel tab (`extra_panel`),
+  and a second one sits between the hotbar and the page — drawn *before* the
+  gap below it, since the native view (always above egui) would otherwise
+  cover a line painted on its top edge. The native view fills the remaining
+  content rect **edge to edge** and is created lazily on the first navigation;
+  opening the tab auto-loads Google (`BROWSER_HOME`). The view is hidden
+  whenever the tab/panel is not the visible surface or a modal/palette/image
+  preview covers the UI, and its bounds are pushed to the native window
+  **only when the rect changes** (a per-frame `set_bounds` made the view flash
+  on every mouse move).
 - **Terminal tab** spawns PowerShell through a PTY without probing it first (the
   old `powershell -Command exit` probe blocked the UI), polls output at ~20 fps,
   and focuses its own widget on click (auto-focus when opened), so typing works

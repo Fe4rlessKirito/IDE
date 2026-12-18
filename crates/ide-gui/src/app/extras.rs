@@ -236,14 +236,16 @@ impl RushApp {
             self.browser_navigate(BROWSER_HOME);
         }
 
-        // Divider between the tool-tab strip and the hotbar.
-        let stroke = egui::Stroke::new(1.0_f32, theme::BORDER);
-        let top = ui.cursor().top();
-        ui.painter()
-            .hline(ui.max_rect().x_range(), top + 0.5, stroke);
-
         ui.add_space(5.0);
+        // Centre the nav group horizontally with equal side margins (kept as a
+        // normal top-aligned `horizontal` row so the page below keeps its rect).
+        let full = ui.available_width();
+        let side = 16.0;
+        // 82 = three 24px icons + their 2px gaps + the 6px gap before the bar;
+        // 18 = the bar frame's horizontal padding, so the row totals `full`.
+        let bar_width = (full - 82.0 - side * 2.0 - 18.0).max(80.0);
         ui.horizontal(|ui| {
+            ui.add_space(side);
             ui.spacing_mut().item_spacing.x = 2.0;
             if icons::icon_button(ui, icons::Icon::ArrowLeft, 24.0, theme::MUTED)
                 .on_hover_text("Back")
@@ -265,13 +267,12 @@ impl RushApp {
             }
             ui.add_space(6.0);
             // Address bar: a soft pill with a globe and the live URL.
-            let bar_width = ui.available_width();
             egui::Frame::NONE
                 .fill(theme::PANEL_ALT)
                 .corner_radius(egui::CornerRadius::same(9))
                 .inner_margin(egui::Margin::symmetric(9, 4))
                 .show(ui, |ui| {
-                    ui.set_min_width(bar_width - 18.0);
+                    ui.set_min_width(bar_width);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 7.0;
                         icons::icon(ui, icons::Icon::Globe, 14.0, theme::MUTED);
@@ -280,7 +281,7 @@ impl RushApp {
                                 .font(egui::FontId::proportional(12.5))
                                 .text_color(theme::TEXT)
                                 .hint_text("Search or enter address")
-                                .desired_width(ui.available_width()),
+                                .desired_width(bar_width - 34.0),
                         );
                         if response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             let raw = self.browser_url.clone();
@@ -292,10 +293,14 @@ impl RushApp {
         });
         ui.add_space(5.0);
 
-        // Divider between the hotbar and the page.
-        let divider_y = ui.cursor().top();
+        // Divider between the hotbar and the page. It must be drawn *before*
+        // the gap that follows, otherwise it lands on the webview's top edge
+        // and the native view (always above egui) covers it.
+        let stroke = egui::Stroke::new(1.0_f32, theme::BORDER);
+        let divider_y = ui.cursor().top() + 0.5;
         ui.painter()
-            .hline(ui.max_rect().x_range(), divider_y + 0.5, stroke);
+            .hline(ui.max_rect().x_range(), divider_y, stroke);
+        ui.add_space(6.0);
 
         let rect = ui.available_rect_before_wrap();
         if self.browser_should_show() {

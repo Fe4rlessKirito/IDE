@@ -413,7 +413,15 @@ impl RushApp {
                     if self.active_tool_tab() != Some(SidebarTab::Browser) {
                         self.hide_browser();
                     }
-                    ui.add_space(8.0);
+                    // Global hairline under the tool-tab strip (every tab).
+                    ui.add_space(6.0);
+                    let divider_y = ui.cursor().top() + 0.5;
+                    ui.painter().hline(
+                        ui.max_rect().x_range(),
+                        divider_y,
+                        egui::Stroke::new(1.0_f32, theme::BORDER),
+                    );
+                    ui.add_space(7.0);
                     let active_tab = self.active_tool_tab_data();
                     match active_tab.as_ref().map(|tab| tab.kind) {
                         Some(SidebarTab::New) => self.new_tab_page(ui),
