@@ -191,9 +191,16 @@ CI's perf gate is the authoritative check.
   `ChevronDown`/`ChevronRight`), dirs list before files and both are sorted;
   clicking a file opens it in the centre and `reveal_path` expands its ancestors.
   `IGNORED_DIRS` are skipped; the active file row is highlighted. Each file row
-  uses `Icon::for_file` (JSON, YAML, Python, HTML, CSS, JS/TS, Rust, Markdown,
-  shell, config, C/C++, SQL, XML, lock, log, text, CSV, Go, Ruby, images) and
-  falls back to the plain page. **Open folder…** launches the native picker and
+  uses `Icon::for_file`, which now covers the common languages (Java, Kotlin, C#,
+  PHP, Swift, Lua, Perl, R, Scala, Dart, Elixir, Erlang, Haskell, Clojure, F#,
+  Zig, assembly, Julia, Solidity, Groovy, Vue, Svelte, Astro), data/config
+  (JSON, YAML, XML, TOML/INI, SQL, databases, notebooks), build/ops (Docker,
+  Make, Git, Terraform, Nix, env), and kinds (archives, PDF, audio, video, fonts,
+  diffs, LaTeX, keys, binaries, images) plus the original JS/TS, Rust, Python,
+  C/C++, Go, Ruby, Markdown, shell, CSV, log, text and lock glyphs; well-known
+  extensionless names (`Dockerfile`, `Makefile`, `.gitignore`, `.env`, `go.mod`,
+  lock files, `LICENSE`, …) resolve too. Anything else falls back to the plain
+  page. **Open folder…** launches the native picker and
   switches to the chosen folder (no inline path box).
   **Ignore rules**: `ProjectSettings::ignore` (from `<root>/.rush/settings.json`)
   hides names too — `is_ignored` (exact, case-insensitive, or `*suffix`); the

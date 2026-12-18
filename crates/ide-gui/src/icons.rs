@@ -54,6 +54,48 @@ pub enum Icon {
     FileCsv,
     FileGo,
     FileRuby,
+    FileJava,
+    FileKotlin,
+    FileCSharp,
+    FilePhp,
+    FileSwift,
+    FileLua,
+    FilePerl,
+    FileR,
+    FileScala,
+    FileDart,
+    FileElixir,
+    FileErlang,
+    FileHaskell,
+    FileClojure,
+    FileFSharp,
+    FileZig,
+    FileAssembly,
+    FileJulia,
+    FileSolidity,
+    FileGraphql,
+    FileProto,
+    FileTerraform,
+    FileNix,
+    FileGroovy,
+    FileVue,
+    FileSvelte,
+    FileAstro,
+    FileNotebook,
+    FileDocker,
+    FileMake,
+    FileGit,
+    FileEnv,
+    FileDatabase,
+    FileArchive,
+    FilePdf,
+    FileAudio,
+    FileVideo,
+    FileFont,
+    FileDiff,
+    FileTex,
+    FileKey,
+    FileBinary,
     Image,
     Check,
     List,
@@ -81,7 +123,7 @@ pub enum Icon {
 
 impl Icon {
     /// Every icon, for the gallery and completeness checks.
-    pub const ALL: [Icon; 53] = [
+    pub const ALL: [Icon; 95] = [
         Icon::Chat,
         Icon::Plus,
         Icon::ArrowUp,
@@ -112,6 +154,48 @@ impl Icon {
         Icon::FileCsv,
         Icon::FileGo,
         Icon::FileRuby,
+        Icon::FileJava,
+        Icon::FileKotlin,
+        Icon::FileCSharp,
+        Icon::FilePhp,
+        Icon::FileSwift,
+        Icon::FileLua,
+        Icon::FilePerl,
+        Icon::FileR,
+        Icon::FileScala,
+        Icon::FileDart,
+        Icon::FileElixir,
+        Icon::FileErlang,
+        Icon::FileHaskell,
+        Icon::FileClojure,
+        Icon::FileFSharp,
+        Icon::FileZig,
+        Icon::FileAssembly,
+        Icon::FileJulia,
+        Icon::FileSolidity,
+        Icon::FileGraphql,
+        Icon::FileProto,
+        Icon::FileTerraform,
+        Icon::FileNix,
+        Icon::FileGroovy,
+        Icon::FileVue,
+        Icon::FileSvelte,
+        Icon::FileAstro,
+        Icon::FileNotebook,
+        Icon::FileDocker,
+        Icon::FileMake,
+        Icon::FileGit,
+        Icon::FileEnv,
+        Icon::FileDatabase,
+        Icon::FileArchive,
+        Icon::FilePdf,
+        Icon::FileAudio,
+        Icon::FileVideo,
+        Icon::FileFont,
+        Icon::FileDiff,
+        Icon::FileTex,
+        Icon::FileKey,
+        Icon::FileBinary,
         Icon::Image,
         Icon::Check,
         Icon::List,
@@ -170,6 +254,48 @@ impl Icon {
             Icon::FileCsv => "file-csv",
             Icon::FileGo => "file-go",
             Icon::FileRuby => "file-ruby",
+            Icon::FileJava => "file-java",
+            Icon::FileKotlin => "file-kotlin",
+            Icon::FileCSharp => "file-csharp",
+            Icon::FilePhp => "file-php",
+            Icon::FileSwift => "file-swift",
+            Icon::FileLua => "file-lua",
+            Icon::FilePerl => "file-perl",
+            Icon::FileR => "file-r",
+            Icon::FileScala => "file-scala",
+            Icon::FileDart => "file-dart",
+            Icon::FileElixir => "file-elixir",
+            Icon::FileErlang => "file-erlang",
+            Icon::FileHaskell => "file-haskell",
+            Icon::FileClojure => "file-clojure",
+            Icon::FileFSharp => "file-fsharp",
+            Icon::FileZig => "file-zig",
+            Icon::FileAssembly => "file-assembly",
+            Icon::FileJulia => "file-julia",
+            Icon::FileSolidity => "file-solidity",
+            Icon::FileGraphql => "file-graphql",
+            Icon::FileProto => "file-proto",
+            Icon::FileTerraform => "file-terraform",
+            Icon::FileNix => "file-nix",
+            Icon::FileGroovy => "file-groovy",
+            Icon::FileVue => "file-vue",
+            Icon::FileSvelte => "file-svelte",
+            Icon::FileAstro => "file-astro",
+            Icon::FileNotebook => "file-notebook",
+            Icon::FileDocker => "file-docker",
+            Icon::FileMake => "file-make",
+            Icon::FileGit => "file-git",
+            Icon::FileEnv => "file-env",
+            Icon::FileDatabase => "file-database",
+            Icon::FileArchive => "file-archive",
+            Icon::FilePdf => "file-pdf",
+            Icon::FileAudio => "file-audio",
+            Icon::FileVideo => "file-video",
+            Icon::FileFont => "file-font",
+            Icon::FileDiff => "file-diff",
+            Icon::FileTex => "file-tex",
+            Icon::FileKey => "file-key",
+            Icon::FileBinary => "file-binary",
             Icon::Image => "image",
             Icon::Check => "check",
             Icon::List => "list",
@@ -231,6 +357,48 @@ impl Icon {
             Icon::FileCsv => "CSV file",
             Icon::FileGo => "Go file",
             Icon::FileRuby => "Ruby file",
+            Icon::FileJava => "Java file",
+            Icon::FileKotlin => "Kotlin file",
+            Icon::FileCSharp => "C# file",
+            Icon::FilePhp => "PHP file",
+            Icon::FileSwift => "Swift file",
+            Icon::FileLua => "Lua file",
+            Icon::FilePerl => "Perl file",
+            Icon::FileR => "R file",
+            Icon::FileScala => "Scala file",
+            Icon::FileDart => "Dart file",
+            Icon::FileElixir => "Elixir file",
+            Icon::FileErlang => "Erlang file",
+            Icon::FileHaskell => "Haskell file",
+            Icon::FileClojure => "Clojure file",
+            Icon::FileFSharp => "F# file",
+            Icon::FileZig => "Zig file",
+            Icon::FileAssembly => "Assembly file",
+            Icon::FileJulia => "Julia file",
+            Icon::FileSolidity => "Solidity file",
+            Icon::FileGraphql => "GraphQL file",
+            Icon::FileProto => "Protobuf file",
+            Icon::FileTerraform => "Terraform file",
+            Icon::FileNix => "Nix file",
+            Icon::FileGroovy => "Groovy file",
+            Icon::FileVue => "Vue file",
+            Icon::FileSvelte => "Svelte file",
+            Icon::FileAstro => "Astro file",
+            Icon::FileNotebook => "Notebook file",
+            Icon::FileDocker => "Docker file",
+            Icon::FileMake => "Makefile",
+            Icon::FileGit => "Git file",
+            Icon::FileEnv => "Environment file",
+            Icon::FileDatabase => "Database file",
+            Icon::FileArchive => "Archive file",
+            Icon::FilePdf => "PDF file",
+            Icon::FileAudio => "Audio file",
+            Icon::FileVideo => "Video file",
+            Icon::FileFont => "Font file",
+            Icon::FileDiff => "Diff file",
+            Icon::FileTex => "LaTeX file",
+            Icon::FileKey => "Key file",
+            Icon::FileBinary => "Binary file",
             Icon::Image => "Image",
             Icon::Check => "Accept",
             Icon::List => "List",
@@ -257,37 +425,133 @@ impl Icon {
         }
     }
 
-    /// The glyph for a file name, chosen by extension. Falls back to the plain
-    /// page for unknown types.
+    /// The glyph for a file name, chosen by extension (and a few well-known
+    /// extensionless names). Falls back to the plain page for unknown types.
     pub fn for_file(name: &str) -> Icon {
-        let extension = name
-            .rsplit_once('.')
-            .map(|(_, extension)| extension.to_ascii_lowercase())
-            .unwrap_or_default();
-        match extension.as_str() {
-            "json" | "jsonc" | "json5" => Icon::FileJson,
+        let lower = name.to_ascii_lowercase();
+        let base = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+        match base {
+            "dockerfile" | "containerfile" | ".dockerignore" => return Icon::FileDocker,
+            "makefile" | "gnumakefile" | "cmakelists.txt" | "justfile" | "meson.build" => {
+                return Icon::FileMake
+            }
+            "gemfile" | "rakefile" | "vagrantfile" | "brewfile" | "podfile" | "fastfile" => {
+                return Icon::FileRuby
+            }
+            "package-lock.json"
+            | "npm-shrinkwrap.json"
+            | "composer.lock"
+            | "cargo.lock"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "poetry.lock"
+            | "pipfile.lock"
+            | "flake.lock" => return Icon::FileLock,
+            "go.mod" | "go.sum" | "go.work" => return Icon::FileGo,
+            "readme" => return Icon::FileMarkdown,
+            "license" | "licence" | "copying" | "notice" | "authors" | "contributors"
+            | "changelog" | "codeowners" => return Icon::FileText,
+            _ => {}
+        }
+        if base == ".env" || base.starts_with(".env.") {
+            return Icon::FileEnv;
+        }
+        if base.starts_with(".git") {
+            return Icon::FileGit;
+        }
+        if matches!(
+            base,
+            ".editorconfig"
+                | ".npmrc"
+                | ".yarnrc"
+                | ".prettierrc"
+                | ".prettierignore"
+                | ".eslintrc"
+                | ".babelrc"
+                | ".stylelintrc"
+                | ".nvmrc"
+                | ".browserslistrc"
+        ) {
+            return Icon::FileConfig;
+        }
+        let extension = base.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
+        match extension {
+            "json" | "jsonc" | "json5" | "geojson" | "ndjson" | "jsonl" | "webmanifest" => {
+                Icon::FileJson
+            }
             "yaml" | "yml" => Icon::FileYaml,
-            "py" | "pyi" | "pyw" => Icon::FilePython,
+            "py" | "pyi" | "pyw" | "pyx" => Icon::FilePython,
             "html" | "htm" | "xhtml" => Icon::FileHtml,
             "css" | "scss" | "sass" | "less" => Icon::FileCss,
             "js" | "mjs" | "cjs" | "jsx" => Icon::FileJs,
             "ts" | "tsx" | "mts" | "cts" => Icon::FileTs,
             "rs" => Icon::FileRust,
             "md" | "markdown" | "mdx" => Icon::FileMarkdown,
-            "sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" => Icon::FileShell,
-            "toml" | "ini" | "cfg" | "conf" | "properties" => Icon::FileConfig,
-            "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hxx" => Icon::FileCLike,
+            "sh" | "bash" | "zsh" | "fish" | "ksh" | "ps1" | "psm1" | "psd1" | "bat" | "cmd" => {
+                Icon::FileShell
+            }
+            "toml" | "ini" | "cfg" | "conf" | "properties" | "rc" => Icon::FileConfig,
+            "c" | "h" | "cc" | "cpp" | "cxx" | "hpp" | "hxx" | "hh" | "m" | "mm" | "ino" => {
+                Icon::FileCLike
+            }
             "sql" => Icon::FileSql,
-            "xml" | "xsl" | "xslt" | "xaml" | "plist" => Icon::FileXml,
+            "xml" | "xsl" | "xslt" | "xaml" | "plist" | "xsd" | "wsdl" => Icon::FileXml,
             "lock" => Icon::FileLock,
             "log" => Icon::FileLog,
-            "txt" | "text" | "rst" => Icon::FileText,
+            "txt" | "text" | "rst" | "adoc" | "asciidoc" | "org" => Icon::FileText,
             "csv" | "tsv" => Icon::FileCsv,
             "go" => Icon::FileGo,
-            "rb" | "rake" | "gemspec" => Icon::FileRuby,
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "tif" | "tiff" => {
-                Icon::Image
+            "rb" | "rake" | "gemspec" | "ru" => Icon::FileRuby,
+            "java" | "jsp" => Icon::FileJava,
+            "kt" | "kts" => Icon::FileKotlin,
+            "cs" | "csx" => Icon::FileCSharp,
+            "php" | "phtml" | "php3" | "php4" | "php5" | "phps" => Icon::FilePhp,
+            "swift" => Icon::FileSwift,
+            "lua" => Icon::FileLua,
+            "pl" | "pm" | "pod" => Icon::FilePerl,
+            "r" | "rmd" => Icon::FileR,
+            "scala" | "sc" => Icon::FileScala,
+            "dart" => Icon::FileDart,
+            "ex" | "exs" => Icon::FileElixir,
+            "erl" | "hrl" | "escript" => Icon::FileErlang,
+            "hs" | "lhs" => Icon::FileHaskell,
+            "clj" | "cljs" | "cljc" | "edn" => Icon::FileClojure,
+            "fs" | "fsi" | "fsx" | "fsscript" => Icon::FileFSharp,
+            "zig" => Icon::FileZig,
+            "asm" | "s" | "nasm" => Icon::FileAssembly,
+            "jl" => Icon::FileJulia,
+            "sol" => Icon::FileSolidity,
+            "graphql" | "gql" => Icon::FileGraphql,
+            "proto" => Icon::FileProto,
+            "tf" | "tfvars" | "hcl" => Icon::FileTerraform,
+            "nix" => Icon::FileNix,
+            "groovy" | "gradle" => Icon::FileGroovy,
+            "vue" => Icon::FileVue,
+            "svelte" => Icon::FileSvelte,
+            "astro" => Icon::FileAstro,
+            "ipynb" => Icon::FileNotebook,
+            "mk" | "mak" | "cmake" => Icon::FileMake,
+            "env" => Icon::FileEnv,
+            "db" | "sqlite" | "sqlite3" | "db3" | "mdb" | "accdb" => Icon::FileDatabase,
+            "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "zst" | "lz4" | "jar"
+            | "war" | "whl" | "nupkg" | "apk" | "ipa" | "deb" | "rpm" | "iso" | "dmg" => {
+                Icon::FileArchive
             }
+            "pdf" => Icon::FilePdf,
+            "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "mid" | "midi"
+            | "wma" | "aiff" | "aif" => Icon::FileAudio,
+            "mp4" | "m4v" | "mov" | "mkv" | "avi" | "webm" | "wmv" | "flv" | "mpg" | "mpeg"
+            | "3gp" | "ogv" => Icon::FileVideo,
+            "ttf" | "otf" | "woff" | "woff2" | "eot" => Icon::FileFont,
+            "diff" | "patch" => Icon::FileDiff,
+            "tex" | "ltx" | "sty" | "cls" | "bib" | "dtx" | "ins" => Icon::FileTex,
+            "pem" | "key" | "crt" | "cer" | "p12" | "pfx" | "pub" | "asc" | "gpg" | "der" => {
+                Icon::FileKey
+            }
+            "exe" | "dll" | "so" | "dylib" | "bin" | "o" | "obj" | "a" | "lib" | "class"
+            | "pyc" | "pyo" | "wasm" | "node" | "out" => Icon::FileBinary,
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "tif" | "tiff"
+            | "avif" | "heic" | "psd" | "ai" | "raw" => Icon::Image,
             _ => Icon::File,
         }
     }
@@ -338,6 +602,33 @@ fn page_with(marks: Vec<Prim>) -> Vec<Prim> {
     let mut prims = page();
     prims.extend(marks);
     prims
+}
+
+fn stroke(points: &[(f32, f32)]) -> Prim {
+    Prim::Stroke(points.to_vec(), false)
+}
+
+fn closed(points: &[(f32, f32)]) -> Prim {
+    Prim::Stroke(points.to_vec(), true)
+}
+
+fn line(x0: f32, y0: f32, x1: f32, y1: f32) -> Prim {
+    stroke(&[(x0, y0), (x1, y1)])
+}
+
+fn boxed(x0: f32, y0: f32, x1: f32, y1: f32) -> Prim {
+    Prim::Stroke(rect(x0, y0, x1, y1), true)
+}
+
+/// Points along an ellipse arc, for the database cylinder.
+fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32, a0: f32, a1: f32) -> Vec<(f32, f32)> {
+    let steps = 28;
+    (0..=steps)
+        .map(|step| {
+            let angle = a0 + (a1 - a0) * (step as f32 / steps as f32);
+            (cx + rx * angle.cos(), cy + ry * angle.sin())
+        })
+        .collect()
 }
 
 fn primitives(icon: Icon) -> Vec<Prim> {
@@ -589,6 +880,308 @@ fn primitives(icon: Icon) -> Vec<Prim> {
             (12.0, 17.6),
             (8.4, 12.8),
         ])]),
+        Icon::FileJava => page_with(vec![
+            stroke(&[(11.8, 9.8), (16.0, 9.8)]),
+            stroke(&[
+                (14.0, 9.8),
+                (14.0, 15.0),
+                (13.3, 16.5),
+                (11.8, 17.2),
+                (10.4, 16.9),
+                (9.6, 15.6),
+            ]),
+        ]),
+        Icon::FileKotlin => page_with(vec![
+            stroke(&[(10.0, 9.8), (10.0, 17.2)]),
+            stroke(&[(14.8, 9.8), (10.4, 13.8)]),
+            stroke(&[(11.6, 12.6), (15.0, 17.2)]),
+        ]),
+        Icon::FileCSharp => page_with(vec![stroke(&[
+            (15.2, 11.1),
+            (14.1, 9.9),
+            (12.3, 9.4),
+            (10.6, 10.1),
+            (9.7, 11.7),
+            (9.7, 14.5),
+            (10.5, 16.1),
+            (12.1, 17.0),
+            (13.9, 16.9),
+            (15.2, 15.6),
+        ])]),
+        Icon::FilePhp => page_with(vec![
+            stroke(&[(10.2, 17.4), (10.2, 9.8)]),
+            stroke(&[
+                (10.2, 9.8),
+                (13.8, 9.8),
+                (15.2, 10.8),
+                (15.0, 12.4),
+                (13.6, 13.5),
+                (10.2, 13.5),
+            ]),
+        ]),
+        // A swift "S" swoop.
+        Icon::FileSwift => page_with(vec![stroke(&[
+            (15.0, 10.4),
+            (13.5, 9.3),
+            (11.4, 9.3),
+            (10.0, 10.3),
+            (10.0, 11.7),
+            (11.0, 12.7),
+            (13.0, 13.1),
+            (14.5, 13.8),
+            (15.1, 15.0),
+            (14.7, 16.2),
+            (13.3, 17.1),
+            (11.3, 17.2),
+            (9.6, 16.4),
+        ])]),
+        Icon::FileLua => page_with(vec![Ring((12.0, 13.6), 3.1), Disc((14.5, 10.5), 0.95)]),
+        Icon::FilePerl => page_with(vec![Ring((12.0, 13.4), 3.2), Disc((12.0, 13.4), 0.9)]),
+        Icon::FileR => page_with(vec![
+            stroke(&[
+                (10.0, 17.4),
+                (10.0, 9.8),
+                (13.4, 9.8),
+                (14.9, 10.7),
+                (15.1, 12.1),
+                (14.1, 13.2),
+                (10.2, 13.4),
+            ]),
+            stroke(&[(12.2, 13.4), (15.4, 17.4)]),
+        ]),
+        Icon::FileScala => page_with(vec![
+            stroke(&[(9.5, 10.4), (13.0, 13.4), (9.5, 16.4)]),
+            stroke(&[(12.6, 10.4), (16.1, 13.4), (12.6, 16.4)]),
+        ]),
+        Icon::FileDart => page_with(vec![
+            stroke(&[(9.8, 16.8), (15.2, 11.4)]),
+            stroke(&[(11.4, 10.2), (15.6, 10.0), (15.4, 14.2)]),
+        ]),
+        Icon::FileElixir => page_with(vec![
+            Fill(vec![(12.0, 9.0), (15.2, 14.2), (8.8, 14.2)]),
+            Disc((12.0, 14.2), 3.2),
+        ]),
+        Icon::FileErlang => page_with(vec![
+            stroke(&[(14.8, 9.8), (10.2, 9.8), (10.2, 17.2), (14.8, 17.2)]),
+            stroke(&[(10.2, 13.4), (14.0, 13.4)]),
+        ]),
+        // A lowercase lambda.
+        Icon::FileHaskell => page_with(vec![
+            stroke(&[(14.6, 9.8), (9.4, 17.2)]),
+            stroke(&[(11.6, 13.8), (15.2, 17.2)]),
+        ]),
+        Icon::FileClojure => page_with(vec![
+            stroke(&[
+                (11.1, 9.5),
+                (10.0, 10.4),
+                (9.4, 12.0),
+                (9.4, 14.8),
+                (10.0, 16.4),
+                (11.1, 17.3),
+            ]),
+            stroke(&[
+                (12.9, 9.5),
+                (14.0, 10.4),
+                (14.6, 12.0),
+                (14.6, 14.8),
+                (14.0, 16.4),
+                (12.9, 17.3),
+            ]),
+        ]),
+        Icon::FileFSharp => page_with(vec![
+            stroke(&[(10.2, 17.2), (10.2, 9.8), (14.8, 9.8)]),
+            stroke(&[(10.2, 13.4), (14.0, 13.4)]),
+        ]),
+        Icon::FileZig => page_with(vec![stroke(&[
+            (9.8, 9.8),
+            (14.8, 9.8),
+            (9.8, 17.2),
+            (14.8, 17.2),
+        ])]),
+        Icon::FileAssembly => page_with(vec![
+            boxed(9.4, 10.4, 14.6, 15.6),
+            line(10.8, 8.9, 10.8, 10.4),
+            line(13.2, 8.9, 13.2, 10.4),
+            line(10.8, 15.6, 10.8, 17.1),
+            line(13.2, 15.6, 13.2, 17.1),
+        ]),
+        Icon::FileJulia => page_with(vec![
+            Disc((12.0, 10.1), 1.05),
+            Disc((9.8, 14.3), 1.05),
+            Disc((14.2, 14.3), 1.05),
+        ]),
+        Icon::FileSolidity => page_with(vec![closed(&[
+            (12.0, 9.0),
+            (15.3, 12.8),
+            (12.0, 17.4),
+            (8.7, 12.8),
+        ])]),
+        Icon::FileGraphql => page_with(vec![
+            stroke(&[(12.0, 9.8), (9.2, 15.8)]),
+            stroke(&[(9.2, 15.8), (14.8, 15.8)]),
+            stroke(&[(14.8, 15.8), (12.0, 9.8)]),
+            Disc((12.0, 9.8), 1.15),
+            Disc((9.2, 15.8), 1.15),
+            Disc((14.8, 15.8), 1.15),
+        ]),
+        Icon::FileProto => page_with(vec![
+            boxed(8.8, 9.6, 11.8, 12.6),
+            boxed(12.2, 14.0, 15.2, 17.0),
+            stroke(&[(11.6, 12.4), (12.6, 14.2)]),
+        ]),
+        Icon::FileTerraform => page_with(vec![
+            closed(&[(9.2, 10.4), (13.4, 9.2), (14.6, 11.2), (10.4, 12.4)]),
+            closed(&[(9.2, 14.8), (13.4, 13.6), (14.6, 15.6), (10.4, 16.8)]),
+        ]),
+        Icon::FileNix => page_with(vec![
+            line(8.2, 13.4, 15.8, 13.4),
+            line(10.1, 10.1, 13.9, 16.7),
+            line(13.9, 10.1, 10.1, 16.7),
+        ]),
+        Icon::FileGroovy => page_with(vec![stroke(&[
+            (15.2, 11.4),
+            (14.0, 10.0),
+            (12.2, 9.5),
+            (10.5, 10.2),
+            (9.6, 11.8),
+            (9.6, 14.6),
+            (10.5, 16.3),
+            (12.2, 17.1),
+            (14.0, 16.9),
+            (15.2, 15.8),
+            (15.2, 13.6),
+            (12.8, 13.6),
+        ])]),
+        Icon::FileVue => page_with(vec![
+            stroke(&[(9.0, 10.0), (12.0, 16.0), (15.0, 10.0)]),
+            stroke(&[(10.7, 10.0), (12.0, 12.4), (13.3, 10.0)]),
+        ]),
+        // An outlined flame, close to Svelte's mark.
+        Icon::FileSvelte => page_with(vec![closed(&[
+            (12.0, 9.2),
+            (13.0, 11.3),
+            (14.5, 12.8),
+            (15.1, 14.6),
+            (14.8, 16.1),
+            (13.6, 17.1),
+            (12.0, 17.4),
+            (10.3, 16.9),
+            (9.2, 15.4),
+            (9.0, 13.7),
+            (10.3, 11.9),
+            (11.5, 10.6),
+        ])]),
+        Icon::FileAstro => page_with(vec![Fill(vec![
+            (12.0, 9.0),
+            (13.0, 12.0),
+            (16.0, 13.0),
+            (13.0, 14.0),
+            (12.0, 17.0),
+            (11.0, 14.0),
+            (8.0, 13.0),
+            (11.0, 12.0),
+        ])]),
+        Icon::FileNotebook => page_with(vec![stroke(&[
+            (9.8, 17.2),
+            (9.8, 9.8),
+            (14.4, 17.2),
+            (14.4, 9.8),
+        ])]),
+        Icon::FileDocker => page_with(vec![
+            boxed(8.6, 12.0, 10.8, 14.6),
+            boxed(11.0, 12.0, 13.2, 14.6),
+            boxed(13.4, 12.0, 15.6, 14.6),
+            boxed(11.0, 9.4, 13.2, 11.8),
+        ]),
+        // A hammer: a long head across a diagonal handle.
+        Icon::FileMake => page_with(vec![
+            closed(&[(11.9, 9.9), (10.8, 11.0), (14.0, 14.2), (15.1, 13.1)]),
+            stroke(&[(12.2, 13.0), (9.4, 17.2)]),
+        ]),
+        Icon::FileGit => page_with(vec![
+            Ring((10.2, 10.4), 1.4),
+            Ring((10.2, 16.8), 1.4),
+            Ring((14.6, 10.4), 1.4),
+            stroke(&[(10.2, 11.8), (10.2, 15.4)]),
+            stroke(&[(11.6, 10.4), (13.2, 10.4)]),
+        ]),
+        // A "$" for environment variables.
+        Icon::FileEnv => page_with(vec![
+            stroke(&[(12.0, 8.9), (12.0, 17.8)]),
+            stroke(&[
+                (14.6, 10.8),
+                (13.2, 9.8),
+                (11.4, 9.8),
+                (10.0, 10.7),
+                (9.9, 12.0),
+                (11.0, 12.9),
+                (13.0, 13.4),
+                (14.5, 14.2),
+                (14.7, 15.4),
+                (13.6, 16.6),
+                (11.8, 17.1),
+                (10.1, 16.5),
+            ]),
+        ]),
+        Icon::FileDatabase => page_with(vec![
+            Stroke(ellipse(12.0, 10.8, 3.4, 1.35, 0.0, TAU), true),
+            line(8.6, 10.8, 8.6, 15.8),
+            line(15.4, 10.8, 15.4, 15.8),
+            Stroke(ellipse(12.0, 15.8, 3.4, 1.35, 0.0, PI), false),
+            Stroke(ellipse(12.0, 13.3, 3.4, 1.35, 0.0, PI), false),
+        ]),
+        Icon::FileArchive => page_with(vec![
+            stroke(&[
+                (11.4, 9.4),
+                (12.6, 10.4),
+                (11.4, 11.4),
+                (12.6, 12.4),
+                (11.4, 13.4),
+                (12.6, 14.4),
+            ]),
+            boxed(11.2, 15.6, 12.8, 17.6),
+        ]),
+        Icon::FilePdf => page_with(vec![closed(&[
+            (10.4, 9.4),
+            (13.8, 9.4),
+            (13.8, 17.4),
+            (12.1, 15.6),
+            (10.4, 17.4),
+        ])]),
+        Icon::FileAudio => page_with(vec![
+            Disc((9.8, 15.8), 1.9),
+            stroke(&[(11.7, 15.8), (11.7, 9.4)]),
+            stroke(&[(11.7, 9.4), (13.4, 9.9), (14.7, 11.1), (14.9, 12.8)]),
+        ]),
+        Icon::FileVideo => page_with(vec![Fill(vec![(10.2, 10.2), (15.2, 13.4), (10.2, 16.6)])]),
+        Icon::FileFont => page_with(vec![
+            stroke(&[(8.8, 17.2), (10.9, 10.0), (13.0, 17.2)]),
+            stroke(&[(9.5, 14.6), (12.3, 14.6)]),
+            Ring((14.6, 15.2), 1.5),
+            stroke(&[(16.1, 13.6), (16.1, 17.2)]),
+        ]),
+        Icon::FileDiff => page_with(vec![
+            stroke(&[(11.2, 9.6), (11.2, 12.4)]),
+            stroke(&[(9.8, 11.0), (12.6, 11.0)]),
+            stroke(&[(9.8, 15.6), (14.4, 15.6)]),
+        ]),
+        Icon::FileTex => page_with(vec![
+            stroke(&[(9.4, 10.0), (13.2, 10.0)]),
+            stroke(&[(11.3, 10.0), (11.3, 17.2)]),
+            stroke(&[(13.8, 13.2), (15.8, 17.0)]),
+            stroke(&[(15.8, 13.2), (13.8, 17.0)]),
+        ]),
+        Icon::FileKey => page_with(vec![
+            Ring((10.0, 13.4), 2.3),
+            stroke(&[(12.3, 13.4), (15.8, 13.4)]),
+            stroke(&[(14.3, 13.4), (14.3, 15.4)]),
+            stroke(&[(15.6, 13.4), (15.6, 15.4)]),
+        ]),
+        Icon::FileBinary => page_with(vec![
+            Ring((10.0, 13.2), 1.9),
+            stroke(&[(13.5, 11.4), (14.7, 10.2), (14.7, 16.4)]),
+            stroke(&[(13.4, 16.4), (16.0, 16.4)]),
+        ]),
         Icon::Image => vec![
             Stroke(
                 vec![
@@ -1058,7 +1651,53 @@ mod tests {
         assert_eq!(Icon::for_file("main.go"), Icon::FileGo);
         assert_eq!(Icon::for_file("app.rb"), Icon::FileRuby);
         assert_eq!(Icon::for_file("logo.svg"), Icon::Image);
+        assert_eq!(Icon::for_file("Main.java"), Icon::FileJava);
+        assert_eq!(Icon::for_file("build.gradle.kts"), Icon::FileKotlin);
+        assert_eq!(Icon::for_file("Program.cs"), Icon::FileCSharp);
+        assert_eq!(Icon::for_file("index.php"), Icon::FilePhp);
+        assert_eq!(Icon::for_file("ContentView.swift"), Icon::FileSwift);
+        assert_eq!(Icon::for_file("init.lua"), Icon::FileLua);
+        assert_eq!(Icon::for_file("script.pl"), Icon::FilePerl);
+        assert_eq!(Icon::for_file("analysis.R"), Icon::FileR);
+        assert_eq!(Icon::for_file("Main.scala"), Icon::FileScala);
+        assert_eq!(Icon::for_file("main.dart"), Icon::FileDart);
+        assert_eq!(Icon::for_file("app.ex"), Icon::FileElixir);
+        assert_eq!(Icon::for_file("server.erl"), Icon::FileErlang);
+        assert_eq!(Icon::for_file("Main.hs"), Icon::FileHaskell);
+        assert_eq!(Icon::for_file("core.clj"), Icon::FileClojure);
+        assert_eq!(Icon::for_file("Lib.fs"), Icon::FileFSharp);
+        assert_eq!(Icon::for_file("main.zig"), Icon::FileZig);
+        assert_eq!(Icon::for_file("boot.asm"), Icon::FileAssembly);
+        assert_eq!(Icon::for_file("solve.jl"), Icon::FileJulia);
+        assert_eq!(Icon::for_file("Token.sol"), Icon::FileSolidity);
+        assert_eq!(Icon::for_file("schema.graphql"), Icon::FileGraphql);
+        assert_eq!(Icon::for_file("service.proto"), Icon::FileProto);
+        assert_eq!(Icon::for_file("main.tf"), Icon::FileTerraform);
+        assert_eq!(Icon::for_file("flake.nix"), Icon::FileNix);
+        assert_eq!(Icon::for_file("build.gradle"), Icon::FileGroovy);
+        assert_eq!(Icon::for_file("App.vue"), Icon::FileVue);
+        assert_eq!(Icon::for_file("App.svelte"), Icon::FileSvelte);
+        assert_eq!(Icon::for_file("index.astro"), Icon::FileAstro);
+        assert_eq!(Icon::for_file("analysis.ipynb"), Icon::FileNotebook);
+        assert_eq!(Icon::for_file("Dockerfile"), Icon::FileDocker);
+        assert_eq!(Icon::for_file("Makefile"), Icon::FileMake);
+        assert_eq!(Icon::for_file(".gitignore"), Icon::FileGit);
+        assert_eq!(Icon::for_file(".env.local"), Icon::FileEnv);
+        assert_eq!(Icon::for_file("app.db"), Icon::FileDatabase);
+        assert_eq!(Icon::for_file("bundle.tar.gz"), Icon::FileArchive);
+        assert_eq!(Icon::for_file("report.pdf"), Icon::FilePdf);
+        assert_eq!(Icon::for_file("track.mp3"), Icon::FileAudio);
+        assert_eq!(Icon::for_file("clip.mp4"), Icon::FileVideo);
+        assert_eq!(Icon::for_file("Inter.ttf"), Icon::FileFont);
+        assert_eq!(Icon::for_file("change.patch"), Icon::FileDiff);
+        assert_eq!(Icon::for_file("paper.tex"), Icon::FileTex);
+        assert_eq!(Icon::for_file("server.pem"), Icon::FileKey);
+        assert_eq!(Icon::for_file("tool.exe"), Icon::FileBinary);
+        assert_eq!(Icon::for_file("LICENSE"), Icon::FileText);
+        assert_eq!(Icon::for_file("package-lock.json"), Icon::FileLock);
+        assert_eq!(Icon::for_file("go.mod"), Icon::FileGo);
         // Unknown (or extensionless) files keep the plain page.
-        assert_eq!(Icon::for_file("LICENSE"), Icon::File);
+        assert_eq!(Icon::for_file("mystery.zzz"), Icon::File);
+        assert_eq!(Icon::for_file("README"), Icon::FileMarkdown);
     }
 }

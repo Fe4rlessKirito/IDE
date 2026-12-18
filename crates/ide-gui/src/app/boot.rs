@@ -579,7 +579,7 @@ impl RushApp {
             let root = std::env::current_dir().unwrap_or_default();
             app.project_path = root.display().to_string();
             app.open_project();
-            let file = root.join("crates/ide-gui/src/app.rs");
+            let file = root.join("crates/ide-gui/src/app/mod.rs");
             if file.is_file() {
                 app.open_file(file);
             }

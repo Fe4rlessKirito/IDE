@@ -40,8 +40,23 @@
   `read_file` / `search_symbols` / `read_symbol`, so you get precise context
   without attaching a whole file. `RUSH_DEMO_MENTION` seeds the popup.
 
+### Added
+
+- **A file-type icon for nearly every file** — 42 new hand-drawn 24×24 glyphs
+  cover Java, Kotlin, C#, PHP, Swift, Lua, Perl, R, Scala, Dart, Elixir, Erlang,
+  Haskell, Clojure, F#, Zig, assembly, Julia, Solidity, GraphQL, Protobuf,
+  Terraform, Nix, Groovy, Vue, Svelte, Astro, notebooks, Docker, Make, Git, env
+  files, databases, archives, PDF, audio, video, fonts, diffs, LaTeX, keys and
+  binaries, alongside the existing set. `Icon::for_file` also resolves
+  extensionless standards (`Dockerfile`, `Makefile`, `.gitignore`, `.env`,
+  `go.mod`, lock files, `LICENSE`, …); only truly unknown extensions keep the
+  plain page.
+
 ### Fixed
 
+- **`RUSH_DEMO_FILES` opens the split app module again** — the demo pointed at
+  `app.rs`, which no longer exists after the module split, so the explorer stayed
+  empty; it now opens `app/mod.rs`.
 - **Open chat tabs are global, not per-project** — the top strip was built from
   the active project's sessions, so switching Home to a project without those
   chats (e.g. Lumen) made every tab vanish while the chats were still open.
