@@ -143,6 +143,9 @@ struct Attachment {
     label: String,
     text: String,
     image: Option<ImageAttachment>,
+    /// Source file on disk, when attached from a path; clicking the chip opens
+    /// a read-only preview of it.
+    path: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -238,6 +241,9 @@ const MAX_ATTACH_CHARS: usize = 24_000;
 /// Cap on the read-only text preview (keeps one huge file from stalling the
 /// right panel's layout every frame).
 const READER_MAX_CHARS: usize = 200_000;
+
+/// Attachment preview tile size in the composer (square).
+const ATTACHMENT_PREVIEW: f32 = 256.0;
 
 /// One file under review after a turn: its base, its hunks, and which hunks the
 /// user has accepted so far.

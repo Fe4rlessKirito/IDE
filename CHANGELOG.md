@@ -49,9 +49,17 @@
   successful edit tool's target also opens an **EditDiff** tab showing that
   call's changed lines (old/new for `replace_in_file`; before-state from the
   change ledger for `write_file`). Explorer clicks still always open the editor.
-- **Composer text attachments are compact icon tiles** — matching the image
-  chips, the filename is no longer shown in the tray; hover lifts the tile,
-  reveals a large-hit ✕, and shows the filename in an immediate floating label.
+- **Composer attachments are large scrollable previews** — each attachment is a
+  **256×256** tile in a horizontal gallery strip (drag or scroll sideways when
+  there are more than fit). Image tiles show the aspect-correct thumbnail and
+  click to the full-screen zoom/pan preview; text tiles show an icon plus a
+  short contents snippet and click to open the file in the right-panel Reader.
+  Text names appear only on hover in an immediate floating label; hover also
+  lifts the tile and reveals a large-hit ✕.
+- **Desktop-control pill only appears while in use** — it is hidden at rest and
+  shows only while the agent has a live desktop target/cursor/click highlight
+  (or briefly after disarming); the global kill-switch hotkey still works while
+  it is hidden.
 - **A file-type icon for nearly every file** — 42 new hand-drawn 24×24 glyphs
   cover Java, Kotlin, C#, PHP, Swift, Lua, Perl, R, Scala, Dart, Elixir, Erlang,
   Haskell, Clojure, F#, Zig, assembly, Julia, Solidity, GraphQL, Protobuf,

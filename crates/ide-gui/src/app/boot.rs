@@ -810,6 +810,7 @@ impl RushApp {
                 label: image.label.clone(),
                 text: String::new(),
                 image: Some(image),
+                path: None,
             });
             app.input = "What is in this image?".into();
         }

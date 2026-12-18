@@ -267,226 +267,191 @@ impl RushApp {
                 if !self.attachments.is_empty() {
                     let mut remove: Option<usize> = None;
                     let mut preview: Option<usize> = None;
-                    ui.horizontal_wrapped(|ui| {
-                        for index in 0..self.attachments.len() {
-                            if self.attachments[index].image.is_some() {
-                                let texture = self.attachments[index]
-                                    .image
-                                    .as_mut()
-                                    .and_then(|image| image.texture(ui.ctx()).cloned());
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(76.0, 76.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| {
-                                        let (rect, response) = ui.allocate_exact_size(
-                                            egui::vec2(74.0, 74.0),
-                                            egui::Sense::click(),
-                                        );
-                                        // Use the rect test (not `response.hovered`) so
-                                        // the hover/✕ stay visible while the pointer is
-                                        // over the close button (a separate widget).
-                                        let hovered = ui.rect_contains_pointer(rect);
-                                        let hover = ui.ctx().animate_bool_with_time(
-                                            ui.id().with(("image-chip-hover", index)),
-                                            hovered,
-                                            0.14,
-                                        );
-                                        if hover > 0.0 {
+                    let mut open_text: Option<usize> = None;
+                    // A gallery strip: large previews that scroll sideways
+                    // instead of wrapping into a tall wall of chips.
+                    egui::ScrollArea::horizontal()
+                        .id_salt("composer-attachments")
+                        .auto_shrink([false, true])
+                        .drag_to_scroll(true)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for index in 0..self.attachments.len() {
+                                    let is_image = self.attachments[index].image.is_some();
+                                    let label = self.attachments[index].label.clone();
+                                    let texture = if is_image {
+                                        self.attachments[index]
+                                            .image
+                                            .as_mut()
+                                            .and_then(|image| image.texture(ui.ctx()).cloned())
+                                    } else {
+                                        None
+                                    };
+                                    let text = self.attachments[index].text.clone();
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(ATTACHMENT_PREVIEW, ATTACHMENT_PREVIEW),
+                                        egui::Layout::top_down(egui::Align::Center),
+                                        |ui| {
+                                            let (rect, response) = ui.allocate_exact_size(
+                                                egui::vec2(ATTACHMENT_PREVIEW, ATTACHMENT_PREVIEW),
+                                                egui::Sense::click(),
+                                            );
+                                            // Rect test (not `response.hovered`) keeps the
+                                            // hover/✕ visible over the close button.
+                                            let hovered = ui.rect_contains_pointer(rect);
+                                            let hover = ui.ctx().animate_bool_with_time(
+                                                ui.id().with(("attachment-hover", index)),
+                                                hovered,
+                                                0.14,
+                                            );
                                             ui.painter().rect_filled(
                                                 rect,
-                                                egui::CornerRadius::same(10),
-                                                lerp_color(
-                                                    theme::PANEL_ALT,
-                                                    theme::ELEVATED,
-                                                    hover,
-                                                ),
+                                                egui::CornerRadius::same(12),
+                                                lerp_color(theme::PANEL, theme::ELEVATED, hover),
                                             );
                                             ui.painter().rect_stroke(
                                                 rect,
-                                                egui::CornerRadius::same(10),
+                                                egui::CornerRadius::same(12),
                                                 egui::Stroke::new(
                                                     1.0_f32,
                                                     lerp_color(theme::BORDER, theme::ACCENT, hover),
                                                 ),
                                                 egui::StrokeKind::Inside,
                                             );
-                                        }
-                                        if let Some(texture) = texture {
-                                            // Fit inside the chip without changing the
-                                            // image's aspect ratio.
-                                            let max_side = 64.0 + 6.0 * hover;
-                                            let tex = texture.size();
-                                            let aspect = tex[0] as f32 / tex[1].max(1) as f32;
-                                            let fitted = if aspect >= 1.0 {
-                                                egui::vec2(max_side, max_side / aspect)
+                                            let inner = rect.shrink(12.0);
+                                            if let Some(texture) = texture {
+                                                // Fit inside the tile, aspect preserved.
+                                                let max_side = inner.width() + 4.0 * hover;
+                                                let tex = texture.size();
+                                                let aspect = tex[0] as f32 / tex[1].max(1) as f32;
+                                                let fitted = if aspect >= 1.0 {
+                                                    egui::vec2(max_side, max_side / aspect)
+                                                } else {
+                                                    egui::vec2(max_side * aspect, max_side)
+                                                };
+                                                let image_rect = egui::Rect::from_center_size(
+                                                    rect.center(),
+                                                    fitted,
+                                                );
+                                                ui.painter().image(
+                                                    texture.id(),
+                                                    image_rect,
+                                                    egui::Rect::from_min_max(
+                                                        egui::pos2(0.0, 0.0),
+                                                        egui::pos2(1.0, 1.0),
+                                                    ),
+                                                    egui::Color32::WHITE,
+                                                );
                                             } else {
-                                                egui::vec2(max_side * aspect, max_side)
-                                            };
-                                            let image_rect =
-                                                egui::Rect::from_center_size(rect.center(), fitted);
-                                            ui.painter().image(
-                                                texture.id(),
-                                                image_rect,
-                                                egui::Rect::from_min_max(
-                                                    egui::pos2(0.0, 0.0),
-                                                    egui::pos2(1.0, 1.0),
-                                                ),
-                                                egui::Color32::WHITE,
+                                                // Text attachment: icon plus a short
+                                                // read-only snippet of the contents.
+                                                let icon = icons::Icon::for_file(&label);
+                                                let icon_color =
+                                                    lerp_color(theme::MUTED, theme::TEXT, hover);
+                                                icons::paint(
+                                                    ui.painter(),
+                                                    egui::pos2(
+                                                        inner.left() + 9.0,
+                                                        inner.top() + 9.0,
+                                                    ),
+                                                    18.0,
+                                                    icon_color,
+                                                    icon,
+                                                );
+                                                let font = egui::FontId::monospace(10.5);
+                                                let mut y = inner.top() + 32.0;
+                                                let mut lines = text.lines();
+                                                for _ in 0..13 {
+                                                    let Some(line) = lines.next() else {
+                                                        break;
+                                                    };
+                                                    if y + 13.0 > inner.bottom() {
+                                                        break;
+                                                    }
+                                                    let line = truncate_chars(line.trim_end(), 42);
+                                                    if !line.is_empty() {
+                                                        ui.painter().text(
+                                                            egui::pos2(inner.left(), y),
+                                                            egui::Align2::LEFT_TOP,
+                                                            line,
+                                                            font.clone(),
+                                                            theme::MUTED,
+                                                        );
+                                                    }
+                                                    y += 14.0;
+                                                }
+                                            }
+                                            if hovered {
+                                                ui.ctx().set_cursor_icon(
+                                                    egui::CursorIcon::PointingHand,
+                                                );
+                                            }
+                                            // Remove control appears only on hover (no
+                                            // filename inside the tile).
+                                            if hover > 0.02 {
+                                                let alpha = (225.0 * hover) as u8;
+                                                let text_color =
+                                                    egui::Color32::from_rgba_unmultiplied(
+                                                        237,
+                                                        234,
+                                                        230,
+                                                        (255.0 * hover) as u8,
+                                                    );
+                                                let close_center = egui::pos2(
+                                                    rect.right() - 18.0,
+                                                    rect.top() + 18.0,
+                                                );
+                                                ui.painter().circle_filled(
+                                                    close_center,
+                                                    12.0,
+                                                    egui::Color32::from_black_alpha(alpha),
+                                                );
+                                                ui.painter().line_segment(
+                                                    [
+                                                        close_center + egui::vec2(-4.2, -4.2),
+                                                        close_center + egui::vec2(4.2, 4.2),
+                                                    ],
+                                                    egui::Stroke::new(1.5_f32, text_color),
+                                                );
+                                                ui.painter().line_segment(
+                                                    [
+                                                        close_center + egui::vec2(4.2, -4.2),
+                                                        close_center + egui::vec2(-4.2, 4.2),
+                                                    ],
+                                                    egui::Stroke::new(1.5_f32, text_color),
+                                                );
+                                            }
+                                            let close_rect = egui::Rect::from_center_size(
+                                                egui::pos2(rect.right() - 18.0, rect.top() + 18.0),
+                                                egui::vec2(34.0, 34.0),
                                             );
-                                        }
-                                        if hovered {
-                                            ui.ctx()
-                                                .set_cursor_icon(egui::CursorIcon::PointingHand);
-                                        }
-                                        // Remove control appears only on hover (no filename).
-                                        if hover > 0.02 {
-                                            let alpha = (225.0 * hover) as u8;
-                                            let text_color = egui::Color32::from_rgba_unmultiplied(
-                                                237,
-                                                234,
-                                                230,
-                                                (255.0 * hover) as u8,
+                                            let close_response = ui.interact(
+                                                close_rect,
+                                                ui.id().with(("attachment-close", index)),
+                                                egui::Sense::click(),
                                             );
-                                            let close_center =
-                                                egui::pos2(rect.right() - 14.0, rect.top() + 14.0);
-                                            ui.painter().circle_filled(
-                                                close_center,
-                                                9.5,
-                                                egui::Color32::from_black_alpha(alpha),
-                                            );
-                                            ui.painter().line_segment(
-                                                [
-                                                    close_center + egui::vec2(-3.5, -3.5),
-                                                    close_center + egui::vec2(3.5, 3.5),
-                                                ],
-                                                egui::Stroke::new(1.4_f32, text_color),
-                                            );
-                                            ui.painter().line_segment(
-                                                [
-                                                    close_center + egui::vec2(3.5, -3.5),
-                                                    close_center + egui::vec2(-3.5, 3.5),
-                                                ],
-                                                egui::Stroke::new(1.4_f32, text_color),
-                                            );
-                                        }
-                                        let close_rect = egui::Rect::from_center_size(
-                                            egui::pos2(rect.right() - 14.0, rect.top() + 14.0),
-                                            egui::vec2(26.0, 26.0),
-                                        );
-                                        let close_response = ui.interact(
-                                            close_rect,
-                                            ui.id().with(("image-chip-close", index)),
-                                            egui::Sense::click(),
-                                        );
-                                        if close_response.clicked() {
-                                            remove = Some(index);
-                                        } else if response.clicked() {
-                                            preview = Some(index);
-                                        }
-                                    },
-                                );
-                            } else {
-                                let label = self.attachments[index].label.clone();
-                                let icon = icons::Icon::for_file(&label);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(38.0, 38.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| {
-                                        let (rect, _) = ui.allocate_exact_size(
-                                            egui::vec2(36.0, 36.0),
-                                            egui::Sense::hover(),
-                                        );
-                                        let hovered = ui.rect_contains_pointer(rect);
-                                        let hover = ui.ctx().animate_bool_with_time(
-                                            ui.id().with(("text-chip-hover", index)),
-                                            hovered,
-                                            0.14,
-                                        );
-                                        if hover > 0.0 {
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                egui::CornerRadius::same(10),
-                                                lerp_color(
-                                                    theme::PANEL_ALT,
-                                                    theme::ELEVATED,
-                                                    hover,
-                                                ),
-                                            );
-                                            ui.painter().rect_stroke(
-                                                rect,
-                                                egui::CornerRadius::same(10),
-                                                egui::Stroke::new(
-                                                    1.0_f32,
-                                                    lerp_color(theme::BORDER, theme::ACCENT, hover),
-                                                ),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                        }
-                                        icons::paint(
-                                            ui.painter(),
-                                            rect.center(),
-                                            17.0,
-                                            lerp_color(theme::MUTED, theme::TEXT, hover),
-                                            icon,
-                                        );
-                                        // The filename appears only on hover (as a
-                                        // tooltip), with a large-hit ✕ to remove it.
-                                        if hover > 0.02 {
-                                            let alpha = (225.0 * hover) as u8;
-                                            let text_color = egui::Color32::from_rgba_unmultiplied(
-                                                237,
-                                                234,
-                                                230,
-                                                (255.0 * hover) as u8,
-                                            );
-                                            let close_center =
-                                                egui::pos2(rect.right() - 8.0, rect.top() + 8.0);
-                                            ui.painter().circle_filled(
-                                                close_center,
-                                                6.5,
-                                                egui::Color32::from_black_alpha(alpha),
-                                            );
-                                            ui.painter().line_segment(
-                                                [
-                                                    close_center + egui::vec2(-2.8, -2.8),
-                                                    close_center + egui::vec2(2.8, 2.8),
-                                                ],
-                                                egui::Stroke::new(1.2_f32, text_color),
-                                            );
-                                            ui.painter().line_segment(
-                                                [
-                                                    close_center + egui::vec2(2.8, -2.8),
-                                                    close_center + egui::vec2(-2.8, 2.8),
-                                                ],
-                                                egui::Stroke::new(1.2_f32, text_color),
-                                            );
-                                        }
-                                        let close_rect = egui::Rect::from_center_size(
-                                            egui::pos2(rect.right() - 8.0, rect.top() + 8.0),
-                                            egui::vec2(22.0, 22.0),
-                                        );
-                                        let close_response = ui.interact(
-                                            close_rect,
-                                            ui.id().with(("text-chip-close", index)),
-                                            egui::Sense::click(),
-                                        );
-                                        if hover > 0.02 && close_response.clicked() {
-                                            remove = Some(index);
-                                        }
-                                        // Name only while hovered; an immediate
-                                        // floating strip (tooltips are delayed).
-                                        if hovered {
-                                            egui::Area::new(
-                                                ui.id().with(("text-chip-name", index)),
-                                            )
-                                            .order(egui::Order::Foreground)
-                                            .movable(false)
-                                            .interactable(false)
-                                            .pivot(egui::Align2::LEFT_BOTTOM)
-                                            .fixed_pos(rect.left_top() - egui::vec2(0.0, 4.0))
-                                            .show(
-                                                ui.ctx(),
-                                                |ui| {
+                                            if close_response.clicked() {
+                                                remove = Some(index);
+                                            } else if response.clicked() {
+                                                if is_image {
+                                                    preview = Some(index);
+                                                } else {
+                                                    open_text = Some(index);
+                                                }
+                                            }
+                                            // Text attachments show their name only while hovered,
+                                            // as an immediate floating strip.
+                                            if hovered && !is_image {
+                                                egui::Area::new(
+                                                    ui.id().with(("attachment-name", index)),
+                                                )
+                                                .order(egui::Order::Foreground)
+                                                .movable(false)
+                                                .interactable(false)
+                                                .pivot(egui::Align2::LEFT_BOTTOM)
+                                                .fixed_pos(rect.left_top() - egui::vec2(0.0, 6.0))
+                                                .show(ui.ctx(), |ui| {
                                                     egui::Frame::NONE
                                                         .fill(theme::PANEL)
                                                         .corner_radius(egui::CornerRadius::same(6))
@@ -494,20 +459,19 @@ impl RushApp {
                                                         .show(ui, |ui| {
                                                             ui.label(
                                                                 egui::RichText::new(
-                                                                    truncate_chars(&label, 40),
+                                                                    truncate_chars(&label, 50),
                                                                 )
                                                                 .color(theme::TEXT)
                                                                 .size(10.5),
                                                             );
                                                         });
-                                                },
-                                            );
-                                        }
-                                    },
-                                );
-                            }
-                        }
-                    });
+                                                });
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                        });
                     if let Some(index) = remove {
                         self.attachments.remove(index);
                     }
@@ -517,6 +481,22 @@ impl RushApp {
                             .get(index)
                             .and_then(|attachment| attachment.image.clone());
                         self.set_preview(image);
+                    }
+                    if let Some(index) = open_text {
+                        if let Some(path) = self
+                            .attachments
+                            .get(index)
+                            .and_then(|attachment| attachment.path.clone())
+                        {
+                            if path.is_file() {
+                                self.open_reader_tab(path);
+                            } else {
+                                self.report_error(format!(
+                                    "can't open {}",
+                                    self.attachments[index].label
+                                ));
+                            }
+                        }
                     }
                     ui.add_space(4.0);
                 }

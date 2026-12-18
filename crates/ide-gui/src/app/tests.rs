@@ -568,6 +568,7 @@ fn compose_user_message_wraps_attachments() {
         label: "a.rs".into(),
         text: "fn a() {}".into(),
         image: None,
+        path: None,
     };
     let out = compose_user_message("explain this", std::slice::from_ref(&attachment));
     assert!(out.contains("explain this"));
@@ -594,6 +595,7 @@ fn image_attachments_are_not_folded_into_text() {
             rgba: vec![0, 0, 0, 255],
             texture: None,
         }),
+        path: None,
     };
     assert_eq!(
         compose_user_message("look", std::slice::from_ref(&image)),

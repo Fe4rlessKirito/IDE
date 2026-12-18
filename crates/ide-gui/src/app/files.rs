@@ -230,7 +230,7 @@ impl RushApp {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".to_string());
-        self.push_text_attachment(label, file.buffer.text());
+        self.push_text_attachment(label, file.buffer.text(), Some(file.path.clone()));
     }
 
     /// Pick a text file and attach its contents as context.
@@ -252,11 +252,15 @@ impl RushApp {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_else(|| "file".to_string());
-        self.push_text_attachment(label, String::from_utf8_lossy(&bytes).into_owned());
+        self.push_text_attachment(
+            label,
+            String::from_utf8_lossy(&bytes).into_owned(),
+            Some(path),
+        );
     }
 
     /// Add a text attachment, skipping duplicates and capping its size.
-    fn push_text_attachment(&mut self, label: String, mut text: String) {
+    fn push_text_attachment(&mut self, label: String, mut text: String, path: Option<PathBuf>) {
         if self.attachments.iter().any(|item| item.label == label) {
             return;
         }
@@ -268,6 +272,7 @@ impl RushApp {
             label,
             text,
             image: None,
+            path,
         });
     }
 
@@ -316,6 +321,7 @@ impl RushApp {
                 rgba,
                 texture: None,
             }),
+            path: Some(path),
         });
     }
 
@@ -366,6 +372,7 @@ impl RushApp {
                 rgba: image.bytes.into_owned(),
                 texture: None,
             }),
+            path: None,
         });
         // Consume the paste so the text widget does not also receive it.
         ctx.input_mut(|input| {

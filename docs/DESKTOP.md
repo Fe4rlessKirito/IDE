@@ -57,8 +57,10 @@ comes with it, so the model can use either or both.
 - **No button boxes** — the agent already knows what to click from UIA refs;
   the border + cursor are just for the user to see what is happening.
 - **Top-of-screen pill** — top-center, "Desktop control ON · Ctrl+Alt+Shift+D to
-  disable". Click it or press the global hotkey to disarm; the pill then shows
-  "OFF" briefly and hides. Press the hotkey again to re-arm.
+  disable". It is **hidden until the agent is actively driving the desktop**
+  (a live target highlight, agent cursor, or click ring) and hides again when
+  the overlay goes idle; clicking it or pressing the global hotkey disarms, and
+  it briefly shows "OFF" before hiding. Press the hotkey again to re-arm.
 - **Kill switch is the gate** — desktop control starts **armed** on launch. All
   three tools are `Allow` while armed (no per-call prompts), and every desktop
   call refuses with a "desktop control is disabled" error while disarmed.

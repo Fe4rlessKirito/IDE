@@ -318,7 +318,9 @@ fn thread_main() {
         };
         let _ = SetLayeredWindowAttributes(pill, COLORREF(0), 255, LWA_COLORKEY);
         PILL_HWND.store(pill.0 as isize, Ordering::SeqCst);
-        let _ = ShowWindow(pill, SW_SHOWNOACTIVATE);
+        // Hidden until the agent actually drives the desktop (or briefly when
+        // the kill switch is toggled off).
+        let _ = ShowWindow(pill, SW_HIDE);
 
         let modifiers = HOT_KEY_MODIFIERS(MOD_CONTROL.0 | MOD_ALT.0 | MOD_SHIFT.0);
         if let Err(err) = RegisterHotKey(pill, HOTKEY_ID, modifiers, VK_D.0 as u32) {
@@ -338,7 +340,7 @@ fn thread_main() {
         let mut last_overlay_rev = u64::MAX;
         let mut last_pill_rev = u64::MAX;
         let mut overlay_visible = true;
-        let mut pill_visible = true;
+        let mut pill_visible = false;
         let mut last_armed = !crate::is_armed();
 
         loop {
@@ -380,7 +382,10 @@ fn thread_main() {
                     || shared.cursor.is_some()
                     || !shared.flashes.is_empty();
                 let flash_active = !shared.flashes.is_empty();
-                let show_pill = armed || shared.disabled_pill_until.is_some();
+                // The pill is a "desktop control in use" indicator; show it only
+                // while the overlay has live target/cursor/click feedback, plus
+                // briefly after the kill switch turns it off.
+                let show_pill = has_content || shared.disabled_pill_until.is_some();
                 (shared.rev, has_content, flash_active, armed, show_pill)
             };
 

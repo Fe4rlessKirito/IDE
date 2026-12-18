@@ -305,14 +305,14 @@ CI's perf gate is the authoritative check.
   placeholder text. The `+` attaches the **active file**'s contents to the next
   message (a removable chip above the field; the file is wrapped in an
   `<attachment name="…">` block in the user turn, capped at 24k chars); with no
-  active file it opens a file picker to attach a text file instead. Text
-  attachment chips are compact icon tiles like the image chips: no filename in
-  the composer until hover (an immediate floating label, not a delayed tooltip),
-  with an animated lift and ✕ remove control. The
-  `Image` button attaches a PNG/JPEG as a real image block (thumbnail-only chip,
-  aspect ratio preserved when fitted; hover animates a border/lift and reveals
-  only a large-hit ✕ — no filename;
-  clicking opens a preview that starts small and eases out to full size). The
+  active file it opens a file picker to attach a text file instead. Attachments
+  are a **256×256 horizontal gallery strip** that scrolls (drag or wheel) instead
+  of wrapping; hover lifts a tile and reveals a large-hit ✕. Text tiles show an
+  icon plus a short contents snippet, their name only while hovered (an immediate
+  floating label), and click to open the source file in the right-panel Reader.
+  The `Image` button attaches a PNG/JPEG as a real image block (aspect-correct
+  thumbnail in its tile; no filename; clicking opens a preview that starts small
+  and eases out to full size). The
   preview supports **wheel zoom** (0.5×–8×, around the pointer), **drag to pan**,
   **double-click to reset**, and fixed screen-pinned ✕/Copy controls; a click
   anywhere outside the image/controls (or Esc/the ✕) closes it. Pasting a bitmap
@@ -842,11 +842,13 @@ CI's perf gate is the authoritative check.
   target window or **whole virtual screen** for "everything" (clamped to screen
   for maximized windows), the **agent's own cursor** arrow + expanding click
   ring, and **no button boxes**. A top-center clickable **pill** shows the
-  global kill switch **`Ctrl+Alt+Shift+D`** ("Desktop control ON … to disable");
-  clicking it or the hotkey disarms, shows "OFF" briefly, then hides; hotkey
-  re-arms. Desktop control starts **armed**; all three tools are `Allow` while
-  armed (no per-click prompts; `tool_permissions` can still override), and every
-  call refuses while disarmed. The overlay/hotkey is initialized in `rushd`
+  global kill switch **`Ctrl+Alt+Shift+D`** ("Desktop control ON … to disable")
+  **only while the agent is actively using desktop control** (live overlay
+  target/cursor/flash); it is hidden otherwise. Clicking it or the hotkey
+  disarms, briefly shows "OFF", then hides; hotkey re-arms. Desktop control
+  starts **armed**; all three tools are `Allow` while armed (no per-click
+  prompts; `tool_permissions` can still override), and every call refuses while
+  disarmed. The overlay/hotkey is initialized in `rushd`
   (`ide-server/src/main.rs`) in daemon mode, or in the GUI when in-process — the
   `RUSH_DEMO*` screenshot harness skips it. The system prompt tells the agent to
   prefer background/CLI methods, use the desktop tools **only when the user asks
