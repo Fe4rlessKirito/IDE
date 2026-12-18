@@ -42,6 +42,17 @@
 
 ### Fixed
 
+- **Open chat tabs are global, not per-project** — the top strip was built from
+  the active project's sessions, so switching Home to a project without those
+  chats (e.g. Lumen) made every tab vanish while the chats were still open.
+  The strip now resolves `open_chats` across all projects' caches, stays put when
+  you change projects, and clicking a tab from another project follows it (the
+  project context/git/budget switch too). Closing another project's tab picks the
+  next neighbour correctly.
+- **No more cmd window flash on project clicks** — `ide-vcs` spawned `git`
+  without `CREATE_NO_WINDOW`; from the GUI-subsystem `rush.exe` that creates a
+  console window for each `git status`/`remote` call. All git commands now use
+  `CREATE_NO_WINDOW`.
 - **Selecting a project on Home no longer freezes the app** — clicking a
   project ran `load_sessions` (SQLite/legacy migration) and `refresh_git`
   (three `git` subprocesses) synchronously on the UI thread, so the whole window

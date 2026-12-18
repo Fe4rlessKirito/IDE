@@ -16,12 +16,24 @@ pub enum GitError {
 
 pub type Result<T> = std::result::Result<T, GitError>;
 
+/// A `git` command for `root`. On Windows it is spawned with
+/// `CREATE_NO_WINDOW`: `rush.exe` is a GUI-subsystem process with no console,
+/// so a bare `git` spawn would flash a cmd window over the app on every status
+/// refresh.
+fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 fn run(root: &Path, args: &[&str]) -> Result<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()?;
+    let output = git_command(root, args).output()?;
 
     if !output.status.success() {
         return Err(GitError::Git(
@@ -32,10 +44,7 @@ fn run(root: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub fn is_repo(root: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--is-inside-work-tree"])
+    git_command(root, &["rev-parse", "--is-inside-work-tree"])
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false)

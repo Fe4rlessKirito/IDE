@@ -2635,6 +2635,19 @@ impl RushApp {
         self.core.sessions(project).to_vec()
     }
 
+    /// Find a session in any project's in-memory cache. Open chat tabs are
+    /// global, so the strip must be able to show sessions from projects other
+    /// than the active one.
+    fn find_session_in_cache(&self, id: SessionId) -> Option<ide_core::Session> {
+        self.core.config().projects.iter().find_map(|project| {
+            self.core
+                .sessions(project.id)
+                .iter()
+                .find(|session| session.id == id)
+                .cloned()
+        })
+    }
+
     /// Load a session's full history (the list is metadata-only): ask the daemon
     /// when connected, else the in-process SQLite store, and cache the result.
     fn load_full_session(
@@ -6850,24 +6863,17 @@ impl RushApp {
     }
 
     /// The top strip: one tab per open chat (switch on click, ✕ to close),
-    /// plus a "+" for a new chat.
+    /// plus a "+" for a new chat. Tabs are **global**: they stay put when the
+    /// user switches between projects on Home.
     fn chat_tabs(&mut self, ui: &mut egui::Ui) {
-        let Some(project) = self.active_project else {
-            return;
-        };
-        // The tab strip shows the open chats of the active project, in order.
         // Each entry keeps its position in `open_chats` so a drag can reorder
-        // that vector while other projects' ids stay where they are.
-        let sessions: Vec<ide_core::Session> = self.project_sessions(project);
+        // that vector. Sessions are resolved across every project's cache.
         let open: Vec<(usize, ide_core::Session)> = self
             .open_chats
             .iter()
             .enumerate()
             .filter_map(|(position, id)| {
-                sessions
-                    .iter()
-                    .find(|session| session.id == *id)
-                    .cloned()
+                self.find_session_in_cache(*id)
                     .map(|session| (position, session))
             })
             .collect();
@@ -10139,17 +10145,9 @@ impl RushApp {
                 .or_else(|| self.open_chats.get(index))
                 .copied();
             if let Some(next) = next {
-                if let Some(project) = self.active_project {
-                    if let Some(session) = self
-                        .core
-                        .sessions(project)
-                        .iter()
-                        .find(|session| session.id == next)
-                        .cloned()
-                    {
-                        self.resume_session(session);
-                        return;
-                    }
+                if let Some(session) = self.find_session_in_cache(next) {
+                    self.resume_session(session);
+                    return;
                 }
             }
             self.session_id = None;
@@ -10182,6 +10180,11 @@ impl RushApp {
     }
 
     fn resume_session(&mut self, session: ide_core::Session) {
+        // An open chat tab can belong to another project; follow it so the
+        // editor/budget/git context matches the chat.
+        if self.active_project != Some(session.project_id) {
+            self.select_project(session.project_id);
+        }
         let session = self
             .load_full_session(session.project_id, session.id)
             .unwrap_or(session);

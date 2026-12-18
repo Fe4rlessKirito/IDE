@@ -151,8 +151,12 @@ CI's perf gate is the authoritative check.
 - **Chat-first layout.** The agent conversation is the centre column (max 880px).
   The top strip is **one tab per *open* chat** plus a bare `+` for a new chat.
   `open_chats: Vec<SessionId>` drives it: a session gets a tab when it is opened
-  (new chat, resume, or clicking it on Home). Each tab switches on click and has
-  an **✕ to close**; closing only removes the tab (the chat stays on Home).
+  (new chat, resume, or clicking it on Home). The strip is **global**: tabs stay
+  put when the user switches projects on Home, and `find_session_in_cache`
+  resolves a tab's session across every project's cache (clicking a foreign tab
+  runs `resume_session`, which switches the active project). Each tab switches
+  on click and has an **✕ to close**; closing only removes the tab (the chat
+  stays on Home).
   Tabs can be **dragged to reorder** them (drop on another tab); closing the
   active tab moves to a neighbour, and closing the last one returns
   Home. Tab ids are per `SessionId`, so duplicate titles ("New session") no
@@ -1001,6 +1005,11 @@ CI's perf gate is the authoritative check.
   (`Start-Process … -RedirectStandardOutput`) shows the phase split:
   `startup: theme/core/lsp/new done` + `first frame`. Don't chase the daemon for
   cold-start wins.
+- **Never spawn a console program from the GUI without `CREATE_NO_WINDOW`**:
+  `rush.exe` is a windows-subsystem exe with no console, so a bare
+  `Command::new("git")`/`powershell` opens a cmd window that flashes over the
+  app. `ide-vcs` builds every git command through `git_command` (which sets the
+  flag), and the GUI uses `background_command` for the same reason.
 - **Desktop control gotchas**: `ide-desktop` uses the `windows` 0.58 crate and
   calls `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` so UIA bounding
   rects (physical px) match Win32 overlay coordinates. The overlay is two
