@@ -360,8 +360,12 @@ CI's perf gate is the authoritative check.
   "Connect a model provider" CTA that calls `open_integrations_for`; otherwise it
   shows the prompt starters (`render_empty_state` → `EmptyChoice`).
 - **Tab strip**: one horizontally scrolling row. Tabs never widen the panel or
-  wrap; `+` and the panel toggle are pinned to the far right. Closing the last tab
-  closes the panel; a persistent toggle under the top bar (right edge) reopens it.
+  wrap; the tabs **plus the `+`** form one group **centred** in the space left
+  of the panel toggle — the `+` follows the last tab and scrolls with it
+  (centring uses last frame's measured content width, so it is one frame
+  behind while the tab set changes). The panel toggle stays pinned to the far
+  right. Closing the last tab closes the panel; a persistent toggle under the
+  top bar (right edge) reopens it.
 - **Font**: prefers `SegUIVar.ttf` (Windows 11) then `segoeui.ttf`. Custom UI,
   mono and serif faces are installed and egui's default **emoji fonts are dropped**
   (`install_fonts`) to hold the idle-memory gate; rare emoji fall back to the UI

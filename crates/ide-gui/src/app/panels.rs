@@ -311,17 +311,9 @@ impl RushApp {
                                 self.show_extras = false;
                                 self.hide_browser();
                             }
-                            // The "+" stays on the same row, next to it.
-                            if icons::icon_button(ui, icons::Icon::Plus, 22.0, theme::MUTED)
-                                .on_hover_text("New tab")
-                                .clicked()
-                            {
-                                self.extra_tabs.push(ToolTab::new(SidebarTab::New));
-                                self.active_extra = Some(self.extra_tabs.len() - 1);
-                            }
-
-                            // Tabs take the rest and scroll sideways instead
-                            // of widening the panel or wrapping to a new row.
+                            // Tabs + the "+" form one group that is centred
+                            // in the space left of the toggle; the "+"
+                            // follows the last tab and scrolls with it.
                             let mut activate: Option<usize> = None;
                             let mut close: Option<usize> = None;
                             let mut drag = self.tab_drag;
@@ -329,7 +321,13 @@ impl RushApp {
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    egui::ScrollArea::horizontal()
+                                    // Centre from the width measured last
+                                    // frame (one frame behind while the tab
+                                    // set changes; exact once stable).
+                                    let avail = ui.available_width();
+                                    let offset = ((avail - self.tool_tabs_width) * 0.5).max(0.0);
+                                    ui.add_space(offset);
+                                    let scroll = egui::ScrollArea::horizontal()
                                         .id_salt("tool-tabs")
                                         .auto_shrink([false, true])
                                         .show(ui, |ui| {
@@ -379,8 +377,23 @@ impl RushApp {
                                                         close = Some(index);
                                                     }
                                                 }
+                                                if icons::icon_button(
+                                                    ui,
+                                                    icons::Icon::Plus,
+                                                    22.0,
+                                                    theme::MUTED,
+                                                )
+                                                .on_hover_text("New tab")
+                                                .clicked()
+                                                {
+                                                    self.extra_tabs
+                                                        .push(ToolTab::new(SidebarTab::New));
+                                                    self.active_extra =
+                                                        Some(self.extra_tabs.len() - 1);
+                                                }
                                             });
                                         });
+                                    self.tool_tabs_width = scroll.content_size.x;
                                 },
                             );
                             if matches!(drag, Some((TabStrip::Tool, _))) {
