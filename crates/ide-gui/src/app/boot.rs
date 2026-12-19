@@ -174,7 +174,8 @@ impl RushApp {
             extra_tabs: vec![ToolTab::new(SidebarTab::New)],
             active_extra: Some(0),
             tab_drag: None,
-            tool_tabs_width: 0.0,
+            tool_pill_top: 0.0,
+            tool_strip_height: 0.0,
             composer_tray_height: 132.0,
 
             show_home: false,

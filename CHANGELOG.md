@@ -50,10 +50,11 @@
   page itself has no tabs or extra chrome and fills the panel edge to edge;
   opening the tab auto-loads Google. The native view's bounds are only pushed
   when the rect actually changes, so it no longer flashes on mouse movement.
-- **The tools tab strip is centred** — the open tabs plus the `+` form one
-  group centred in the space left of the panel toggle, and the `+` now sits
-  right after the last tab (scrolling with it) instead of being pinned on the
-  right. The panel toggle stays pinned to the far right.
+- **The tools tab strip is aligned** — tabs flow left-to-right from the panel
+  edge (the horizontal centring is gone), the `+` sits right after the last
+  tab (scrolling with it) instead of being pinned on the right, and the tabs,
+  the `+` and the panel toggle are vertically centred on one line with equal
+  gaps above/below the strip.
 - **The right panel no longer force-opens when a file opens** — clicking a
   file/agent tool target only reveals it in the Explorer if the tools panel is
   already open; the panel stays closed otherwise.

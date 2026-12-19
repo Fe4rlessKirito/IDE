@@ -298,36 +298,57 @@ impl RushApp {
                     // Fill the whole panel height so the card runs to the
                     // bottom edge instead of stopping after its content.
                     ui.set_min_height(ui.available_height());
+                    // The strip's own top padding; the gaps above/below the
+                    // tab row are balanced against the divider further down.
                     ui.add_space(1.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            // The panel toggle is pinned to the far right
-                            // so it never moves, wraps or scrolls away.
-                            if icons::icon_button(ui, icons::Icon::Panel, 22.0, theme::ACCENT)
-                                .on_hover_text("Hide panel")
-                                .clicked()
-                            {
-                                self.show_extras = false;
-                                self.hide_browser();
-                            }
-                            // Tabs + the "+" form one group that is centred
-                            // in the space left of the toggle; the "+"
-                            // follows the last tab and scrolls with it.
+                            // The toggle takes the tab pill's rect (tracked
+                            // from last frame) and a `Min` cross alignment, so
+                            // its glyph centres on the same line as the tabs
+                            // and the "+" instead of sitting 7px above them.
+                            let mut rect = ui.max_rect();
+                            rect.min.y = rect.min.y.max(self.tool_pill_top);
+                            ui.allocate_new_ui(
+                                egui::UiBuilder::new()
+                                    .layout(egui::Layout::right_to_left(egui::Align::Min))
+                                    .max_rect(rect),
+                                |ui| {
+                                    let row_h = self.tool_strip_height.max(22.0);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(22.0, row_h),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            if icons::icon_button(
+                                                ui,
+                                                icons::Icon::Panel,
+                                                22.0,
+                                                theme::ACCENT,
+                                            )
+                                            .on_hover_text("Hide panel")
+                                            .clicked()
+                                            {
+                                                self.show_extras = false;
+                                                self.hide_browser();
+                                            }
+                                        },
+                                    );
+                                },
+                            );
+                            // Tabs flow left-to-right from the panel edge; the
+                            // "+" follows the last tab and scrolls with it.
                             let mut activate: Option<usize> = None;
                             let mut close: Option<usize> = None;
                             let mut drag = self.tab_drag;
                             let mut hover_index: Option<usize> = None;
+                            // The pill's rect, tracked for the toggle above.
+                            let mut pill_top: Option<f32> = None;
+                            let mut pill_h: f32 = 0.0;
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
                                 |ui| {
-                                    // Centre from the width measured last
-                                    // frame (one frame behind while the tab
-                                    // set changes; exact once stable).
-                                    let avail = ui.available_width();
-                                    let offset = ((avail - self.tool_tabs_width) * 0.5).max(0.0);
-                                    ui.add_space(offset);
-                                    let scroll = egui::ScrollArea::horizontal()
+                                    egui::ScrollArea::horizontal()
                                         .id_salt("tool-tabs")
                                         .auto_shrink([false, true])
                                         .show(ui, |ui| {
@@ -345,6 +366,12 @@ impl RushApp {
                                                         &tab.title,
                                                         selected,
                                                     );
+                                                    pill_top = Some(
+                                                        pill_top.map_or(open.rect.top(), |t| {
+                                                            t.min(open.rect.top())
+                                                        }),
+                                                    );
+                                                    pill_h = pill_h.max(open.rect.height());
                                                     if open.drag_started() {
                                                         drag = Some((TabStrip::Tool, index));
                                                     }
@@ -393,7 +420,10 @@ impl RushApp {
                                                 }
                                             });
                                         });
-                                    self.tool_tabs_width = scroll.content_size.x;
+                                    // Hand the pill's rect to the toggle
+                                    // (placed before this) for next frame.
+                                    self.tool_pill_top = pill_top.unwrap_or(0.0);
+                                    self.tool_strip_height = pill_h;
                                 },
                             );
                             if matches!(drag, Some((TabStrip::Tool, _))) {
@@ -427,7 +457,7 @@ impl RushApp {
                         self.hide_browser();
                     }
                     // Global hairline under the tool-tab strip (every tab).
-                    ui.add_space(6.0);
+                    ui.add_space(13.0);
                     let divider_y = ui.cursor().top() + 0.5;
                     ui.painter().hline(
                         ui.max_rect().x_range(),

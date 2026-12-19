@@ -842,9 +842,10 @@ pub struct RushApp {
     active_extra: Option<usize>,
     /// The tab currently being dragged to reorder it: the strip and its index.
     tab_drag: Option<(TabStrip, usize)>,
-    /// Last measured content width of the tools tab strip (tabs + "+"); the
-    /// strip centres the group from it (one frame behind while tabs change).
-    tool_tabs_width: f32,
+    /// The tool strip's tab pill rect (top + height), tracked from the last
+    /// frame so the panel toggle can centre on the same line as the tabs.
+    tool_pill_top: f32,
+    tool_strip_height: f32,
     /// Measured height of the composer tray, used as bottom padding in the
     /// transcript so the last message can scroll clear of the floating tray.
     composer_tray_height: f32,
